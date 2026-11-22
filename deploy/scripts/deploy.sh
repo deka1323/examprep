@@ -70,7 +70,10 @@ fi
 
 # 6. Keep the last 3 releases' images for rollback; drop older ones of THIS project only.
 #    Both instances share the image repository, so keep what either of them still needs.
-KEEP="$(for f in "$APP_DIR/releases.log" /srv/examprep*/releases.log; do [[ -r "$f" ]] && tail -n 3 "$f"; done | awk '{print $3}')"
+# (`if`, not `[[ ]] &&`: a missing file must not end the loop with a failure under set -e.)
+KEEP="$(for f in "$APP_DIR/releases.log" /srv/examprep*/releases.log; do
+  if [[ -r "$f" ]]; then tail -n 3 "$f"; fi
+done | awk '{print $3}')"
 [[ -n "$KEEP" ]] || die "refusing to prune images: no release history found"
 for name in "${IMAGES[@]}"; do
   docker images "$REGISTRY/$name" --format '{{.Tag}}' | while read -r t; do
