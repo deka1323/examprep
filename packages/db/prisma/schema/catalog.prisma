@@ -1,0 +1,299 @@
+// Exams, recruitment cycles, dates, subjects, the shared topic tree and versioned syllabi.
+//
+// The core idea: questions are tagged to ONE shared topic tree. An exam paper's syllabus is a
+// versioned selection of that tree, with weights and a difficulty ceiling per topic. So
+// "Percentage" questions serve every exam whose syllabus includes Percentage, at that exam's
+// depth, and adding an exam is configuration, not new content.
+
+/// The body that conducts recruitment, e.g. SLRC (ADRE) or SLPRB.
+model RecruitmentBody {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  code       String  @unique
+  nameEn     String  @map("name_en")
+  nameAs     String? @map("name_as")
+  websiteUrl String? @map("website_url")
+
+  exams Exam[]
+
+  @@map("recruitment_bodies")
+}
+
+enum ExamCategory {
+  GENERAL_ADMINISTRATION
+  POLICE
+  FOREST
+  FIRE_AND_EMERGENCY
+  JAIL
+  HEALTH
+  JUDICIAL
+  OTHER
+}
+
+/// What students recognise, e.g. "ADRE Grade III" or "Assam Police Constable (UB)".
+model Exam {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  code          String          @unique
+  slug          String          @unique
+  nameEn        String          @map("name_en")
+  nameAs        String?         @map("name_as")
+  shortNameEn   String?         @map("short_name_en")
+  shortNameAs   String?         @map("short_name_as")
+  category      ExamCategory
+  bodyId        String          @map("body_id") @db.Uuid
+  body          RecruitmentBody @relation(fields: [bodyId], references: [id])
+  descriptionEn String?         @map("description_en")
+  descriptionAs String?         @map("description_as")
+  isActive      Boolean         @default(false) @map("is_active")
+  sortOrder     Int             @default(0) @map("sort_order")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  papers ExamPaper[]
+  cycles ExamCycle[]
+
+  @@map("exams")
+}
+
+/// The unit that has its own syllabus and pattern, e.g. ADRE Grade III, HS-level paper.
+/// Exams with a single paper have one row here and the app never shows the extra step.
+model ExamPaper {
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  examId             String          @map("exam_id") @db.Uuid
+  exam               Exam            @relation(fields: [examId], references: [id])
+  code               String
+  nameEn             String          @map("name_en")
+  nameAs             String?         @map("name_as")
+  qualificationLevel EducationLevel? @map("qualification_level")
+  isActive           Boolean         @default(false) @map("is_active")
+  sortOrder          Int             @default(0) @map("sort_order")
+
+  syllabi              Syllabus[]
+  events               ExamEvent[]
+  targetedBy           UserTargetExam[]
+  quizzes              Quiz[]
+  testSeries           TestSeries[]
+  testBlueprints       TestBlueprint[]
+  tests                Test[]
+  attempts             Attempt[]
+  pyqQuestions         Question[]            @relation("PyqPaper")
+  generationTargets    GenerationTarget[]
+  plans                Plan[]
+  entitlements         Entitlement[]
+  purchases            Purchase[]
+  contentItems         ContentItem[]
+  leaderboardSnapshots LeaderboardSnapshot[]
+
+  @@unique([examId, code])
+  @@map("exam_papers")
+}
+
+enum ExamCycleStatus {
+  /// Expected but not notified; dates are estimates.
+  ANTICIPATED
+  NOTIFIED
+  APPLICATION_OPEN
+  APPLICATION_CLOSED
+  ADMIT_CARD_OUT
+  EXAM_DONE
+  RESULT_OUT
+  COMPLETED
+  CANCELLED
+}
+
+/// One recruitment drive, e.g. "ADRE 3.0 (2027)".
+model ExamCycle {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  examId          String          @map("exam_id") @db.Uuid
+  exam            Exam            @relation(fields: [examId], references: [id])
+  label           String
+  year            Int             @db.SmallInt
+  status          ExamCycleStatus @default(ANTICIPATED)
+  vacancies       Int?
+  officialUrl     String?         @map("official_url")
+  notificationUrl String?         @map("notification_url")
+  notesEn         String?         @map("notes_en")
+  notesAs         String?         @map("notes_as")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  events     ExamEvent[]
+  syllabi    Syllabus[]
+  targetedBy UserTargetExam[]
+
+  @@unique([examId, label])
+  @@map("exam_cycles")
+}
+
+enum ExamEventType {
+  NOTIFICATION
+  APPLICATION_START
+  APPLICATION_END
+  FEE_PAYMENT_END
+  CORRECTION_WINDOW
+  ADMIT_CARD
+  PHYSICAL_TEST
+  EXAM
+  ANSWER_KEY
+  RESULT
+  DOCUMENT_VERIFICATION
+  OTHER
+}
+
+/// A dated milestone shown on the exam page and used for countdowns and alerts. Every event
+/// points at the document it came from and records who verified it: dates are high-stakes.
+model ExamEvent {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  cycleId          String          @map("cycle_id") @db.Uuid
+  cycle            ExamCycle       @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  /// Set when the date applies to one paper only (e.g. a level-wise exam date).
+  examPaperId      String?         @map("exam_paper_id") @db.Uuid
+  examPaper        ExamPaper?      @relation(fields: [examPaperId], references: [id])
+  type             ExamEventType
+  titleEn          String?         @map("title_en")
+  titleAs          String?         @map("title_as")
+  startsAt         DateTime        @map("starts_at") @db.Timestamptz(3)
+  endsAt           DateTime?       @map("ends_at") @db.Timestamptz(3)
+  isTentative      Boolean         @default(true) @map("is_tentative")
+  /// Apply / admit card / result link (always the official site).
+  linkUrl          String?         @map("link_url")
+  sourceDocumentId String?         @map("source_document_id") @db.Uuid
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id])
+  verifiedAt       DateTime?       @map("verified_at") @db.Timestamptz(3)
+  verifiedById     String?         @map("verified_by_id") @db.Uuid
+  verifiedBy       User?           @relation("ExamEventVerifier", fields: [verifiedById], references: [id])
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([cycleId, startsAt])
+  @@index([type, startsAt])
+  @@map("exam_events")
+}
+
+model Subject {
+  id                  String  @id @default(uuid(7)) @db.Uuid
+  code                String  @unique
+  nameEn              String  @map("name_en")
+  nameAs              String? @map("name_as")
+  /// Icon name from the app's icon set.
+  icon                String?
+  /// Whether explanations are mandatory for every question (maths, reasoning, aptitude).
+  explanationRequired Boolean @default(false) @map("explanation_required")
+  sortOrder           Int     @default(0) @map("sort_order")
+
+  topics               Topic[]
+  syllabusSubjects     SyllabusSubject[]
+  quizzes              Quiz[]
+  testSections         TestSection[]
+  attempts             Attempt[]
+  leaderboardSnapshots LeaderboardSnapshot[]
+
+  @@map("subjects")
+}
+
+/// One node of the shared topic tree (Subject → topic → sub-topic → …).
+model Topic {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  subjectId       String  @map("subject_id") @db.Uuid
+  subject         Subject @relation(fields: [subjectId], references: [id])
+  parentId        String? @map("parent_id") @db.Uuid
+  parent          Topic?  @relation("TopicTree", fields: [parentId], references: [id])
+  children        Topic[] @relation("TopicTree")
+  slug            String
+  nameEn          String  @map("name_en")
+  nameAs          String? @map("name_as")
+  /// Materialised path of slugs, e.g. "gk/assam-history/ahom-kingdom". Unique across the tree.
+  path            String  @unique
+  depth           Int     @db.SmallInt
+  sortOrder       Int     @default(0) @map("sort_order")
+  /// Guidance the content engine uses when generating for this topic (scope, sources, pitfalls).
+  generationNotes String? @map("generation_notes")
+  isActive        Boolean @default(true) @map("is_active")
+
+  syllabusTopics    SyllabusTopic[]
+  questionTopics    QuestionTopic[]
+  progress          UserTopicProgress[]
+  quizzes           Quiz[]
+  attempts          Attempt[]
+  generationTargets GenerationTarget[]
+  facts             FactEntry[]
+
+  @@unique([parentId, slug])
+  @@index([subjectId])
+  /// Created with text_pattern_ops in SQL for prefix queries; named so Prisma keeps it.
+  @@index([path], map: "topics_path_prefix_idx")
+  @@map("topics")
+}
+
+enum SyllabusStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+/// A versioned syllabus + exam pattern for one paper. Publishing a new version archives the old
+/// one; attempts keep pointing at the content they used, so history stays meaningful.
+model Syllabus {
+  id                   String          @id @default(uuid(7)) @db.Uuid
+  examPaperId          String          @map("exam_paper_id") @db.Uuid
+  examPaper            ExamPaper       @relation(fields: [examPaperId], references: [id])
+  cycleId              String?         @map("cycle_id") @db.Uuid
+  cycle                ExamCycle?      @relation(fields: [cycleId], references: [id])
+  version              Int
+  status               SyllabusStatus  @default(DRAFT)
+  totalQuestions       Int?            @map("total_questions")
+  totalMarks           Decimal?        @map("total_marks") @db.Decimal(7, 2)
+  durationMinutes      Int?            @map("duration_minutes")
+  negativeMarkPerWrong Decimal         @default(0) @map("negative_mark_per_wrong") @db.Decimal(4, 2)
+  sourceDocumentId     String?         @map("source_document_id") @db.Uuid
+  sourceDocument       SourceDocument? @relation(fields: [sourceDocumentId], references: [id])
+  notes                String?
+  publishedAt          DateTime?       @map("published_at") @db.Timestamptz(3)
+  createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  subjects   SyllabusSubject[]
+  blueprints TestBlueprint[]
+
+  @@unique([examPaperId, version])
+  @@map("syllabi")
+}
+
+/// "Subject syllabus": one subject inside one paper's syllabus, with its share of the paper.
+model SyllabusSubject {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  syllabusId    String   @map("syllabus_id") @db.Uuid
+  syllabus      Syllabus @relation(fields: [syllabusId], references: [id], onDelete: Cascade)
+  subjectId     String   @map("subject_id") @db.Uuid
+  subject       Subject  @relation(fields: [subjectId], references: [id])
+  questionCount Int?     @map("question_count")
+  marks         Decimal? @db.Decimal(7, 2)
+  /// Share of practice time to give this subject when the student picks "whole exam".
+  weightagePct  Decimal? @map("weightage_pct") @db.Decimal(5, 2)
+  /// Paper-specific name when it differs (e.g. "General English" vs "English").
+  titleEn       String?  @map("title_en")
+  titleAs       String?  @map("title_as")
+  sortOrder     Int      @default(0) @map("sort_order")
+
+  topics SyllabusTopic[]
+
+  @@unique([syllabusId, subjectId])
+  @@map("syllabus_subjects")
+}
+
+/// One topic in a subject syllabus, with its weight and how deep this paper goes.
+model SyllabusTopic {
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  syllabusSubjectId  String          @map("syllabus_subject_id") @db.Uuid
+  syllabusSubject    SyllabusSubject @relation(fields: [syllabusSubjectId], references: [id], onDelete: Cascade)
+  topicId            String          @map("topic_id") @db.Uuid
+  topic              Topic           @relation(fields: [topicId], references: [id])
+  weight             Decimal         @default(1) @db.Decimal(6, 3)
+  /// Questions above this difficulty are out of scope for this paper.
+  maxDifficulty      Difficulty      @default(HARD) @map("max_difficulty")
+  /// When true the whole subtree under the topic is in the syllabus.
+  includeDescendants Boolean         @default(true) @map("include_descendants")
+
+  @@unique([syllabusSubjectId, topicId])
+  @@index([topicId])
+  @@map("syllabus_topics")
+}

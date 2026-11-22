@@ -1,0 +1,150 @@
+// Mock tests and test series that follow the real exam pattern, with scheduled windows so
+// ranks are meaningful.
+
+/// How to assemble a mock for a paper: sections, counts, marks and difficulty mix.
+model TestBlueprint {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  examPaperId String    @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper @relation(fields: [examPaperId], references: [id])
+  syllabusId  String    @map("syllabus_id") @db.Uuid
+  syllabus    Syllabus  @relation(fields: [syllabusId], references: [id])
+  name        String
+  /// Sections (subject, count, marks, negative marks) and difficulty mix, validated by zod in
+  /// packages/shared. Kept as JSON because the assembler reads it as a whole.
+  config      Json
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tests Test[]
+
+  @@map("test_blueprints")
+}
+
+model TestSeries {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  examPaperId   String        @map("exam_paper_id") @db.Uuid
+  examPaper     ExamPaper     @relation(fields: [examPaperId], references: [id])
+  slug          String        @unique
+  titleEn       String        @map("title_en")
+  titleAs       String?       @map("title_as")
+  descriptionEn String?       @map("description_en")
+  descriptionAs String?       @map("description_as")
+  status        ContentStatus @default(DRAFT)
+  sortOrder     Int           @default(0) @map("sort_order")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tests Test[]
+
+  @@map("test_series")
+}
+
+enum TestKind {
+  FULL_MOCK
+  SECTIONAL
+  PYQ_PAPER
+  MINI_MOCK
+}
+
+enum TestStatus {
+  DRAFT
+  SCHEDULED
+  /// Window open: students can start.
+  LIVE
+  /// Window closed; ranks being computed.
+  CLOSED
+  RESULTS_PUBLISHED
+}
+
+model Test {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  seriesId        String?        @map("series_id") @db.Uuid
+  series          TestSeries?    @relation(fields: [seriesId], references: [id])
+  blueprintId     String?        @map("blueprint_id") @db.Uuid
+  blueprint       TestBlueprint? @relation(fields: [blueprintId], references: [id])
+  examPaperId     String         @map("exam_paper_id") @db.Uuid
+  examPaper       ExamPaper      @relation(fields: [examPaperId], references: [id])
+  kind            TestKind
+  status          TestStatus     @default(DRAFT)
+  titleEn         String         @map("title_en")
+  titleAs         String?        @map("title_as")
+  instructionsEn  String?        @map("instructions_en")
+  instructionsAs  String?        @map("instructions_as")
+  durationMinutes Int            @map("duration_minutes")
+  totalMarks      Decimal        @map("total_marks") @db.Decimal(7, 2)
+  isFree          Boolean        @default(false) @map("is_free")
+  opensAt         DateTime?      @map("opens_at") @db.Timestamptz(3)
+  closesAt        DateTime?      @map("closes_at") @db.Timestamptz(3)
+  resultsAt       DateTime?      @map("results_at") @db.Timestamptz(3)
+  /// Encrypted question pack students download before the window opens; the key is released at
+  /// opensAt, so a 10 AM rush never hits the server for questions.
+  packStorageKey  String?        @map("pack_storage_key")
+  packVersion     Int            @default(0) @map("pack_version")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sections  TestSection[]
+  questions TestQuestion[]
+  attempts  Attempt[]
+  results   TestResult[]
+
+  @@index([examPaperId, status, opensAt])
+  @@map("tests")
+}
+
+model TestSection {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  testId           String   @map("test_id") @db.Uuid
+  test             Test     @relation(fields: [testId], references: [id], onDelete: Cascade)
+  subjectId        String?  @map("subject_id") @db.Uuid
+  subject          Subject? @relation(fields: [subjectId], references: [id])
+  titleEn          String   @map("title_en")
+  titleAs          String?  @map("title_as")
+  position         Int      @db.SmallInt
+  questionCount    Int      @map("question_count") @db.SmallInt
+  marksPerQuestion Decimal  @map("marks_per_question") @db.Decimal(4, 2)
+  negativeMark     Decimal  @default(0) @map("negative_mark") @db.Decimal(4, 2)
+
+  questions TestQuestion[]
+
+  @@unique([testId, position])
+  @@map("test_sections")
+}
+
+model TestQuestion {
+  testId     String      @map("test_id") @db.Uuid
+  test       Test        @relation(fields: [testId], references: [id], onDelete: Cascade)
+  position   Int         @db.SmallInt
+  sectionId  String      @map("section_id") @db.Uuid
+  section    TestSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  questionId String      @map("question_id") @db.Uuid
+  question   Question    @relation(fields: [questionId], references: [id])
+
+  @@id([testId, position])
+  @@unique([testId, questionId])
+  @@map("test_questions")
+}
+
+/// Rank and breakdown for one student in one test, computed when the window closes.
+model TestResult {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  testId        String   @map("test_id") @db.Uuid
+  test          Test     @relation(fields: [testId], references: [id], onDelete: Cascade)
+  userId        String   @map("user_id") @db.Uuid
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attemptId     String   @unique @map("attempt_id") @db.Uuid
+  attempt       Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  score         Decimal  @db.Decimal(8, 2)
+  rank          Int
+  percentile    Float    @db.Real
+  districtRank  Int?     @map("district_rank")
+  /// Per-section score, accuracy and time, for the analysis screen.
+  sectionScores Json     @map("section_scores")
+  /// Weak topics found in this test, to suggest next practice.
+  weakTopicIds  String[] @map("weak_topic_ids") @db.Uuid
+  computedAt    DateTime @default(now()) @map("computed_at") @db.Timestamptz(3)
+
+  @@unique([testId, userId])
+  @@index([testId, rank])
+  @@map("test_results")
+}

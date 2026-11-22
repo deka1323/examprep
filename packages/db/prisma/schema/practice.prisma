@@ -1,0 +1,249 @@
+// Practice: quizzes, attempts, answers, per-question memory (no repeats + revision) and
+// per-topic progress.
+
+enum QuizKind {
+  /// Daily quiz on the home screen, the same for everyone preparing for a paper.
+  DAILY
+  CURRENT_AFFAIRS
+  /// Hand-picked or engine-assembled themed set.
+  CURATED
+  /// Fixed question set a student challenges friends with (async).
+  CHALLENGE
+  /// Fixed question set played together in real time.
+  LIVE
+}
+
+enum ContentStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum DifficultyMode {
+  EASY
+  MEDIUM
+  HARD
+  MIXED
+  ADAPTIVE
+}
+
+/// A fixed set of questions. Ad-hoc practice ("10 questions on Percentage") does not create a
+/// Quiz: its questions are chosen at start and recorded on the Attempt's answers.
+model Quiz {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  kind           QuizKind
+  status         ContentStatus  @default(DRAFT)
+  titleEn        String?        @map("title_en")
+  titleAs        String?        @map("title_as")
+  examPaperId    String?        @map("exam_paper_id") @db.Uuid
+  examPaper      ExamPaper?     @relation(fields: [examPaperId], references: [id])
+  subjectId      String?        @map("subject_id") @db.Uuid
+  subject        Subject?       @relation(fields: [subjectId], references: [id])
+  topicId        String?        @map("topic_id") @db.Uuid
+  topic          Topic?         @relation(fields: [topicId], references: [id])
+  mode           DifficultyMode @default(MIXED)
+  questionCount  Int            @map("question_count") @db.SmallInt
+  /// Whole-quiz time limit; null = untimed.
+  timeLimitSec   Int?           @map("time_limit_sec")
+  /// Per-question timer (live quizzes).
+  perQuestionSec Int?           @map("per_question_sec") @db.SmallInt
+  isPremium      Boolean        @default(false) @map("is_premium")
+  /// Null for system quizzes; the student who made it for challenges and live sessions.
+  createdById    String?        @map("created_by_id") @db.Uuid
+  createdBy      User?          @relation("QuizCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  availableFrom  DateTime?      @map("available_from") @db.Timestamptz(3)
+  availableUntil DateTime?      @map("available_until") @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  questions    QuizQuestion[]
+  attempts     Attempt[]
+  challenge    Challenge?
+  liveSessions LiveSession[]
+
+  @@index([kind, examPaperId, availableFrom])
+  @@map("quizzes")
+}
+
+model QuizQuestion {
+  quizId     String   @map("quiz_id") @db.Uuid
+  quiz       Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  position   Int      @db.SmallInt
+  questionId String   @map("question_id") @db.Uuid
+  question   Question @relation(fields: [questionId], references: [id])
+
+  @@id([quizId, position])
+  @@unique([quizId, questionId])
+  @@map("quiz_questions")
+}
+
+enum AttemptKind {
+  PRACTICE
+  QUIZ
+  TEST
+  LIVE
+  CHALLENGE
+  REVISION
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  /// Time ran out; scored on what was answered.
+  EXPIRED
+  ABANDONED
+}
+
+enum AttemptSource {
+  ONLINE
+  /// Taken offline from a downloaded pack and synced later.
+  OFFLINE_SYNC
+}
+
+/// One sitting: a practice set, a quiz, a mock test, a live game or a revision session.
+model Attempt {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind            AttemptKind
+  status          AttemptStatus  @default(IN_PROGRESS)
+  source          AttemptSource  @default(ONLINE)
+  /// Id the app generated (offline-safe). Re-sending the same attempt is a no-op.
+  clientAttemptId String         @map("client_attempt_id")
+  quizId          String?        @map("quiz_id") @db.Uuid
+  quiz            Quiz?          @relation(fields: [quizId], references: [id])
+  testId          String?        @map("test_id") @db.Uuid
+  test            Test?          @relation(fields: [testId], references: [id])
+  liveSessionId   String?        @map("live_session_id") @db.Uuid
+  liveSession     LiveSession?   @relation(fields: [liveSessionId], references: [id])
+  // What the student chose to practise (drives progress and leaderboard scopes).
+  examPaperId     String?        @map("exam_paper_id") @db.Uuid
+  examPaper       ExamPaper?     @relation(fields: [examPaperId], references: [id])
+  subjectId       String?        @map("subject_id") @db.Uuid
+  subject         Subject?       @relation(fields: [subjectId], references: [id])
+  topicId         String?        @map("topic_id") @db.Uuid
+  topic           Topic?         @relation(fields: [topicId], references: [id])
+  mode            DifficultyMode @default(MIXED)
+  language        Language
+  questionCount   Int            @map("question_count") @db.SmallInt
+  correctCount    Int            @default(0) @map("correct_count") @db.SmallInt
+  wrongCount      Int            @default(0) @map("wrong_count") @db.SmallInt
+  skippedCount    Int            @default(0) @map("skipped_count") @db.SmallInt
+  score           Decimal        @default(0) @db.Decimal(8, 2)
+  maxScore        Decimal        @default(0) @map("max_score") @db.Decimal(8, 2)
+  /// Leaderboard points earned (difficulty-weighted, capped per day).
+  points          Int            @default(0)
+  durationMs      Int?           @map("duration_ms")
+  appVersion      String?        @map("app_version")
+  startedAt       DateTime       @map("started_at") @db.Timestamptz(3)
+  submittedAt     DateTime?      @map("submitted_at") @db.Timestamptz(3)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  answers    AttemptAnswer[]
+  testResult TestResult?
+
+  @@unique([userId, clientAttemptId])
+  @@index([userId, startedAt(sort: Desc)])
+  @@index([testId, status])
+  @@index([quizId])
+  @@index([liveSessionId])
+  @@map("attempts")
+}
+
+enum AnswerConfidence {
+  SURE
+  /// The student marked it as a guess: it comes back in revision even if correct.
+  GUESS
+}
+
+/// One answer. The biggest table by far, so it is RANGE-partitioned by month on answered_at
+/// (see docs/SCHEMA.md) and old partitions are archived after their stats are rolled up.
+/// That is why answered_at is part of the primary key.
+model AttemptAnswer {
+  attemptId      String            @map("attempt_id") @db.Uuid
+  attempt        Attempt           @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId     String            @map("question_id") @db.Uuid
+  question       Question          @relation(fields: [questionId], references: [id])
+  /// Copied from the attempt so per-user queries never need a join.
+  userId         String            @map("user_id") @db.Uuid
+  position       Int               @db.SmallInt
+  /// Zero-based option index; null = skipped.
+  selectedOption Int?              @map("selected_option") @db.SmallInt
+  isCorrect      Boolean?          @map("is_correct")
+  confidence     AnswerConfidence?
+  timeMs         Int               @map("time_ms")
+  /// Changed answer before submitting (useful signal for revision and calibration).
+  changedCount   Int               @default(0) @map("changed_count") @db.SmallInt
+  answeredAt     DateTime          @map("answered_at") @db.Timestamptz(3)
+
+  @@id([attemptId, questionId, answeredAt])
+  @@index([userId, answeredAt])
+  @@index([questionId, answeredAt])
+  @@map("attempt_answers")
+}
+
+/// What one student knows about one question: whether they have seen it (no repeats), how
+/// they did, bookmarks, a private note, and spaced-repetition scheduling for revision.
+model UserQuestionState {
+  userId          String    @map("user_id") @db.Uuid
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  questionId      String    @map("question_id") @db.Uuid
+  question        Question  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  seenCount       Int       @default(0) @map("seen_count") @db.SmallInt
+  correctCount    Int       @default(0) @map("correct_count") @db.SmallInt
+  wrongCount      Int       @default(0) @map("wrong_count") @db.SmallInt
+  lastCorrect     Boolean?  @map("last_correct")
+  lastGuessed     Boolean   @default(false) @map("last_guessed")
+  firstSeenAt     DateTime  @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt      DateTime  @map("last_seen_at") @db.Timestamptz(3)
+  isBookmarked    Boolean   @default(false) @map("is_bookmarked")
+  bookmarkedAt    DateTime? @map("bookmarked_at") @db.Timestamptz(3)
+  note            String?
+  // Spaced repetition (SM-2 style): due date, interval, ease and repetitions.
+  srsDueAt        DateTime? @map("srs_due_at") @db.Timestamptz(3)
+  srsIntervalDays Float     @default(0) @map("srs_interval_days") @db.Real
+  srsEase         Float     @default(2.5) @map("srs_ease") @db.Real
+  srsRepetitions  Int       @default(0) @map("srs_repetitions") @db.SmallInt
+  /// Student said "I've got this": stop scheduling it for revision.
+  mastered        Boolean   @default(false)
+
+  @@id([userId, questionId])
+  @@index([userId, srsDueAt])
+  @@index([userId, isBookmarked])
+  @@index([userId, lastSeenAt(sort: Desc)])
+  @@map("user_question_states")
+}
+
+/// Progress per student per topic, maintained by workers. Per-exam progress ("34 of 50 topics
+/// started, 6 untouched") is this joined with the paper's syllabus topics.
+model UserTopicProgress {
+  userId          String    @map("user_id") @db.Uuid
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topicId         String    @map("topic_id") @db.Uuid
+  topic           Topic     @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  answered        Int       @default(0)
+  correct         Int       @default(0)
+  uniqueSeen      Int       @default(0) @map("unique_seen")
+  /// 0–1 estimate of mastery (recent accuracy weighted by difficulty, decays without practice).
+  mastery         Float     @default(0) @db.Real
+  lastPracticedAt DateTime? @map("last_practiced_at") @db.Timestamptz(3)
+
+  @@id([userId, topicId])
+  @@index([topicId])
+  @@map("user_topic_progress")
+}
+
+/// Per-day usage, for free-tier limits and rewarded-ad unlocks (IST calendar date).
+model DailyUsage {
+  userId            String   @map("user_id") @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date              DateTime @db.Date
+  questionsAnswered Int      @default(0) @map("questions_answered")
+  quizzesStarted    Int      @default(0) @map("quizzes_started") @db.SmallInt
+  mocksStarted      Int      @default(0) @map("mocks_started") @db.SmallInt
+  rewardedUnlocks   Int      @default(0) @map("rewarded_unlocks") @db.SmallInt
+  pointsEarned      Int      @default(0) @map("points_earned")
+
+  @@id([userId, date])
+  @@map("daily_usage")
+}

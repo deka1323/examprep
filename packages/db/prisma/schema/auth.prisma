@@ -1,0 +1,136 @@
+// Identity: Better Auth core models plus its phone-number, admin and two-factor plugin fields.
+// Students sign in with phone OTP (WhatsApp first, SMS fallback) or Google; staff sign in with
+// email + password + 2FA. Better Auth is configured to let the database generate UUIDv7 ids.
+//
+// Staff permissions come from the Foundry authz package (copied in as authz.prisma during
+// Phase 0, as in Kalpana MIS), which adds the `memberships` / `platformRoles` back-relations.
+
+enum UserKind {
+  STUDENT
+  STAFF
+}
+
+model User {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  kind                UserKind  @default(STUDENT)
+  name                String
+  /// Better Auth requires an email; phone-only students get a generated placeholder address.
+  email               String    @unique
+  emailVerified       Boolean   @default(false) @map("email_verified")
+  phoneNumber         String?   @unique @map("phone_number")
+  phoneNumberVerified Boolean   @default(false) @map("phone_number_verified")
+  image               String?
+  // Better Auth admin plugin
+  role                String?
+  banned              Boolean   @default(false)
+  banReason           String?   @map("ban_reason")
+  banExpires          DateTime? @map("ban_expires") @db.Timestamptz(3)
+  // Better Auth two-factor plugin (staff)
+  twoFactorEnabled    Boolean   @default(false) @map("two_factor_enabled")
+  /// Set when the account is deleted on request (DPDP): personal data is erased, the row stays
+  /// so aggregate statistics and foreign keys remain valid.
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions   Session[]
+  accounts   Account[]
+  twoFactors TwoFactor[]
+
+  profile        StudentProfile?
+  stats          UserStats?
+  targetExams    UserTargetExam[]
+  installations  DeviceInstallation[]
+  attempts       Attempt[]
+  questionStates UserQuestionState[]
+  topicProgress  UserTopicProgress[]
+  dailyUsage     DailyUsage[]
+  testResults    TestResult[]
+
+  ownedGroups      Group[]           @relation("GroupOwner")
+  groupMemberships GroupMember[]
+  challenges       Challenge[]
+  hostedSessions   LiveSession[]     @relation("LiveSessionHost")
+  liveSeats        LiveParticipant[]
+  createdQuizzes   Quiz[]            @relation("QuizCreator")
+
+  questionReports   QuestionReport[] @relation("QuestionReporter")
+  resolvedReports   QuestionReport[] @relation("QuestionReportResolver")
+  reviewedDrafts    QuestionDraft[]  @relation("DraftReviewer")
+  reviewedProposals ChangeProposal[] @relation("ProposalReviewer")
+  verifiedEvents    ExamEvent[]      @relation("ExamEventVerifier")
+
+  purchases          Purchase[]
+  entitlements       Entitlement[]
+  couponRedemptions  CouponRedemption[]
+  referralsMade      Referral[]         @relation("Referrer")
+  referredBy         Referral?          @relation("Referred")
+  attribution        UserAttribution?
+  adRewards          AdRewardGrant[]
+  leaderboardEntries LeaderboardEntry[]
+
+  @@index([kind, createdAt])
+  @@map("users")
+}
+
+model Session {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  token          String   @unique
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(3)
+  ipAddress      String?  @map("ip_address")
+  userAgent      String?  @map("user_agent")
+  /// Admin plugin: set when a staff member is viewing the app as this user (support).
+  impersonatedBy String?  @map("impersonated_by") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id") @db.Uuid
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(3)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+/// OTP codes and other short-lived verification values.
+model Verification {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+model TwoFactor {
+  id          String @id @default(uuid(7)) @db.Uuid
+  secret      String
+  backupCodes String @map("backup_codes")
+  userId      String @map("user_id") @db.Uuid
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("two_factors")
+}

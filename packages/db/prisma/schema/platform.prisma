@@ -1,0 +1,83 @@
+// Platform plumbing: remote config, feature flags, app releases, the audit log and the
+// transactional outbox.
+
+/// Values the app and services read at runtime without a release: free-tier limits, ad
+/// placements and caps, live-quiz limits, scoring weights, copy… Cached in Redis.
+model AppConfig {
+  key         String   @id
+  value       Json
+  description String?
+  /// Bumped on every change so clients can cheaply ask "anything new?".
+  version     Int      @default(1)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("app_config")
+}
+
+/// On/off switches with optional targeting (percentage rollout, app version, segment).
+model FeatureFlag {
+  key         String   @id
+  enabled     Boolean  @default(false)
+  /// Targeting rules, validated by zod (e.g. {"rolloutPct": 20, "minAppBuild": 31}).
+  rules       Json?
+  description String?
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("feature_flags")
+}
+
+/// Android builds. The app compares its build with these to show "update available" or to
+/// block a version that is no longer supported (API changes, security fixes).
+model AppRelease {
+  build             Int      @id
+  version           String
+  /// Builds below this are told they must update.
+  minSupportedBuild Int      @map("min_supported_build")
+  notesEn           String?  @map("notes_en")
+  notesAs           String?  @map("notes_as")
+  releasedAt        DateTime @default(now()) @map("released_at") @db.Timestamptz(3)
+
+  @@map("app_releases")
+}
+
+/// Every staff action and every sensitive system action. Append-only; no foreign keys so
+/// entries survive the deletion of whatever they describe.
+model AuditLog {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  actorId   String?  @map("actor_id") @db.Uuid
+  /// "staff", "system", "pipeline", "student".
+  actorType String   @map("actor_type")
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  before    Json?
+  after     Json?
+  ip        String?
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([entity, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Transactional outbox. Domain events are written in the same transaction as the change that
+/// caused them, then a relay publishes them to the job queue. No event is ever lost, even if
+/// the process dies between the commit and the publish.
+model OutboxEvent {
+  id          BigInt    @id @default(autoincrement())
+  /// e.g. "attempt.submitted", "purchase.verified", "question.suspended".
+  type        String
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  attempts    Int       @default(0) @db.SmallInt
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, id])
+  @@map("outbox_events")
+}

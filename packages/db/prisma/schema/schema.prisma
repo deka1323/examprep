@@ -1,0 +1,42 @@
+// Exam prep platform: database schema, split by domain (one file per area).
+//
+// Conventions
+//   - Tables and columns are snake_case (@@map / @map); Prisma models are PascalCase.
+//   - Primary keys are time-ordered UUIDv7 (`uuid(7)`, native `uuid` column): globally unique,
+//     safe to generate offline on the phone, and index-friendly because they sort by time.
+//   - Every timestamp is `timestamptz`.
+//   - Bilingual text is stored as an `…En` / `…As` column pair for short labels, and as
+//     per-language rows (QuestionTranslation) for long study content.
+//   - Things Prisma cannot express (table partitioning, pgvector indexes, the `vector`
+//     extension, partial indexes) live in hand-written SQL inside the migrations. See
+//     docs/SCHEMA.md, "Raw SQL in migrations".
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Languages the app is offered in. More can be added later without a schema change elsewhere.
+enum Language {
+  AS
+  EN
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+/// Educational qualification. Used to match a student to the exam papers they are eligible for.
+enum EducationLevel {
+  CLASS_8
+  HSLC
+  HS
+  GRADUATE
+  POST_GRADUATE
+}

@@ -1,0 +1,36 @@
+// Geography for local leaderboards: State → District → Block → Gaon Panchayat → Village.
+// Seeded from the Government of India's Local Government Directory (LGD), whose codes are
+// stable, so a re-import updates names without breaking anyone's saved location.
+
+enum LocationLevel {
+  STATE
+  DISTRICT
+  BLOCK
+  GAON_PANCHAYAT
+  VILLAGE
+}
+
+model Location {
+  id       String        @id @default(uuid(7)) @db.Uuid
+  level    LocationLevel
+  lgdCode  Int           @map("lgd_code")
+  nameEn   String        @map("name_en")
+  nameAs   String?       @map("name_as")
+  parentId String?       @map("parent_id") @db.Uuid
+  parent   Location?     @relation("LocationTree", fields: [parentId], references: [id])
+  children Location[]    @relation("LocationTree")
+  /// Materialised path of LGD codes from the state down, e.g. "18/290/1234". Prefix queries
+  /// ("everything in this district") use a text_pattern_ops index added in SQL.
+  path     String
+  isActive Boolean       @default(true) @map("is_active")
+
+  profilesHere     StudentProfile[] @relation("ProfileLocation")
+  profilesDistrict StudentProfile[] @relation("ProfileDistrict")
+  profilesBlock    StudentProfile[] @relation("ProfileBlock")
+
+  @@unique([level, lgdCode])
+  @@index([parentId])
+  /// Created with text_pattern_ops in SQL for prefix queries; named so Prisma keeps it.
+  @@index([path], map: "locations_path_prefix_idx")
+  @@map("locations")
+}

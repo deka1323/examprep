@@ -1,0 +1,51 @@
+// Leaderboards are served live from Redis sorted sets (one per scope × filter × period).
+// Postgres keeps (1) the source of truth to rebuild Redis from (attempts.points) and (2) a
+// frozen snapshot of each finished period, for history and "last week's winners".
+
+enum LeaderboardScope {
+  GLOBAL
+  DISTRICT
+  BLOCK
+  VILLAGE
+  GROUP
+}
+
+enum LeaderboardPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+  ALL_TIME
+}
+
+model LeaderboardSnapshot {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  scope       LeaderboardScope
+  /// Location id or group id; null for GLOBAL.
+  scopeRefId  String?           @map("scope_ref_id") @db.Uuid
+  examPaperId String?           @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper?        @relation(fields: [examPaperId], references: [id])
+  subjectId   String?           @map("subject_id") @db.Uuid
+  subject     Subject?          @relation(fields: [subjectId], references: [id])
+  period      LeaderboardPeriod
+  periodStart DateTime          @map("period_start") @db.Timestamptz(3)
+  periodEnd   DateTime          @map("period_end") @db.Timestamptz(3)
+  generatedAt DateTime          @default(now()) @map("generated_at") @db.Timestamptz(3)
+
+  entries LeaderboardEntry[]
+
+  @@index([scope, scopeRefId, examPaperId, subjectId, period, periodStart])
+  @@map("leaderboard_snapshots")
+}
+
+model LeaderboardEntry {
+  snapshotId String              @map("snapshot_id") @db.Uuid
+  snapshot   LeaderboardSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  rank       Int
+  userId     String              @map("user_id") @db.Uuid
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  points     Int
+
+  @@id([snapshotId, rank])
+  @@index([userId])
+  @@map("leaderboard_entries")
+}

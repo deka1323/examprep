@@ -1,0 +1,140 @@
+// Tips, motivation and witty reminders; push campaigns and deliveries; share-card templates.
+
+enum ContentItemKind {
+  TIP
+  MOTIVATION
+  REMINDER
+  STUDY_HACK
+  EXAM_STRATEGY
+}
+
+model ContentItem {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  kind        ContentItemKind
+  language    Language
+  title       String?
+  body        String
+  /// Situations it fits: "exam_near", "streak_lost", "low_score", "festival:bihu", …
+  tags        String[]
+  examPaperId String?         @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper?      @relation(fields: [examPaperId], references: [id])
+  status      ContentStatus   @default(DRAFT)
+  /// From the content engine or written by staff.
+  isGenerated Boolean         @default(true) @map("is_generated")
+  approvedAt  DateTime?       @map("approved_at") @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([kind, language, status])
+  @@map("content_items")
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  CANCELLED
+}
+
+model NotificationCampaign {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  name           String
+  /// {"as": {"title": …, "body": …}, "en": {…}}
+  message        Json
+  /// Deep link opened on tap, e.g. "app://quiz/daily".
+  deepLink       String?        @map("deep_link")
+  /// Audience rules (exam, district, plan, inactivity…) validated by zod.
+  segment        Json
+  status         CampaignStatus @default(DRAFT)
+  scheduledAt    DateTime?      @map("scheduled_at") @db.Timestamptz(3)
+  /// Send at each user's usual study time instead of all at once.
+  sendAtUserTime Boolean        @default(false) @map("send_at_user_time")
+  /// Counters filled in as deliveries happen.
+  stats          Json?
+  createdById    String?        @map("created_by_id") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  deliveries NotificationDelivery[]
+
+  @@index([status, scheduledAt])
+  @@map("notification_campaigns")
+}
+
+enum NotificationType {
+  CAMPAIGN
+  STREAK
+  REMINDER
+  EXAM_EVENT
+  TEST_LIVE
+  CHALLENGE
+  LIVE_INVITE
+  RESULT
+  SYSTEM
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SENT
+  FAILED
+  OPENED
+}
+
+/// One push sent to one user. High volume: kept for 90 days, then dropped (stats stay on the
+/// campaign). Frequency caps and quiet hours are checked against this table.
+model NotificationDelivery {
+  id         String                @id @default(uuid(7)) @db.Uuid
+  userId     String                @map("user_id") @db.Uuid
+  campaignId String?               @map("campaign_id") @db.Uuid
+  campaign   NotificationCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  type       NotificationType
+  title      String
+  body       String
+  data       Json?
+  status     DeliveryStatus        @default(QUEUED)
+  error      String?
+  sentAt     DateTime?             @map("sent_at") @db.Timestamptz(3)
+  openedAt   DateTime?             @map("opened_at") @db.Timestamptz(3)
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([campaignId])
+  @@map("notification_deliveries")
+}
+
+enum ShareKind {
+  QUIZ_RESULT
+  GROUP_RESULT
+  LIVE_PODIUM
+  TEST_RANK
+  STREAK
+  EXAM_COUNTDOWN
+  INVITE
+}
+
+enum ShareFormat {
+  /// 1080×1920: WhatsApp Status, Instagram Story
+  STORY
+  /// 1080×1080: Instagram / Facebook post
+  SQUARE
+  /// 1200×630: link previews
+  LANDSCAPE
+}
+
+/// Design of a share card, edited in the admin panel and rendered on the server.
+model ShareTemplate {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  kind        ShareKind
+  format      ShareFormat
+  language    Language
+  name        String
+  /// Layout, colours and text slots, interpreted by the renderer.
+  definition  Json
+  /// Pre-filled message text sent with the image ({score}, {rank}, {link} placeholders).
+  messageText String      @map("message_text")
+  isActive    Boolean     @default(false) @map("is_active")
+  version     Int         @default(1)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([kind, format, language, isActive])
+  @@map("share_templates")
+}

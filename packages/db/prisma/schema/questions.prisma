@@ -1,0 +1,241 @@
+// The question bank. Only PUBLISHED questions are ever served. The content engine writes to
+// QuestionDraft (content-engine.prisma); approval promotes a draft into a Question.
+
+enum QuestionFormat {
+  /// Plain stem with options.
+  SINGLE_CHOICE
+  /// "Consider the following statements… which are correct?"
+  STATEMENT_BASED
+  ASSERTION_REASON
+  MATCH_THE_FOLLOWING
+  /// Stem refers to a figure (non-verbal reasoning, charts, maps).
+  FIGURE_BASED
+}
+
+enum QuestionStatus {
+  IN_REVIEW
+  PUBLISHED
+  /// Pulled from circulation automatically (user reports, statistical red flags) pending review.
+  SUSPENDED
+  RETIRED
+}
+
+enum QuestionOrigin {
+  GENERATED
+  /// Taken from an official previous-year paper and shown with a "PYQ <year>" badge.
+  PYQ_OFFICIAL
+  /// Modelled on a PYQ but rewritten.
+  PYQ_ADAPTED
+  MANUAL
+}
+
+model Question {
+  id                String         @id @default(uuid(7)) @db.Uuid
+  /// Short human-friendly number shown in the admin panel and on reports ("Q#10423").
+  number            Int            @unique @default(autoincrement())
+  format            QuestionFormat @default(SINGLE_CHOICE)
+  status            QuestionStatus @default(IN_REVIEW)
+  origin            QuestionOrigin
+  /// The label (EASY/MEDIUM/HARD) used to filter by mode. Starts as the generator's estimate and
+  /// is re-derived from real answers once calibrated.
+  difficulty        Difficulty
+  /// Item-response-theory difficulty (b) and discrimination (a), fitted from real attempts.
+  irtDifficulty     Float?         @map("irt_difficulty")
+  irtDiscrimination Float?         @map("irt_discrimination")
+  calibratedAt      DateTime?      @map("calibrated_at") @db.Timestamptz(3)
+  optionCount       Int            @default(4) @map("option_count") @db.SmallInt
+  /// Zero-based index into each translation's options array. Same in every language.
+  correctOption     Int            @map("correct_option") @db.SmallInt
+  hasExplanation    Boolean        @default(false) @map("has_explanation")
+  /// Current-affairs and time-sensitive facts expire and stop being served after this date.
+  validUntil        DateTime?      @map("valid_until") @db.Timestamptz(3)
+  isCurrentAffairs  Boolean        @default(false) @map("is_current_affairs")
+  pyqExamPaperId    String?        @map("pyq_exam_paper_id") @db.Uuid
+  pyqExamPaper      ExamPaper?     @relation("PyqPaper", fields: [pyqExamPaperId], references: [id])
+  pyqYear           Int?           @map("pyq_year") @db.SmallInt
+  sourceUrl         String?        @map("source_url")
+  /// Hash of the normalised English stem + options: blocks exact duplicates.
+  contentHash       String         @unique @map("content_hash")
+  /// Pipeline confidence at approval time (0–1).
+  qualityScore      Float?         @map("quality_score") @db.Real
+  version           Int            @default(1)
+  publishedAt       DateTime?      @map("published_at") @db.Timestamptz(3)
+  suspendedReason   String?        @map("suspended_reason")
+  retiredAt         DateTime?      @map("retired_at") @db.Timestamptz(3)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  translations QuestionTranslation[]
+  topics       QuestionTopic[]
+  assets       QuestionAsset[]
+  stats        QuestionStats?
+  reports      QuestionReport[]
+  revisions    QuestionRevision[]
+  draft        QuestionDraft?
+  quizSlots    QuizQuestion[]
+  testSlots    TestQuestion[]
+  answers      AttemptAnswer[]
+  userStates   UserQuestionState[]
+  embedding    QuestionEmbedding?
+
+  @@index([status, difficulty])
+  @@index([status, validUntil])
+  @@map("questions")
+}
+
+/// The text of a question in one language.
+///
+/// Text format: a small, safe Markdown subset (bold, italic, line breaks, lists, tables) plus
+/// inline/display maths as $…$ / $$…$$, and asset references as ![](asset:<id>). The server
+/// pre-renders maths to SVG so cheap phones never run a maths engine.
+model QuestionTranslation {
+  questionId          String    @map("question_id") @db.Uuid
+  question            Question  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  language            Language
+  stem                String
+  /// Array of option strings, in display order. Length = Question.optionCount.
+  options             Json
+  explanation         String?
+  /// Short "why the others are wrong" notes, one per option (null where nothing to add).
+  optionRationales    Json?     @map("option_rationales")
+  isMachineTranslated Boolean   @default(false) @map("is_machine_translated")
+  reviewedAt          DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([questionId, language])
+  @@map("question_translations")
+}
+
+model QuestionTopic {
+  questionId String   @map("question_id") @db.Uuid
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  topicId    String   @map("topic_id") @db.Uuid
+  topic      Topic    @relation(fields: [topicId], references: [id])
+  /// The topic the question counts towards in progress tracking.
+  isPrimary  Boolean  @default(true) @map("is_primary")
+
+  @@id([questionId, topicId])
+  @@index([topicId, questionId])
+  @@map("question_topics")
+}
+
+enum AssetKind {
+  IMAGE
+  /// Pre-rendered maths (generated from the $…$ source, cached on the CDN).
+  MATH_SVG
+  DIAGRAM
+}
+
+enum AssetPlacement {
+  STEM
+  OPTION
+  EXPLANATION
+}
+
+model QuestionAsset {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  questionId  String         @map("question_id") @db.Uuid
+  question    Question       @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  kind        AssetKind
+  placement   AssetPlacement
+  optionIndex Int?           @map("option_index") @db.SmallInt
+  /// Null = same asset for both languages.
+  language    Language?
+  storageKey  String         @map("storage_key")
+  width       Int
+  height      Int
+  /// Alt text for screen readers (TalkBack).
+  altEn       String?        @map("alt_en")
+  altAs       String?        @map("alt_as")
+
+  @@index([questionId])
+  @@map("question_assets")
+}
+
+/// Answer statistics per question, rolled up nightly from attempt_answers.
+model QuestionStats {
+  questionId    String   @id @map("question_id") @db.Uuid
+  question      Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  attempts      Int      @default(0)
+  correct       Int      @default(0)
+  skipped       Int      @default(0)
+  avgTimeMs     Int?     @map("avg_time_ms")
+  /// Share of students who answered correctly.
+  pValue        Float?   @map("p_value") @db.Real
+  /// Point-biserial correlation with overall ability. Negative = probably a wrong answer key.
+  pointBiserial Float?   @map("point_biserial") @db.Real
+  /// How often each option was picked, e.g. [120, 15, 9, 4].
+  optionPicks   Json?    @map("option_picks")
+  openReports   Int      @default(0) @map("open_reports")
+  computedAt    DateTime @default(now()) @map("computed_at") @db.Timestamptz(3)
+
+  @@index([pointBiserial])
+  @@map("question_stats")
+}
+
+enum ReportReason {
+  WRONG_ANSWER
+  WRONG_EXPLANATION
+  TYPO
+  UNCLEAR
+  TRANSLATION
+  OUTDATED
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  ACCEPTED
+  REJECTED
+}
+
+model QuestionReport {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  questionId   String       @map("question_id") @db.Uuid
+  question     Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  userId       String?      @map("user_id") @db.Uuid
+  user         User?        @relation("QuestionReporter", fields: [userId], references: [id], onDelete: SetNull)
+  language     Language
+  reason       ReportReason
+  note         String?
+  status       ReportStatus @default(OPEN)
+  resolvedById String?      @map("resolved_by_id") @db.Uuid
+  resolvedBy   User?        @relation("QuestionReportResolver", fields: [resolvedById], references: [id])
+  resolvedAt   DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  resolution   String?
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@index([questionId])
+  @@map("question_reports")
+}
+
+/// Full snapshot of a question before each edit, so every change can be audited and undone.
+model QuestionRevision {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  questionId   String   @map("question_id") @db.Uuid
+  question     Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  version      Int
+  snapshot     Json
+  changedById  String?  @map("changed_by_id") @db.Uuid
+  changeReason String?  @map("change_reason")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([questionId, version])
+  @@map("question_revisions")
+}
+
+/// Semantic embedding of a question's stem + options: near-duplicate detection and "similar
+/// questions". EXTERNAL TABLE (see prisma.config.ts): created and indexed (HNSW) by hand-written
+/// SQL, never altered by Prisma migrations, but still readable through the Prisma client.
+/// Written by the content engine.
+model QuestionEmbedding {
+  questionId String                      @id @map("question_id") @db.Uuid
+  question   Question                    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  /// Embedding model id, so vectors from different models are never compared.
+  model      String
+  embedding  Unsupported("vector(1024)")
+  updatedAt  DateTime                    @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("question_embeddings")
+}

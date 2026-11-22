@@ -1,0 +1,298 @@
+// Plans, Google Play purchases, entitlements, offers/coupons, creators, referrals and ads.
+//
+// Google Play is the only store. Play is the source of truth for what was paid; Entitlement is
+// the source of truth for what a user may access (paid, referral reward, promo or staff grant).
+// The app always asks the server, never decides access itself.
+
+enum PlanTier {
+  BASIC
+  PRO
+}
+
+enum PlanScope {
+  /// One exam paper of the student's choice.
+  SINGLE_EXAM
+  ALL_EXAMS
+}
+
+enum PlanBilling {
+  /// Auto-renewing Play subscription (monthly, quarterly…).
+  SUBSCRIPTION
+  /// One-time Play product valid until the chosen exam's date ("exam pass").
+  EXAM_PASS
+}
+
+model Plan {
+  id                String      @id @default(uuid(7)) @db.Uuid
+  code              String      @unique
+  nameEn            String      @map("name_en")
+  nameAs            String?     @map("name_as")
+  tier              PlanTier
+  scope             PlanScope
+  billing           PlanBilling
+  /// Play product id (subscription or one-time product).
+  playProductId     String      @map("play_product_id")
+  /// Play base plan id, for subscriptions.
+  playBasePlanId    String?     @map("play_base_plan_id")
+  /// Exam pass for one specific paper (null = student chooses).
+  examPaperId       String?     @map("exam_paper_id") @db.Uuid
+  examPaper         ExamPaper?  @relation(fields: [examPaperId], references: [id])
+  /// Display price in paise. The real price always comes from Play at checkout.
+  displayPricePaise Int         @map("display_price_paise")
+  /// What the plan includes, rendered on the paywall.
+  features          Json
+  isActive          Boolean     @default(false) @map("is_active")
+  sortOrder         Int         @default(0) @map("sort_order")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  offers    PlayOffer[]
+  purchases Purchase[]
+
+  @@unique([playProductId, playBasePlanId])
+  @@map("plans")
+}
+
+enum OfferKind {
+  INTRO
+  FREE_TRIAL
+  DISCOUNT
+  SEASONAL
+  CREATOR
+  WIN_BACK
+}
+
+/// A Google Play offer on a plan. Created in Play (by hand or through the API from the admin
+/// panel); the server decides which offer a user may see, so coupons map onto these.
+model PlayOffer {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  planId        String    @map("plan_id") @db.Uuid
+  plan          Plan      @relation(fields: [planId], references: [id])
+  playOfferId   String    @map("play_offer_id")
+  kind          OfferKind
+  labelEn       String    @map("label_en")
+  labelAs       String?   @map("label_as")
+  /// For the paywall: percentage off or free days, shown next to the struck-through price.
+  discountPct   Int?      @map("discount_pct") @db.SmallInt
+  freeDays      Int?      @map("free_days") @db.SmallInt
+  /// Shown to every eligible user without a code (seasonal sales).
+  isAutoApplied Boolean   @default(false) @map("is_auto_applied")
+  validFrom     DateTime? @map("valid_from") @db.Timestamptz(3)
+  validUntil    DateTime? @map("valid_until") @db.Timestamptz(3)
+  isActive      Boolean   @default(true) @map("is_active")
+
+  coupons   Coupon[]
+  purchases Purchase[]
+
+  @@unique([planId, playOfferId])
+  @@map("play_offers")
+}
+
+/// A YouTuber or community promoter. Their code unlocks an offer and every install, signup and
+/// purchase is attributed to them.
+model Creator {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String
+  channelUrl  String?  @map("channel_url")
+  contact     String?
+  /// Revenue share in basis points (1000 = 10%), for the payout report.
+  revShareBps Int      @default(0) @map("rev_share_bps") @db.SmallInt
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  coupons      Coupon[]
+  attributions UserAttribution[]
+
+  @@map("creators")
+}
+
+enum CouponKind {
+  /// Unlocks a Play offer at checkout.
+  PLAY_OFFER
+  /// Grants free days of a tier directly (no payment involved).
+  FREE_DAYS
+}
+
+model Coupon {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  /// What the student types. Stored upper-case.
+  code            String     @unique
+  kind            CouponKind
+  offerId         String?    @map("offer_id") @db.Uuid
+  offer           PlayOffer? @relation(fields: [offerId], references: [id])
+  grantTier       PlanTier?  @map("grant_tier")
+  grantDays       Int?       @map("grant_days") @db.SmallInt
+  creatorId       String?    @map("creator_id") @db.Uuid
+  creator         Creator?   @relation(fields: [creatorId], references: [id])
+  maxRedemptions  Int?       @map("max_redemptions")
+  perUserLimit    Int        @default(1) @map("per_user_limit") @db.SmallInt
+  redemptionCount Int        @default(0) @map("redemption_count")
+  /// Who may use it (new users, district, exam, lapsed subscribers…), validated by zod.
+  eligibility     Json?
+  validFrom       DateTime?  @map("valid_from") @db.Timestamptz(3)
+  validUntil      DateTime?  @map("valid_until") @db.Timestamptz(3)
+  isActive        Boolean    @default(true) @map("is_active")
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  redemptions CouponRedemption[]
+  purchases   Purchase[]
+
+  @@index([creatorId])
+  @@map("coupons")
+}
+
+model CouponRedemption {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  couponId   String    @map("coupon_id") @db.Uuid
+  coupon     Coupon    @relation(fields: [couponId], references: [id])
+  userId     String    @map("user_id") @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Set when the redemption led to a purchase (PLAY_OFFER coupons).
+  purchaseId String?   @unique @map("purchase_id") @db.Uuid
+  purchase   Purchase? @relation(fields: [purchaseId], references: [id])
+  redeemedAt DateTime  @default(now()) @map("redeemed_at") @db.Timestamptz(3)
+
+  @@index([couponId])
+  @@index([userId])
+  @@map("coupon_redemptions")
+}
+
+enum PurchaseState {
+  PENDING
+  ACTIVE
+  IN_GRACE_PERIOD
+  ON_HOLD
+  PAUSED
+  CANCELED
+  EXPIRED
+  REFUNDED
+  REVOKED
+}
+
+/// A Google Play purchase, verified on the server with the Play Developer API and kept up to
+/// date by real-time developer notifications.
+model Purchase {
+  id                  String        @id @default(uuid(7)) @db.Uuid
+  userId              String        @map("user_id") @db.Uuid
+  user                User          @relation(fields: [userId], references: [id])
+  planId              String        @map("plan_id") @db.Uuid
+  plan                Plan          @relation(fields: [planId], references: [id])
+  offerId             String?       @map("offer_id") @db.Uuid
+  offer               PlayOffer?    @relation(fields: [offerId], references: [id])
+  couponId            String?       @map("coupon_id") @db.Uuid
+  coupon              Coupon?       @relation(fields: [couponId], references: [id])
+  /// The exam paper an exam pass / single-exam plan was bought for.
+  examPaperId         String?       @map("exam_paper_id") @db.Uuid
+  examPaper           ExamPaper?    @relation(fields: [examPaperId], references: [id])
+  purchaseToken       String        @unique @map("purchase_token")
+  orderId             String?       @map("order_id")
+  /// Previous token when Play replaces a subscription (upgrade/downgrade).
+  linkedPurchaseToken String?       @map("linked_purchase_token")
+  state               PurchaseState @default(PENDING)
+  autoRenewing        Boolean       @default(false) @map("auto_renewing")
+  acknowledged        Boolean       @default(false)
+  pricePaise          Int?          @map("price_paise")
+  currency            String?
+  startsAt            DateTime?     @map("starts_at") @db.Timestamptz(3)
+  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(3)
+  /// Latest raw response from Play, for support and audits.
+  raw                 Json?
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  entitlements Entitlement[]
+  redemption   CouponRedemption?
+
+  @@index([userId, state])
+  @@index([expiresAt])
+  @@map("purchases")
+}
+
+enum EntitlementSource {
+  PURCHASE
+  REFERRAL
+  COUPON
+  PROMO
+  STAFF_GRANT
+}
+
+/// The right to use a tier, for one exam paper or all of them, for a period. Access checks
+/// read only this table (cached in Redis).
+model Entitlement {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  userId      String            @map("user_id") @db.Uuid
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tier        PlanTier
+  /// Null = all exams.
+  examPaperId String?           @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper?        @relation(fields: [examPaperId], references: [id])
+  source      EntitlementSource
+  purchaseId  String?           @map("purchase_id") @db.Uuid
+  purchase    Purchase?         @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  startsAt    DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime          @map("ends_at") @db.Timestamptz(3)
+  revokedAt   DateTime?         @map("revoked_at") @db.Timestamptz(3)
+  note        String?
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, endsAt])
+  @@map("entitlements")
+}
+
+enum ReferralStatus {
+  /// Friend installed via the link.
+  INSTALLED
+  /// Friend completed onboarding and a first quiz (the qualifying action).
+  QUALIFIED
+  REWARDED
+  /// Same device / suspicious pattern.
+  REJECTED
+}
+
+model Referral {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  referrerId String         @map("referrer_id") @db.Uuid
+  referrer   User           @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referredId String         @unique @map("referred_id") @db.Uuid
+  referred   User           @relation("Referred", fields: [referredId], references: [id], onDelete: Cascade)
+  status     ReferralStatus @default(INSTALLED)
+  rewardedAt DateTime?      @map("rewarded_at") @db.Timestamptz(3)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([referrerId, status])
+  @@map("referrals")
+}
+
+/// Where a user came from (Play install referrer + UTM), for creator and channel reporting.
+model UserAttribution {
+  userId          String   @id @map("user_id") @db.Uuid
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creatorId       String?  @map("creator_id") @db.Uuid
+  creator         Creator? @relation(fields: [creatorId], references: [id])
+  installReferrer String?  @map("install_referrer")
+  utmSource       String?  @map("utm_source")
+  utmMedium       String?  @map("utm_medium")
+  utmCampaign     String?  @map("utm_campaign")
+  inviteCode      String?  @map("invite_code")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([creatorId])
+  @@index([utmSource, utmCampaign])
+  @@map("user_attributions")
+}
+
+/// A rewarded ad the student watched, confirmed by AdMob's server-side verification callback.
+/// The unique transaction id makes replayed callbacks harmless.
+model AdRewardGrant {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactionId String   @unique @map("transaction_id")
+  adUnitId      String   @map("ad_unit_id")
+  rewardType    String   @map("reward_type")
+  rewardAmount  Int      @map("reward_amount")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@map("ad_reward_grants")
+}

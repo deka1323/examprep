@@ -1,0 +1,114 @@
+// Groups of friends, async challenges and real-time live quiz sessions.
+// Live game state (current question, timers, who answered) lives in Redis while the game runs;
+// these tables hold the durable record: who played, final scores and ranks.
+
+enum GroupRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Group {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  name       String
+  ownerId    String   @map("owner_id") @db.Uuid
+  owner      User     @relation("GroupOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  /// Code in the WhatsApp invite link.
+  inviteCode String   @unique @map("invite_code")
+  maxMembers Int      @default(100) @map("max_members") @db.SmallInt
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  members      GroupMember[]
+  challenges   Challenge[]
+  liveSessions LiveSession[]
+
+  @@index([ownerId])
+  @@map("groups")
+}
+
+model GroupMember {
+  groupId  String    @map("group_id") @db.Uuid
+  group    Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId   String    @map("user_id") @db.Uuid
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     GroupRole @default(MEMBER)
+  joinedAt DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("group_members")
+}
+
+enum ChallengeStatus {
+  OPEN
+  CLOSED
+}
+
+/// "Beat my score": a fixed quiz shared by link; anyone who opens it plays the same questions
+/// before it expires, then everyone sees the scoreboard and answers.
+model Challenge {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  quizId     String          @unique @map("quiz_id") @db.Uuid
+  quiz       Quiz            @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  creatorId  String          @map("creator_id") @db.Uuid
+  creator    User            @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  groupId    String?         @map("group_id") @db.Uuid
+  group      Group?          @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  inviteCode String          @unique @map("invite_code")
+  status     ChallengeStatus @default(OPEN)
+  expiresAt  DateTime        @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([creatorId])
+  @@map("challenges")
+}
+
+enum LiveSessionStatus {
+  LOBBY
+  RUNNING
+  FINISHED
+  CANCELLED
+}
+
+model LiveSession {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  quizId         String            @map("quiz_id") @db.Uuid
+  quiz           Quiz              @relation(fields: [quizId], references: [id])
+  hostId         String            @map("host_id") @db.Uuid
+  host           User              @relation("LiveSessionHost", fields: [hostId], references: [id], onDelete: Cascade)
+  groupId        String?           @map("group_id") @db.Uuid
+  group          Group?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  /// Short code friends type or tap to join (e.g. "K7Q2XM").
+  joinCode       String            @unique @map("join_code")
+  status         LiveSessionStatus @default(LOBBY)
+  maxPlayers     Int               @default(50) @map("max_players") @db.SmallInt
+  perQuestionSec Int               @default(20) @map("per_question_sec") @db.SmallInt
+  /// Public "mega quiz" run by the platform (scheduled, open to everyone).
+  isPublicEvent  Boolean           @default(false) @map("is_public_event")
+  scheduledAt    DateTime?         @map("scheduled_at") @db.Timestamptz(3)
+  startedAt      DateTime?         @map("started_at") @db.Timestamptz(3)
+  endedAt        DateTime?         @map("ended_at") @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  participants LiveParticipant[]
+  attempts     Attempt[]
+
+  @@index([status, scheduledAt])
+  @@map("live_sessions")
+}
+
+model LiveParticipant {
+  sessionId    String      @map("session_id") @db.Uuid
+  session      LiveSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId       String      @map("user_id") @db.Uuid
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score        Int         @default(0)
+  correctCount Int         @default(0) @map("correct_count") @db.SmallInt
+  finalRank    Int?        @map("final_rank")
+  joinedAt     DateTime    @default(now()) @map("joined_at") @db.Timestamptz(3)
+  leftAt       DateTime?   @map("left_at") @db.Timestamptz(3)
+
+  @@id([sessionId, userId])
+  @@index([userId])
+  @@map("live_participants")
+}

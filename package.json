@@ -1,0 +1,12 @@
+{
+  "name": "examprep",
+  "private": true,
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "db:validate": "pnpm --filter @examprep/db validate",
+    "db:format": "pnpm --filter @examprep/db format"
+  }
+}

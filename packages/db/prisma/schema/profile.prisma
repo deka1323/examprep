@@ -1,0 +1,113 @@
+// Student profile, reading preferences, target exams, streaks and devices.
+
+enum LeaderboardVisibility {
+  PUBLIC
+  /// Only people in the student's groups see their name; elsewhere they appear as "Aspirant".
+  GROUPS_ONLY
+  HIDDEN
+}
+
+enum ReadingTheme {
+  SYSTEM
+  LIGHT
+  DARK
+  SEPIA
+}
+
+model StudentProfile {
+  userId                String                @id @map("user_id") @db.Uuid
+  user                  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName           String                @map("display_name")
+  educationLevel        EducationLevel?       @map("education_level")
+  birthYear             Int?                  @map("birth_year") @db.SmallInt
+  /// The most specific place the student picked (usually a village). District and block are
+  /// stored alongside so local leaderboards need no tree walk.
+  locationId            String?               @map("location_id") @db.Uuid
+  location              Location?             @relation("ProfileLocation", fields: [locationId], references: [id])
+  districtId            String?               @map("district_id") @db.Uuid
+  district              Location?             @relation("ProfileDistrict", fields: [districtId], references: [id])
+  blockId               String?               @map("block_id") @db.Uuid
+  block                 Location?             @relation("ProfileBlock", fields: [blockId], references: [id])
+  leaderboardVisibility LeaderboardVisibility @default(PUBLIC) @map("leaderboard_visibility")
+
+  // Reading and study preferences, synced so a reinstall keeps them.
+  appLanguage        Language     @default(AS) @map("app_language")
+  /// Language questions are shown in first; the other one is one tap away.
+  questionLanguage   Language     @default(AS) @map("question_language")
+  /// Show both languages under each other (as many printed exam papers do).
+  showBilingual      Boolean      @default(false) @map("show_bilingual")
+  readingFontScale   Float        @default(1.0) @map("reading_font_scale") @db.Real
+  readingTheme       ReadingTheme @default(SYSTEM) @map("reading_theme")
+  dailyGoalQuestions Int          @default(30) @map("daily_goal_questions") @db.SmallInt
+  /// Local time window (minutes after midnight, IST) in which no push notification is sent.
+  quietStartMinute   Int          @default(1320) @map("quiet_start_minute") @db.SmallInt
+  quietEndMinute     Int          @default(420) @map("quiet_end_minute") @db.SmallInt
+  /// When the student usually studies, learned from activity; used to time reminders.
+  usualStudyMinute   Int?         @map("usual_study_minute") @db.SmallInt
+
+  onboardedAt DateTime? @map("onboarded_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([districtId])
+  @@index([blockId])
+  @@index([locationId])
+  @@map("student_profiles")
+}
+
+/// Exams (papers) the student is preparing for. One is primary and drives the home screen.
+model UserTargetExam {
+  userId      String     @map("user_id") @db.Uuid
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examPaperId String     @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper  @relation(fields: [examPaperId], references: [id])
+  /// The recruitment cycle being targeted, when known (drives the countdown).
+  cycleId     String?    @map("cycle_id") @db.Uuid
+  cycle       ExamCycle? @relation(fields: [cycleId], references: [id])
+  isPrimary   Boolean    @default(false) @map("is_primary")
+  addedAt     DateTime   @default(now()) @map("added_at") @db.Timestamptz(3)
+
+  @@id([userId, examPaperId])
+  @@index([examPaperId])
+  @@map("user_target_exams")
+}
+
+/// Running totals, maintained by workers from attempt events (never computed on read).
+model UserStats {
+  userId         String    @id @map("user_id") @db.Uuid
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentStreak  Int       @default(0) @map("current_streak")
+  longestStreak  Int       @default(0) @map("longest_streak")
+  /// Streak freezes earned (e.g. from a weekly goal) that protect one missed day each.
+  streakFreezes  Int       @default(0) @map("streak_freezes") @db.SmallInt
+  lastActiveDate DateTime? @map("last_active_date") @db.Date
+  totalAnswered  Int       @default(0) @map("total_answered")
+  totalCorrect   Int       @default(0) @map("total_correct")
+  xp             BigInt    @default(0)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("user_stats")
+}
+
+/// One app install. Holds the push token and what the server needs to enforce minimum versions.
+model DeviceInstallation {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  /// Random id the app generates on first launch.
+  installationId   String   @unique @map("installation_id")
+  userId           String?  @map("user_id") @db.Uuid
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fcmToken         String?  @unique @map("fcm_token")
+  appVersion       String   @map("app_version")
+  appBuild         Int      @map("app_build")
+  osVersion        String?  @map("os_version")
+  deviceModel      String?  @map("device_model")
+  locale           String?
+  /// Last Play Integrity verdict (summary), used by anti-cheat on live quizzes and mocks.
+  integrityVerdict String?  @map("integrity_verdict")
+  pushEnabled      Boolean  @default(true) @map("push_enabled")
+  lastSeenAt       DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("device_installations")
+}

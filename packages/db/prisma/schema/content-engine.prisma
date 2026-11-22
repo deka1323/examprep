@@ -1,0 +1,241 @@
+// The automated content engine (Python, Prefect): sources it watches, documents it fetched,
+// changes it proposes, the Assam fact base, generation targets, drafts and cost tracking.
+// The engine writes only to these tables; nothing reaches students without passing approval.
+
+enum SourceKind {
+  OFFICIAL
+  AGGREGATOR
+  NEWS
+  GOVERNMENT_PRESS
+  TEXTBOOK
+}
+
+model Source {
+  id                String     @id @default(uuid(7)) @db.Uuid
+  name              String
+  kind              SourceKind
+  url               String     @unique
+  /// How often to check, in minutes.
+  crawlEveryMinutes Int        @default(1440) @map("crawl_every_minutes")
+  /// 0–1 trust weight; official sources are 1.
+  trust             Float      @default(0.5) @db.Real
+  needsBrowser      Boolean    @default(false) @map("needs_browser")
+  isEnabled         Boolean    @default(true) @map("is_enabled")
+  lastCrawledAt     DateTime?  @map("last_crawled_at") @db.Timestamptz(3)
+  lastChangedAt     DateTime?  @map("last_changed_at") @db.Timestamptz(3)
+  lastError         String?    @map("last_error")
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  documents SourceDocument[]
+
+  @@map("sources")
+}
+
+enum DocumentKind {
+  HTML
+  PDF
+  IMAGE
+}
+
+/// One fetched page or file, stored in object storage, with what was extracted from it.
+model SourceDocument {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  sourceId    String?      @map("source_id") @db.Uuid
+  source      Source?      @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  url         String
+  kind        DocumentKind
+  contentHash String       @map("content_hash")
+  storageKey  String       @map("storage_key")
+  title       String?
+  /// Structured extraction (dates, vacancies, syllabus outline…) as returned by the extractor.
+  extracted   Json?
+  fetchedAt   DateTime     @default(now()) @map("fetched_at") @db.Timestamptz(3)
+  runId       String?      @map("run_id") @db.Uuid
+  run         PipelineRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  examEvents ExamEvent[]
+  syllabi    Syllabus[]
+  proposals  ChangeProposal[]
+  facts      FactEntry[]
+
+  @@unique([url, contentHash])
+  @@index([sourceId, fetchedAt])
+  @@map("source_documents")
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUPERSEDED
+}
+
+/// A change the engine wants to make to live data (an exam date, a new cycle, a syllabus
+/// version). Shown in the admin panel as a before/after diff with the source document.
+model ChangeProposal {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  /// Target table and row, e.g. "exam_events" / <id>; row is null for a new record.
+  entity           String
+  entityId         String?         @map("entity_id") @db.Uuid
+  current          Json?
+  proposed         Json
+  summary          String
+  confidence       Float           @db.Real
+  sourceDocumentId String?         @map("source_document_id") @db.Uuid
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  status           ProposalStatus  @default(PENDING)
+  reviewedById     String?         @map("reviewed_by_id") @db.Uuid
+  reviewedBy       User?           @relation("ProposalReviewer", fields: [reviewedById], references: [id])
+  reviewedAt       DateTime?       @map("reviewed_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("change_proposals")
+}
+
+/// A verified fact with its source. Assam-specific GK questions are generated from these facts,
+/// never from the model's memory, to keep hallucinations out.
+model FactEntry {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  topicId          String          @map("topic_id") @db.Uuid
+  topic            Topic           @relation(fields: [topicId], references: [id])
+  statementEn      String          @map("statement_en")
+  statementAs      String?         @map("statement_as")
+  sourceUrl        String?         @map("source_url")
+  sourceDocumentId String?         @map("source_document_id") @db.Uuid
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  /// Facts that can change (office holders, schemes, figures) are re-checked after this date.
+  recheckAfter     DateTime?       @map("recheck_after") @db.Timestamptz(3)
+  verifiedAt       DateTime?       @map("verified_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  embedding FactEmbedding?
+
+  @@index([topicId])
+  @@map("fact_entries")
+}
+
+/// Embedding of a fact, for retrieval when generating questions. EXTERNAL TABLE, like
+/// QuestionEmbedding.
+model FactEmbedding {
+  factId    String                      @id @map("fact_id") @db.Uuid
+  fact      FactEntry                   @relation(fields: [factId], references: [id], onDelete: Cascade)
+  model     String
+  embedding Unsupported("vector(1024)")
+  updatedAt DateTime                    @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("fact_embeddings")
+}
+
+/// How many published questions the bank should hold for a topic × difficulty × language,
+/// optionally for one paper. The engine fills the biggest gaps first, by priority.
+model GenerationTarget {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  topicId     String     @map("topic_id") @db.Uuid
+  topic       Topic      @relation(fields: [topicId], references: [id])
+  examPaperId String?    @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper? @relation(fields: [examPaperId], references: [id])
+  difficulty  Difficulty
+  targetCount Int        @map("target_count")
+  priority    Int        @default(50) @db.SmallInt
+  isEnabled   Boolean    @default(true) @map("is_enabled")
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([topicId, examPaperId, difficulty])
+  @@index([isEnabled, priority])
+  @@map("generation_targets")
+}
+
+enum PipelineRunStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+/// One run of one Prefect flow, mirrored here so the admin panel can show history, output and
+/// cost without talking to Prefect.
+model PipelineRun {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  flow         String
+  prefectRunId String?           @unique @map("prefect_run_id")
+  status       PipelineRunStatus @default(QUEUED)
+  trigger      String
+  parameters   Json?
+  /// Counts per stage, e.g. {"generated": 200, "passedChecks": 162, "autoApproved": 90}.
+  stats        Json?
+  error        String?
+  costUsd      Decimal           @default(0) @map("cost_usd") @db.Decimal(10, 4)
+  startedAt    DateTime?         @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime?         @map("finished_at") @db.Timestamptz(3)
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  documents SourceDocument[]
+  drafts    QuestionDraft[]
+  llmUsage  LlmUsage[]
+
+  @@index([flow, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("pipeline_runs")
+}
+
+/// Token usage per model call (or batch), for the cost dashboard and budget alerts.
+model LlmUsage {
+  id               String       @id @default(uuid(7)) @db.Uuid
+  runId            String?      @map("run_id") @db.Uuid
+  run              PipelineRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  model            String
+  purpose          String
+  isBatch          Boolean      @default(false) @map("is_batch")
+  inputTokens      Int          @map("input_tokens")
+  outputTokens     Int          @map("output_tokens")
+  cacheReadTokens  Int          @default(0) @map("cache_read_tokens")
+  cacheWriteTokens Int          @default(0) @map("cache_write_tokens")
+  costUsd          Decimal      @map("cost_usd") @db.Decimal(10, 5)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([runId])
+  @@map("llm_usage")
+}
+
+enum DraftStatus {
+  /// Generated; checks not finished.
+  PENDING_CHECKS
+  /// Checks failed; kept for analysis, never shown to students.
+  REJECTED_AUTO
+  /// Passed checks but below the auto-approve threshold: waiting in the review queue.
+  NEEDS_REVIEW
+  APPROVED
+  REJECTED
+}
+
+model QuestionDraft {
+  id                String       @id @default(uuid(7)) @db.Uuid
+  runId             String?      @map("run_id") @db.Uuid
+  run               PipelineRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  status            DraftStatus  @default(PENDING_CHECKS)
+  /// The full candidate question (both languages, options, answer, explanation, topics,
+  /// difficulty, provenance) in the shape the promote step expects.
+  payload           Json
+  /// Result of each check: structure, blind solve, code verification, fact check, duplicate
+  /// search, translation consistency, difficulty estimate.
+  checks            Json?
+  confidence        Float?       @db.Real
+  /// Closest existing question found by the duplicate search, and how similar it is.
+  nearestQuestionId String?      @map("nearest_question_id") @db.Uuid
+  nearestSimilarity Float?       @map("nearest_similarity") @db.Real
+  rejectReason      String?      @map("reject_reason")
+  reviewedById      String?      @map("reviewed_by_id") @db.Uuid
+  reviewedBy        User?        @relation("DraftReviewer", fields: [reviewedById], references: [id])
+  reviewedAt        DateTime?    @map("reviewed_at") @db.Timestamptz(3)
+  /// Set when approved and promoted.
+  questionId        String?      @unique @map("question_id") @db.Uuid
+  question          Question?    @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([status, confidence])
+  @@index([runId])
+  @@map("question_drafts")
+}
