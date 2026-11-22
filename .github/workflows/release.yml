@@ -1,0 +1,95 @@
+# Every push to dev or main: run CI, then build and push the release images to GHCR, tagged with
+# the commit SHA (ghcr.io/<owner>/examprep/<image>:<sha>).
+#   dev   → also deploys to qa straight away, once the server is set up (repository variable
+#           DEPLOY_ENABLED=true).
+#   main  → stops at the images. Going live is the manual Deploy workflow (the approval gate).
+name: Release
+
+on:
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  images:
+    name: Build & push images
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [api, migrate]
+        include:
+          - image: api
+            target: runner
+          - image: migrate
+            target: migrate
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.ref_name }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  summary:
+    needs: images
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          {
+            echo "### Images for \`${GITHUB_SHA}\`"
+            echo "- \`$REGISTRY/api:$GITHUB_SHA\` and \`$REGISTRY/migrate:$GITHUB_SHA\`"
+            if [[ "$GITHUB_REF_NAME" == "main" ]]; then
+              echo "To go live: Actions → Deploy → Run workflow (target: production)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-qa:
+    name: Deploy to qa
+    if: github.ref == 'refs/heads/dev' && vars.DEPLOY_ENABLED == 'true'
+    needs: images
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: qa
+      sha: ${{ github.sha }}
+      run_seed: false
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: read

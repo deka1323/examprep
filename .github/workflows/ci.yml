@@ -1,0 +1,173 @@
+# Checks every pull request into dev or main. The Release workflow runs it again on each push to
+# dev and main before building images, so nothing untested is ever deployed.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, dev]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, types, tests, migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/examprep
+      TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/examprep_test
+      REDIS_URL: redis://localhost:6379/15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: examprep
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
+      - name: Migrations apply cleanly to an empty database
+        run: pnpm db:deploy
+      - name: Schema has no changes missing a migration
+        run: pnpm db:drift
+      - name: Seed runs as it will in production
+        run: pnpm db:seed
+        env:
+          NODE_ENV: production
+          BETTER_AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only
+          BETTER_AUTH_URL: https://api.example.test
+          ADMIN_URL: https://admin.example.test
+          OTP_DELIVERY: disabled
+          SEED_ADMIN_EMAIL: ci@example.test
+          SEED_ADMIN_PASSWORD: ci-only-not-a-real-password
+
+      - name: Create the integration-test database
+        working-directory: packages/db
+        run: echo "CREATE DATABASE examprep_test;" | pnpm exec prisma db execute --stdin
+      - run: pnpm test:integration
+
+      - run: pnpm build
+
+      - name: Shellcheck deploy scripts
+        run: shellcheck -x -P SCRIPTDIR deploy/scripts/*.sh deploy/server/*.sh
+
+      - name: Production compose file is valid
+        run: |
+          cp deploy/env.production.example deploy/.env
+          docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env config --quiet
+
+  deploy-smoke:
+    name: Deploy script end to end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SHA: ${{ github.sha }}
+      REGISTRY: ghcr.io/${{ github.repository }}
+      APP_DIR: /tmp/srv/examprep_ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build images as the Release workflow does
+        run: |
+          docker buildx build --load -f apps/api/Dockerfile --target runner -t "$REGISTRY/api:$SHA" .
+          docker buildx build --load -f apps/api/Dockerfile --target migrate -t "$REGISTRY/migrate:$SHA" .
+
+      - name: Lay out a server directory like /srv/examprep_qa
+        run: |
+          mkdir -p "$APP_DIR/scripts"
+          cp deploy/docker-compose.prod.yml "$APP_DIR/docker-compose.yml"
+          cp deploy/scripts/*.sh "$APP_DIR/scripts/"
+          pw="$(openssl rand -hex 16)"; rpw="$(openssl rand -hex 16)"
+          cat > "$APP_DIR/.env" <<ENV
+          INSTANCE=ci
+          API_A_PORT=3093
+          API_B_PORT=3094
+          BETTER_AUTH_URL=https://api.example.test
+          ADMIN_URL=https://admin.example.test
+          COOKIE_DOMAIN=example.test
+          POSTGRES_USER=examprep
+          POSTGRES_PASSWORD=$pw
+          POSTGRES_DB=examprep_ci
+          DATABASE_URL=postgresql://examprep:$pw@pgbouncer:5432/examprep_ci
+          DIRECT_DATABASE_URL=postgresql://examprep:$pw@postgres:5432/examprep_ci
+          REDIS_PASSWORD=$rpw
+          REDIS_URL=redis://:$rpw@redis:6379/0
+          BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+          OTP_DELIVERY=disabled
+          SEED_ADMIN_EMAIL=owner@example.test
+          SEED_ADMIN_PASSWORD=$(openssl rand -hex 12)
+          ENV
+          sed -i 's/^ *//' "$APP_DIR/.env"
+
+      - name: First deploy (migrations, seed, both replicas)
+        run: |
+          REGISTRY="$REGISTRY" "$APP_DIR/scripts/deploy.sh" "$SHA" < /dev/null
+          curl -fsS http://127.0.0.1:3093/ready && curl -fsS http://127.0.0.1:3094/ready
+
+      - name: Second release deploys over the first without downtime
+        run: |
+          NEXT="$(printf '%040d' 1)"
+          docker tag "$REGISTRY/api:$SHA" "$REGISTRY/api:$NEXT"
+          docker tag "$REGISTRY/migrate:$SHA" "$REGISTRY/migrate:$NEXT"
+          # Poll throughout the roll-out: at least one replica must answer every time.
+          ( for _ in $(seq 1 120); do
+              curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:3093/ready \
+                || curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:3094/ready \
+                || { echo "both replicas down" > /tmp/downtime; }
+              sleep 0.5
+            done ) &
+          REGISTRY="$REGISTRY" "$APP_DIR/scripts/deploy.sh" "$NEXT" < /dev/null
+          wait
+          [[ ! -f /tmp/downtime ]] || { cat /tmp/downtime; exit 1; }
+          grep -q "$NEXT" "$APP_DIR/.release"
+
+      - name: Rollback returns to the first release
+        run: |
+          REGISTRY="$REGISTRY" "$APP_DIR/scripts/rollback.sh"
+          grep -q "$SHA" "$APP_DIR/.release"
+          curl -fsS http://127.0.0.1:3093/ready && curl -fsS http://127.0.0.1:3094/ready
+
+      - name: Backup and maintenance scripts work
+        run: |
+          "$APP_DIR/scripts/maintenance.sh"
+          "$APP_DIR/scripts/backup.sh" ci
+          ls -la "$APP_DIR/backups"
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -p examprep_ci -f "$APP_DIR/docker-compose.yml" logs --tail 100

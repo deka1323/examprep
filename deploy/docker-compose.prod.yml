@@ -1,0 +1,207 @@
+# Stack for one instance of examprep. The same file serves both sites:
+#   /srv/examprep/      live  (main)    loopback ports 3021–3025
+#   /srv/examprep_qa/   qa    (dev)     loopback ports 3031–3035
+# The Deploy workflow copies it there as docker-compose.yml, next to that instance's .env
+# (from deploy/env.production.example).
+#
+# No `name:` on purpose: the compose project name is the directory name, so each instance gets
+# its own containers, networks and volumes (examprep_pgdata vs examprep_qa_pgdata). Nothing
+# here is named after another project on the server (Kalpana MIS, Navyasis MIS).
+#
+# Images are never pulled by compose: scripts/deploy.sh pulls ghcr.io/…:<sha> and retags it as
+# examprep/<service>:<INSTANCE>, so this file never changes per release and a rollback is
+# "retag the previous SHA, up -d".
+#
+# Every container has CPU and memory limits so this stack can never starve the other projects
+# on the shared 2 vCPU / 7.7 GB server. Sizes are for Stage 1 (see docs/PLAN.md §6).
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+
+# Two identical API replicas behind Nginx, restarted one at a time on deploy: no downtime.
+x-api: &api
+  image: examprep/api:${INSTANCE:-live}
+  pull_policy: never
+  restart: unless-stopped
+  env_file: .env
+  environment: &api-env
+    TZ: Asia/Kolkata
+    NODE_ENV: production
+  read_only: true
+  tmpfs:
+    - /tmp
+  <<: *hardening
+  stop_grace_period: 30s
+  depends_on:
+    pgbouncer:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512m
+  networks: [backend, edge]
+  logging: *logging
+
+services:
+  api-a:
+    <<: *api
+    environment:
+      <<: *api-env
+      SERVICE_INSTANCE: api-a
+    # Loopback only: Nginx on the host is the sole public entry point.
+    ports:
+      - "127.0.0.1:${API_A_PORT:?set API_A_PORT in .env}:4000"
+
+  api-b:
+    <<: *api
+    environment:
+      <<: *api-env
+      SERVICE_INSTANCE: api-b
+    ports:
+      - "127.0.0.1:${API_B_PORT:?set API_B_PORT in .env}:4000"
+
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
+    # Tuned for Stage 1 (1.5 GB container). Raise with the container limit on bigger servers.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=384MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - max_connections=60
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - log_min_duration_statement=500
+    shm_size: 256mb
+    # No `ports:`: reachable only by containers on the internal network.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1536m
+    networks: [backend]
+    logging: *logging
+
+  # Connection pooler: every service connects here, so total Postgres connections stay bounded
+  # however many API replicas and workers run.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.25.2-p0
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "500"
+      DEFAULT_POOL_SIZE: "40"
+      MAX_PREPARED_STATEMENTS: "200"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    <<: *hardening
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64m
+    networks: [backend]
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # noeviction: job queues and sessions must never be silently dropped under memory pressure.
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+        --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 320m
+    networks: [backend]
+    logging: *logging
+
+  # One-off: `docker compose run --rm migrate` (prisma migrate deploy). Connects to Postgres
+  # directly, not through PgBouncer (migrations need a session).
+  migrate:
+    image: examprep/migrate:${INSTANCE:-live}
+    pull_policy: never
+    profiles: ["tools"]
+    environment:
+      DATABASE_URL: ${DIRECT_DATABASE_URL:?set DIRECT_DATABASE_URL in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    logging: *logging
+
+networks:
+  # internal: no route to the internet and no published ports. Data services live here.
+  backend:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata:
+  redisdata:

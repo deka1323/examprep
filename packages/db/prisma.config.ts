@@ -7,7 +7,10 @@ export default defineConfig({
   migrations: {
     path: "prisma/migrations",
     // Creates the external tables in the shadow database so diffs know they exist.
-    initShadowDb: readFileSync(new URL("./prisma/sql/external-tables.sql", import.meta.url), "utf8"),
+    initShadowDb: readFileSync(
+      new URL("./prisma/sql/external-tables.sql", import.meta.url),
+      "utf8",
+    ),
   },
   experimental: {
     externalTables: true,

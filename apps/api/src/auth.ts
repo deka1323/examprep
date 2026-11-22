@@ -1,0 +1,108 @@
+import type { Database } from "@examprep/db";
+import { betterAuth } from "better-auth";
+import { prismaAdapter } from "better-auth/adapters/prisma";
+import { APIError } from "better-auth/api";
+import { admin, phoneNumber, twoFactor } from "better-auth/plugins";
+
+import type { Env } from "./env.ts";
+import type { Logger } from "./logger.ts";
+import { authStorage, type Redis } from "./redis.ts";
+
+/** Indian mobile numbers in E.164 form: +91 followed by 10 digits starting 6–9. */
+export const INDIAN_MOBILE = /^\+91[6-9]\d{9}$/;
+
+export interface OtpSender {
+  send(phoneNumber: string, code: string): Promise<void>;
+}
+
+/** Phone sign-in switched off (OTP_DELIVERY=disabled): every attempt fails clearly. */
+export const disabledOtpSender: OtpSender = {
+  async send() {
+    throw new APIError("SERVICE_UNAVAILABLE", { message: "Phone sign-in is not available yet." });
+  },
+};
+
+export function consoleOtpSender(logger: Logger): OtpSender {
+  return {
+    async send(phone, code) {
+      // Development only (refused in production by env validation). Logged on purpose.
+      logger.warn({ phone }, `DEV OTP for ${phone}: ${code}`);
+    },
+  };
+}
+
+interface AuthDeps {
+  env: Env;
+  db: Database;
+  redis: Redis;
+  otp: OtpSender;
+}
+
+/**
+ * Students: phone OTP (WhatsApp first, SMS fallback; provider added with the student app).
+ * Staff: email + password, created by the seed or by an owner, never by public sign-up; 2FA.
+ */
+export function createAuth({ env, db, redis, otp }: AuthDeps) {
+  return betterAuth({
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: env.BETTER_AUTH_URL,
+    basePath: "/api/auth",
+    trustedOrigins: [env.ADMIN_URL],
+    database: prismaAdapter(db, { provider: "postgresql" }),
+    secondaryStorage: authStorage(redis),
+    session: {
+      // Sessions live in Redis for speed and in Postgres so they survive a Redis restart.
+      storeSessionInDatabase: true,
+      expiresIn: 60 * 60 * 24 * 30,
+      updateAge: 60 * 60 * 24,
+    },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: true,
+      minPasswordLength: 12,
+    },
+    user: {
+      additionalFields: {
+        kind: { type: "string", input: false, defaultValue: "STUDENT", required: false },
+      },
+    },
+    advanced: {
+      // Postgres generates UUIDv7 ids (schema default), not Better Auth.
+      database: { generateId: false },
+      ...(env.COOKIE_DOMAIN
+        ? { crossSubDomainCookies: { enabled: true, domain: env.COOKIE_DOMAIN } }
+        : {}),
+    },
+    rateLimit: {
+      enabled: env.NODE_ENV !== "test",
+      storage: "secondary-storage",
+      window: 60,
+      max: 100,
+      customRules: {
+        "/sign-in/email": { window: 60, max: 5 },
+        "/phone-number/send-otp": { window: 60, max: 3 },
+        "/phone-number/verify": { window: 60, max: 5 },
+        "/two-factor/verify-totp": { window: 60, max: 5 },
+      },
+    },
+    plugins: [
+      phoneNumber({
+        otpLength: 6,
+        expiresIn: 300,
+        allowedAttempts: 5,
+        phoneNumberValidator: (phone) => INDIAN_MOBILE.test(phone),
+        sendOTP: async ({ phoneNumber: phone, code }) => otp.send(phone, code),
+        signUpOnVerification: {
+          // Better Auth needs an email; phone-only students get one that can never receive mail.
+          getTempEmail: (phone) => `${phone.replace(/\D/g, "")}@phone.invalid`,
+          getTempName: () => "Aspirant",
+        },
+      }),
+      twoFactor({ issuer: "Examprep" }),
+      // Built-in roles: "admin" (staff owner) and "user". Finer staff permissions come from Foundry.
+      admin({ defaultRole: "user", adminRoles: ["admin"] }),
+    ],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;

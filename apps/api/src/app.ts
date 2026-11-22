@@ -1,0 +1,108 @@
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
+import { requestId } from "hono/request-id";
+import { secureHeaders } from "hono/secure-headers";
+
+import type { Logger } from "./logger.ts";
+
+/** Everything the HTTP layer needs, injected so tests can supply fakes. */
+export interface AppDeps {
+  logger: Logger;
+  adminUrl: string;
+  /** Handles /api/auth/* (Better Auth). */
+  authHandler: (request: Request) => Promise<Response>;
+  /** Liveness of each dependency, for /ready. */
+  checks: Record<string, () => Promise<unknown>>;
+  /** Lowest Android build still allowed to use /v1 (null = no minimum yet). */
+  minSupportedBuild: () => Promise<number | null>;
+}
+
+type Variables = { requestId: string };
+
+export function createApp(deps: AppDeps) {
+  const app = new Hono<{ Variables: Variables }>();
+
+  app.use(requestId());
+  app.use(secureHeaders());
+  app.use(async (c, next) => {
+    const started = performance.now();
+    await next();
+    deps.logger.info(
+      {
+        requestId: c.get("requestId"),
+        method: c.req.method,
+        path: c.req.path,
+        status: c.res.status,
+        ms: Math.round(performance.now() - started),
+      },
+      "request",
+    );
+  });
+
+  // Liveness: the process is up. Never touches dependencies, so a slow database can't get the
+  // container killed.
+  app.get("/health", (c) => c.json({ status: "ok" }));
+
+  // Readiness: safe to receive traffic. Nginx and the deploy script poll this.
+  app.get("/ready", async (c) => {
+    const results = await Promise.all(
+      Object.entries(deps.checks).map(async ([name, check]) => {
+        try {
+          await check();
+          return [name, "ok"] as const;
+        } catch (error) {
+          deps.logger.error({ err: error, check: name }, "readiness check failed");
+          return [name, "fail"] as const;
+        }
+      }),
+    );
+    const ready = results.every(([, state]) => state === "ok");
+    return c.json(
+      { status: ready ? "ok" : "fail", checks: Object.fromEntries(results) },
+      ready ? 200 : 503,
+    );
+  });
+
+  app.use(
+    "/api/auth/*",
+    cors({
+      origin: deps.adminUrl,
+      credentials: true,
+      allowMethods: ["GET", "POST", "OPTIONS"],
+      allowHeaders: ["Content-Type", "Authorization"],
+      maxAge: 600,
+    }),
+  );
+  app.on(["GET", "POST"], "/api/auth/*", (c) => deps.authHandler(c.req.raw));
+
+  // ---- Versioned API for the app ----------------------------------------------------------
+  const v1 = new Hono<{ Variables: Variables }>();
+
+  // Old Play installs linger for months; when an API change or security fix needs it, we raise
+  // the minimum build (app_releases) and the app shows a "please update" screen on 426.
+  v1.use(async (c, next) => {
+    const header = c.req.header("X-App-Build");
+    if (header !== undefined) {
+      const build = Number(header);
+      const minimum = await deps.minSupportedBuild();
+      if (!Number.isInteger(build) || (minimum !== null && build < minimum)) {
+        return c.json({ error: "UPGRADE_REQUIRED", minSupportedBuild: minimum }, 426);
+      }
+    }
+    await next();
+  });
+
+  v1.get("/meta", async (c) => c.json({ minSupportedBuild: await deps.minSupportedBuild() }));
+
+  app.route("/v1", v1);
+
+  app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
+  app.onError((error, c) => {
+    if (error instanceof HTTPException) return error.getResponse();
+    deps.logger.error({ err: error, requestId: c.get("requestId") }, "unhandled error");
+    return c.json({ error: "INTERNAL", requestId: c.get("requestId") }, 500);
+  });
+
+  return app;
+}

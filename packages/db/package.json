@@ -2,17 +2,21 @@
   "name": "@examprep/db",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
+    "generate": "prisma generate",
     "validate": "prisma validate",
     "format": "prisma format",
-    "generate": "prisma generate",
+    "typecheck": "tsc",
     "migrate:dev": "prisma migrate dev",
-    "migrate:deploy": "prisma migrate deploy"
+    "migrate:deploy": "prisma migrate deploy",
+    "drift": "prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code"
   },
   "dependencies": {
-    "@prisma/client": "7.10.1"
-  },
-  "devDependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "dotenv": "17.2.3",
     "prisma": "7.10.1"
   }
