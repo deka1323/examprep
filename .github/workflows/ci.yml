@@ -184,20 +184,21 @@ jobs:
           ENV
           sed -i 's/^ *//' "$APP_DIR/.env"
 
-      - name: First deploy (migrations, seed, API replicas, admin, Prefect, engine)
+      - name: First deploy (migrations, seed, API replicas, admin, Prefect, engine jobs)
         run: |
           REGISTRY="$REGISTRY" "$APP_DIR/scripts/deploy.sh" "$SHA" < /dev/null
           curl -fsS http://127.0.0.1:3093/ready && curl -fsS http://127.0.0.1:3094/ready
           curl -fsS -o /dev/null http://127.0.0.1:3092/sign-in
           curl -fsS http://127.0.0.1:3096/api/health
-          # The engine registered its three jobs with Prefect (schedules inactive outside live).
+          # The engine registered all its jobs with Prefect (schedules inactive outside live).
+          expected="calibrate-questions current-affairs fill-gaps generate-for-target watch-sources write-encouragement"
           for _ in $(seq 1 20); do
-            count="$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
-              http://127.0.0.1:3096/api/deployments/filter | jq length)"
-            [[ "$count" == "3" ]] && break
+            names="$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
+              http://127.0.0.1:3096/api/flows/filter | jq -r '[.[].name] | sort | join(" ")')"
+            [[ "$names" == "$expected" ]] && break
             sleep 3
           done
-          [[ "$count" == "3" ]] || { echo "engine registered $count deployments"; exit 1; }
+          [[ "$names" == "$expected" ]] || { echo "engine registered: $names"; exit 1; }
 
       - name: Second release deploys over the first without downtime
         run: |
