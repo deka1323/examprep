@@ -3,12 +3,15 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   BookOpenCheck,
+  CalendarClock,
   ClipboardCheck,
   Cpu,
   GraduationCap,
   LayoutDashboard,
+  Library,
   LogOut,
   Network,
+  Radar,
   Target,
 } from "lucide-react";
 import Link from "next/link";
@@ -24,9 +27,12 @@ import { ThemeSwitch } from "./theme-switch";
 const nav = [
   { href: "/", label: "Overview", Icon: LayoutDashboard },
   { href: "/review", label: "Review queue", Icon: ClipboardCheck, badge: true },
+  { href: "/proposals", label: "Exam date updates", Icon: CalendarClock },
+  { href: "/facts", label: "Fact base", Icon: Library },
   { href: "/exams", label: "Exams", Icon: GraduationCap },
   { href: "/topics", label: "Subjects & topics", Icon: Network },
   { href: "/targets", label: "Generation targets", Icon: Target },
+  { href: "/sources", label: "Sources", Icon: Radar },
   { href: "/runs", label: "Engine runs", Icon: Cpu },
 ] as const;
 

@@ -3,11 +3,13 @@
 Everything else talks to the `LLM` protocol, so tests run with a fake and no network.
 """
 
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 import anthropic
+from anthropic.types.beta import BetaMessageParam
 from pydantic import BaseModel
 
 from .pricing import Usage
@@ -21,6 +23,15 @@ class RefusalError(Exception):
 
 class EmptyOutputError(Exception):
     """The response carried no parsable output (e.g. cut off at max_tokens)."""
+
+
+@dataclass(frozen=True)
+class Document:
+    """A document for the model to read: a PDF (bytes) or plain text (e.g. from a web page)."""
+
+    kind: Literal["pdf", "text"]
+    data: bytes | str
+    title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +50,7 @@ class LLM(Protocol):
         output_type: type[T],
         effort: Effort,
         max_tokens: int = 16_000,
+        document: Document | None = None,
     ) -> LLMResult[T]: ...
 
 
@@ -71,7 +83,12 @@ class ClaudeLLM:
         output_type: type[T],
         effort: Effort,
         max_tokens: int = 16_000,
+        document: Document | None = None,
     ) -> LLMResult[T]:
+        content: list[dict[str, Any]] = []
+        if document is not None:
+            content.append(_document_block(document))
+        content.append({"type": "text", "text": user})
         response: Any = self._client.beta.messages.parse(
             model=self._model,
             max_tokens=max_tokens,
@@ -80,7 +97,7 @@ class ClaudeLLM:
             output_config={"effort": effort},
             output_format=output_type,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": user}],
+            messages=cast("list[BetaMessageParam]", [{"role": "user", "content": content}]),
         )
         usage = Usage(
             model=str(response.model),
@@ -95,3 +112,20 @@ class ClaudeLLM:
         if response.parsed_output is None:
             raise EmptyOutputError(f"{purpose}: no output (stop_reason={response.stop_reason})")
         return LLMResult(output=response.parsed_output, usage=usage)
+
+
+def _document_block(document: Document) -> dict[str, Any]:
+    """A document content block, placed before the instructions."""
+    if document.kind == "pdf":
+        assert isinstance(document.data, bytes)
+        source: dict[str, Any] = {
+            "type": "base64",
+            "media_type": "application/pdf",
+            "data": base64.b64encode(document.data).decode("ascii"),
+        }
+    else:
+        source = {"type": "text", "media_type": "text/plain", "data": str(document.data)}
+    block: dict[str, Any] = {"type": "document", "source": source}
+    if document.title:
+        block["title"] = document.title[:500]
+    return block

@@ -211,3 +211,234 @@ def insert_draft(
         (draft_id, run_id, status, Jsonb(payload), Jsonb(checks), confidence, reject_reason),
     )
     return draft_id
+
+
+# ---- Sources and documents -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Source:
+    id: str
+    name: str
+    kind: str
+    url: str
+    trust: float
+
+
+def due_sources(conn: psycopg.Connection[dict[str, Any]]) -> list[Source]:
+    rows = conn.execute(
+        """
+        SELECT id::text, name, kind::text, url, trust FROM sources
+         WHERE is_enabled
+           AND (last_crawled_at IS NULL
+                OR last_crawled_at + make_interval(mins => crawl_every_minutes) <= now())
+         ORDER BY last_crawled_at NULLS FIRST
+        """
+    ).fetchall()
+    return [Source(**row) for row in rows]
+
+
+def document_known(conn: psycopg.Connection[dict[str, Any]], url: str, content_hash: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM source_documents WHERE url = %s AND content_hash = %s", (url, content_hash)
+    ).fetchone()
+    return row is not None
+
+
+def url_seen(conn: psycopg.Connection[dict[str, Any]], url: str) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM source_documents WHERE url = %s", (url,)).fetchone() is not None
+    )
+
+
+def insert_document(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    source_id: str,
+    run_id: str,
+    url: str,
+    kind: str,
+    content_hash: str,
+    storage_key: str,
+    title: str | None,
+) -> str:
+    document_id = uuid7()
+    conn.execute(
+        """INSERT INTO source_documents (id, source_id, url, kind, content_hash, storage_key,
+                                         title, run_id)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (document_id, source_id, url, kind, content_hash, storage_key, title, run_id),
+    )
+    return document_id
+
+
+def mark_source(
+    conn: psycopg.Connection[dict[str, Any]], source_id: str, *, changed: bool, error: str | None
+) -> None:
+    conn.execute(
+        """UPDATE sources SET last_crawled_at = now(), last_error = %s,
+                  last_changed_at = CASE WHEN %s THEN now() ELSE last_changed_at END
+            WHERE id = %s""",
+        (error, changed, source_id),
+    )
+
+
+@dataclass(frozen=True)
+class PendingDocument:
+    id: str
+    url: str
+    kind: str
+    storage_key: str
+    title: str | None
+    source_kind: str
+    trust: float
+
+
+def pending_documents(
+    conn: psycopg.Connection[dict[str, Any]], source_kinds: list[str], limit: int
+) -> list[PendingDocument]:
+    rows = conn.execute(
+        """
+        SELECT d.id::text, d.url, d.kind::text, d.storage_key, d.title,
+               s.kind::text AS source_kind, s.trust
+          FROM source_documents d JOIN sources s ON s.id = d.source_id
+         WHERE d.extracted IS NULL AND s.kind::text = ANY(%s)
+         ORDER BY d.fetched_at
+         LIMIT %s
+        """,
+        (source_kinds, limit),
+    ).fetchall()
+    return [PendingDocument(**row) for row in rows]
+
+
+def set_extracted(
+    conn: psycopg.Connection[dict[str, Any]], document_id: str, extracted: dict[str, Any]
+) -> None:
+    conn.execute(
+        "UPDATE source_documents SET extracted = %s WHERE id = %s", (Jsonb(extracted), document_id)
+    )
+
+
+# ---- Exam catalog, cycles and proposals -------------------------------------------------------
+
+
+def catalog_exams(conn: psycopg.Connection[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every exam with its papers, for the model to match notices against."""
+    return conn.execute(
+        """
+        SELECT e.id::text, e.code, e.name_en, b.code AS body,
+               coalesce(array_agg(p.code ORDER BY p.sort_order)
+                        FILTER (WHERE p.id IS NOT NULL), '{}') AS papers
+          FROM exams e JOIN recruitment_bodies b ON b.id = e.body_id
+          LEFT JOIN exam_papers p ON p.exam_id = e.id
+         GROUP BY e.id, b.code ORDER BY e.sort_order
+        """
+    ).fetchall()
+
+
+def current_cycle(
+    conn: psycopg.Connection[dict[str, Any]], exam_id: str, label: str
+) -> dict[str, Any] | None:
+    """The cycle with this label and its events, in the proposal shape (for the diff)."""
+    cycle = conn.execute(
+        """SELECT id::text, label, year, status::text, vacancies, official_url, notification_url
+             FROM exam_cycles WHERE exam_id = %s AND lower(label) = lower(%s)""",
+        (exam_id, label),
+    ).fetchone()
+    if cycle is None:
+        return None
+    events = conn.execute(
+        """SELECT ev.type::text, p.code AS paper_code, ev.title_en, ev.starts_at, ev.ends_at,
+                  ev.is_tentative, ev.link_url
+             FROM exam_events ev LEFT JOIN exam_papers p ON p.id = ev.exam_paper_id
+            WHERE ev.cycle_id = %s ORDER BY ev.starts_at""",
+        (cycle["id"],),
+    ).fetchall()
+    return {**cycle, "events": events}
+
+
+def pending_proposal_exists(
+    conn: psycopg.Connection[dict[str, Any]], entity: str, proposed: dict[str, Any]
+) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM change_proposals WHERE entity = %s AND status = 'PENDING' AND proposed = %s",
+        (entity, Jsonb(proposed)),
+    ).fetchone()
+    return row is not None
+
+
+def insert_proposal(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    entity: str,
+    entity_id: str | None,
+    current: dict[str, Any] | None,
+    proposed: dict[str, Any],
+    summary: str,
+    confidence: float,
+    source_document_id: str,
+) -> str:
+    proposal_id = uuid7()
+    conn.execute(
+        """INSERT INTO change_proposals (id, entity, entity_id, current, proposed, summary,
+                                         confidence, source_document_id)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (
+            proposal_id,
+            entity,
+            entity_id,
+            Jsonb(current) if current is not None else None,
+            Jsonb(proposed),
+            summary[:1000],
+            confidence,
+            source_document_id,
+        ),
+    )
+    return proposal_id
+
+
+# ---- Fact base ---------------------------------------------------------------------------------
+
+
+def fact_topics(conn: psycopg.Connection[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Active topics of the fact-grounded subjects (GK, current affairs)."""
+    return conn.execute(
+        """SELECT t.id::text, t.path, t.name_en FROM topics t JOIN subjects s ON s.id = t.subject_id
+            WHERE s.code IN ('GK', 'CURRENT_AFFAIRS') AND t.is_active ORDER BY t.path"""
+    ).fetchall()
+
+
+def existing_fact_statements(conn: psycopg.Connection[dict[str, Any]], topic_id: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT statement_en FROM fact_entries WHERE topic_id = %s", (topic_id,)
+    ).fetchall()
+    return {" ".join(row["statement_en"].lower().split()) for row in rows}
+
+
+def insert_fact(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    topic_id: str,
+    statement: str,
+    source_url: str,
+    source_document_id: str,
+    recheck_months: int | None,
+) -> str:
+    fact_id = uuid7()
+    conn.execute(
+        """INSERT INTO fact_entries (id, topic_id, statement_en, source_url, source_document_id,
+                                     recheck_after)
+           VALUES (%s, %s, %s, %s, %s,
+                   CASE WHEN %s::int IS NULL THEN NULL
+                        ELSE now() + make_interval(months => %s::int) END)""",
+        (
+            fact_id,
+            topic_id,
+            statement,
+            source_url,
+            source_document_id,
+            recheck_months,
+            recheck_months,
+        ),
+    )
+    return fact_id

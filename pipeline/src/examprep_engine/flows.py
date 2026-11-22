@@ -7,9 +7,13 @@ from typing import Any
 from prefect import flow, get_run_logger
 
 from . import db
-from .config import get_settings
+from .config import get_settings, make_storage
+from .facts import extract_facts
+from .fetch import Fetcher
 from .generation import Spend, generate_for_target
 from .llm import LLM
+from .monitor import monitor_sources
+from .notices import extract_notices
 from .runs import run_recorded
 
 
@@ -61,3 +65,30 @@ def fill_gaps_flow(max_targets: int = 10, per_target: int = 10, trigger: str = "
     return run_recorded(
         settings, "fill-gaps", trigger, {"maxTargets": max_targets, "perTarget": per_target}, work
     )
+
+
+@flow(name="watch-sources", log_prints=True)
+def watch_sources_flow(trigger: str = "schedule") -> str:
+    """Daily (or more often): check every due source for new documents, then read the new ones:
+    official notices become exam-date proposals, trusted texts become unverified facts."""
+    settings = get_settings()
+    storage = make_storage(settings)
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        monitored = monitor_sources(
+            conn, Fetcher(), storage, run_id=run_id, max_new_links=settings.max_new_links_per_source
+        )
+        budget = settings.max_documents_per_run
+        spend.ensure_room()
+        notices = extract_notices(conn, llm, storage, settings, limit=budget)
+        spend.ensure_room()
+        facts = extract_facts(
+            conn, llm, storage, settings, limit=max(budget - notices.documents_read, 0)
+        )
+        return {
+            "monitor": monitored.as_json(),
+            "notices": notices.as_json(),
+            "facts": facts.as_json(),
+        }
+
+    return run_recorded(settings, "watch-sources", trigger, {}, work)

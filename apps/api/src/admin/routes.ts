@@ -4,16 +4,17 @@ import { z } from "zod";
 
 import type { Auth } from "../auth.ts";
 import { audit } from "./audit.ts";
+import type { AdminEnv } from "./context.ts";
+import { registerFacts } from "./facts.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
 import { promoteDraft, PromoteError } from "./promote.ts";
+import { registerProposals } from "./proposals.ts";
+import { registerSources } from "./sources.ts";
 
 interface AdminDeps {
   db: Database;
   auth: Auth;
 }
-
-type Staff = { id: string; email: string; role: string | null };
-type Env = { Variables: { staff: Staff } };
 
 const uuid = z.uuid();
 const optionalText = z.string().trim().min(1).max(500).nullable().optional();
@@ -25,7 +26,7 @@ const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joine
  * transaction.
  */
 export function createAdminRouter({ db, auth }: AdminDeps) {
-  const app = new Hono<Env>();
+  const app = new Hono<AdminEnv>();
 
   app.use(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -471,6 +472,10 @@ export function createAdminRouter({ db, auth }: AdminDeps) {
     });
     return c.json({ ok: true });
   });
+
+  registerSources(app, { db });
+  registerProposals(app, { db });
+  registerFacts(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------
   app.get("/pipeline-runs", async (c) => {

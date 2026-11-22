@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from examprep_engine.llm import Effort, LLMResult
+from examprep_engine.llm import Document, Effort, LLMResult
 from examprep_engine.pricing import Usage
 
 
@@ -26,8 +26,17 @@ class FakeLLM:
         output_type: type[T],
         effort: Effort,
         max_tokens: int = 16_000,
+        document: Document | None = None,
     ) -> LLMResult[T]:
-        self.calls.append({"purpose": purpose, "user": user, "effort": effort})
+        self.calls.append(
+            {
+                "purpose": purpose,
+                "user": user,
+                "effort": effort,
+                "system": system,
+                "document": document,
+            }
+        )
         output = self._script[purpose].popleft()
         assert isinstance(output, output_type)
         usage = Usage(

@@ -3,7 +3,7 @@
 import argparse
 import logging
 
-from .flows import fill_gaps_flow, generate_for_target_flow
+from .flows import fill_gaps_flow, generate_for_target_flow, watch_sources_flow
 
 
 def main() -> None:
@@ -21,11 +21,15 @@ def main() -> None:
     fill.add_argument("--max-targets", type=int, default=10)
     fill.add_argument("--per-target", type=int, default=10)
 
+    commands.add_parser("watch-sources", help="check sources, propose exam dates, extract facts")
+
     args = parser.parse_args()
     if args.command == "generate":
         run_id = generate_for_target_flow(args.target, args.count, trigger="cli")
-    else:
+    elif args.command == "fill-gaps":
         run_id = fill_gaps_flow(args.max_targets, args.per_target, trigger="cli")
+    else:
+        run_id = watch_sources_flow(trigger="cli")
     print(f"run {run_id} finished")
 
 

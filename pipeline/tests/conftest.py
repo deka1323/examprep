@@ -39,7 +39,17 @@ def conn(database_url: str):
     with psycopg.connect(database_url) as connection:
         connection.execute(
             "TRUNCATE subjects, topics, generation_targets, questions, question_drafts, "
-            "pipeline_runs, llm_usage, fact_entries RESTART IDENTITY CASCADE"
+            "pipeline_runs, llm_usage, fact_entries, sources, source_documents, change_proposals, "
+            "recruitment_bodies, exams, exam_papers, exam_cycles, exam_events RESTART IDENTITY CASCADE"
         )
         connection.commit()
+        yield connection
+
+
+@pytest.fixture
+def engine_conn(conn, database_url: str):
+    """A connection configured like the engine's own (rows as dicts), after the reset above."""
+    from examprep_engine import db
+
+    with db.connect(database_url) as connection:
         yield connection

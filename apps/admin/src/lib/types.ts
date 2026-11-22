@@ -100,3 +100,81 @@ export interface PipelineRun {
   createdAt: string;
   _count: { drafts: number };
 }
+
+export type SourceKind = "OFFICIAL" | "AGGREGATOR" | "NEWS" | "GOVERNMENT_PRESS" | "TEXTBOOK";
+
+export interface Source {
+  id: string;
+  name: string;
+  kind: SourceKind;
+  url: string;
+  crawlEveryMinutes: number;
+  trust: number;
+  isEnabled: boolean;
+  lastCrawledAt: string | null;
+  lastChangedAt: string | null;
+  lastError: string | null;
+  _count: { documents: number };
+}
+
+export interface ProposedEvent {
+  type: string;
+  paperCode: string | null;
+  titleEn: string | null;
+  startsAt: string;
+  endsAt: string | null;
+  isTentative: boolean;
+  linkUrl: string | null;
+}
+
+export interface CycleProposal {
+  examCode: string;
+  label: string;
+  year: number;
+  status: string;
+  vacancies: number | null;
+  officialUrl: string | null;
+  notificationUrl: string | null;
+  events: ProposedEvent[];
+}
+
+export interface Proposal {
+  id: string;
+  entity: string;
+  summary: string;
+  confidence: number;
+  status: string;
+  current: CycleProposal | null;
+  proposed: CycleProposal;
+  createdAt: string;
+  sourceDocument: {
+    url: string;
+    title: string | null;
+    kind: string;
+    fetchedAt: string;
+    source: { name: string; kind: SourceKind } | null;
+  } | null;
+}
+
+export interface FactTopic {
+  id: string;
+  path: string;
+  nameEn: string;
+  depth: number;
+  isActive: boolean;
+  facts: number;
+  verified: number;
+}
+
+export interface Fact {
+  id: string;
+  topicId: string;
+  statementEn: string;
+  statementAs: string | null;
+  sourceUrl: string | null;
+  verifiedAt: string | null;
+  recheckAfter: string | null;
+  createdAt: string;
+  topic: { path: string };
+  sourceDocument: { title: string | null; url: string } | null;
+}

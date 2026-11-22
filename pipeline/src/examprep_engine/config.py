@@ -2,11 +2,13 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .llm import Effort
+from .storage import LocalStorage, S3Storage, Storage
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -29,6 +31,36 @@ class Settings(BaseSettings):
     contract_path: Path = REPO_ROOT / "packages/shared/contracts/question-draft.schema.json"
     #: Seconds a verification program may run.
     sandbox_timeout_s: float = 3.0
+
+    #: Where fetched documents are stored: "local" (development) or "s3" (Cloudflare R2).
+    storage_backend: Literal["local", "s3"] = "local"
+    local_storage_dir: Path = REPO_ROOT / "pipeline/.data/objects"
+    s3_endpoint: str | None = None
+    s3_region: str = "auto"
+    s3_bucket: str | None = None
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+    #: New linked documents (PDF notices) fetched per source per run.
+    max_new_links_per_source: int = Field(default=5, ge=0, le=50)
+    #: Documents read by the model per run (notices and fact sources together).
+    max_documents_per_run: int = Field(default=20, ge=0, le=200)
+
+
+def make_storage(settings: "Settings") -> "Storage":
+    if settings.storage_backend == "local":
+        return LocalStorage(settings.local_storage_dir)
+    if not (settings.s3_endpoint and settings.s3_bucket):
+        raise ValueError("S3_ENDPOINT and S3_BUCKET are required when STORAGE_BACKEND=s3")
+    import boto3
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=settings.s3_endpoint,
+        region_name=settings.s3_region,
+        aws_access_key_id=settings.s3_access_key_id,
+        aws_secret_access_key=settings.s3_secret_access_key,
+    )
+    return S3Storage(client, settings.s3_bucket)
 
 
 @lru_cache

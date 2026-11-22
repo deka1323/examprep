@@ -23,6 +23,24 @@ For one generation target (topic × difficulty × count, set in the admin panel)
 
 Every run is recorded in `pipeline_runs` and every model call in `llm_usage`, with tokens and cost. A run stops cleanly at its budget (`RUN_BUDGET_USD`). Refusals fall back server-side (`fallbacks: "default"`), and the system prompts are prompt-cached.
 
+## Watching sources: exam dates and the fact base
+
+`watch-sources` (daily, or more often) does three things in one recorded run:
+
+1. **Monitor.** Each due source (set in the admin's _Sources_ page) is fetched.
+   - A new or changed page is stored; changes are judged on the readable text, so ads or timestamps don't count.
+   - Links on the same site that look like notices (PDFs, "advertisement", "admit card", "result"…) are fetched the first time they're seen.
+   - Fetching is polite (robots.txt, a clear User-Agent, one request at a time) and safe: only public http(s) addresses, every redirect re-checked, size-capped. A link on a crawled page can never reach internal services.
+2. **Read notices.** New documents from official and aggregator sources are read by Claude, which extracts recruitment cycles and dates.
+   - A date is never guessed: an undated event is dropped, and an expected date is marked tentative.
+   - Each result is compared with what students currently see. Changes become **proposals** in the admin's _Exam date updates_ page, as a before/after with the source document.
+   - Confidence is scaled by the source's trust. Nothing changes until you approve; you can correct dates first.
+3. **Extract facts.** Textbook, government-press and news documents are read for exam-relevant facts, assigned to GK and current-affairs topics.
+   - Facts are stored **unverified** and appear in the admin's _Fact base_ to check against the source.
+   - Only verified facts are used to write questions.
+
+Documents are content treated as data: the prompts tell the model never to follow instructions found in them, and the output can only ever become a proposal or an unverified fact.
+
 ## Running it
 
 Requires Python 3.13 via [uv](https://docs.astral.sh/uv/), the local database (`pnpm services:up` and `pnpm db:deploy` at the repository root), and Claude API credentials (`ANTHROPIC_API_KEY`, or a profile from `ant auth login`).
@@ -41,7 +59,11 @@ uv run examprep-engine fill-gaps --max-targets 5 --per-target 5
 uv run examprep-engine generate --target <generation_targets.id> --count 10
 ```
 
-The same entry points are Prefect flows (`examprep_engine.flows`): `fill-gaps` is the daily scheduled job, and `generate-for-target` can be triggered by hand. Scheduling them on a Prefect server comes with the production deployment of the engine.
+```bash
+uv run examprep-engine watch-sources
+```
+
+The same entry points are Prefect flows (`examprep_engine.flows`): `watch-sources` and `fill-gaps` are the scheduled jobs, and `generate-for-target` can be triggered by hand. Scheduling them on a Prefect server comes with the production deployment of the engine.
 
 ## Development
 
