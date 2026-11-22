@@ -66,6 +66,14 @@ const REVIEWABLE = new Set(["NEEDS_REVIEW", "REJECTED_AUTO", "PENDING_CHECKS"]);
  * languages, topics, empty stats), marks the draft approved, and writes the audit entry and the
  * `question.published` outbox event, all in one transaction.
  */
+/** The English stem and options: what a question's embedding is computed from. */
+function englishText(payload: unknown): string | null {
+  const en = (payload as { translations?: { en?: { stem?: unknown; options?: unknown } } })
+    ?.translations?.en;
+  if (typeof en?.stem !== "string" || !Array.isArray(en.options)) return null;
+  return JSON.stringify([en.stem.trim(), en.options.map((o) => String(o).trim())]);
+}
+
 export async function promoteDraft(
   db: Database,
   input: { draftId: string; reviewerId: string; editedPayload?: unknown },
@@ -139,6 +147,16 @@ export async function promoteDraft(
         questionId: question.id,
       },
     });
+    // The draft's embedding describes the new question as long as its English text is
+    // unchanged; otherwise the engine's embed-questions job embeds the edited text.
+    const original = englishText(draft.payload);
+    if (original !== null && original === englishText(payload)) {
+      await tx.$executeRaw`
+        INSERT INTO question_embeddings (question_id, model, embedding, updated_at)
+        SELECT ${question.id}::uuid, embedding_model, embedding, now()
+          FROM question_drafts
+         WHERE id = ${draft.id}::uuid AND embedding IS NOT NULL AND embedding_model IS NOT NULL`;
+    }
     await tx.outboxEvent.create({
       data: {
         type: "question.published",

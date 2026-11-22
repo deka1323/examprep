@@ -166,6 +166,10 @@ services:
       S3_BUCKET: ${S3_BUCKET:-}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      # Near-duplicate search (embeddings); without a key every draft shows the check as not run.
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-4}
+      BROWSER_WS_ENDPOINT: ws://browser:3000/
     read_only: true
     tmpfs:
       - /tmp
@@ -179,13 +183,41 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      browser:
+        condition: service_healthy
     cpu_shares: 256
     deploy:
       resources:
         limits:
           cpus: "0.5"
           memory: 768m
-    networks: [backend, edge]
+    networks: [backend, edge, browser]
+    logging: *logging
+
+  # Headless Chromium (playwright run-server) for sources that only render with JavaScript.
+  # Alone on its own network: a page it loads can reach the internet but never the database,
+  # Redis or Prefect, on top of the engine's per-request address checks. Used only by
+  # watch-sources, so it sits idle most of the day.
+  browser:
+    image: examprep/browser:${INSTANCE:-live}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: Asia/Kolkata
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/browser
+    shm_size: 256m
+    <<: *hardening
+    cpu_shares: 256
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 768m
+    networks: [browser]
     logging: *logging
 
   postgres:
@@ -318,6 +350,8 @@ networks:
   backend:
     internal: true
   edge: {}
+  # The browser's own network: internet access, nothing else of this stack except the engine.
+  browser: {}
 
 volumes:
   pgdata:

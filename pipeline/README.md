@@ -66,6 +66,18 @@ Documents are content treated as data: the prompts tell the model never to follo
   - Drafts are marked PYQ with the year and wait in the review queue like any other.
   - Approved PYQs on a topic are shown to the generator as style examples (match the style, never copy).
 
+## Near-duplicates and browser fetching
+
+- **Near-duplicate search.** Exact copies are caught by the content hash; reworded ones by meaning.
+  - Every new question that passes the other gates is embedded (Voyage, `voyage-4`, 1024 dimensions) and compared with the question bank, with drafts still waiting for review, and with the rest of its batch.
+  - At a cosine similarity of 0.92 or more (`NEAR_DUPLICATE_SIMILARITY`) it is rejected as a reworded copy. Either way the closest question is saved with the draft and shown in review.
+  - Previous-year questions are only flagged, never rejected: real exams repeat questions.
+  - Approving a draft unedited copies its embedding to the question; the hourly `embed-questions` job embeds the rest (edited questions, a new embedding model).
+  - Without `VOYAGE_API_KEY` the check shows as "not run" on every draft rather than passing silently.
+- **Browser fetching.** Sources marked _needs browser_ in the admin are rendered in headless Chromium (Playwright), for portals that show nothing without JavaScript.
+  - The same rules as plain fetching: robots.txt, the same User-Agent, public addresses only. Every request the page makes passes a guard, which follows redirects itself so each hop is checked (Chromium would otherwise follow them unchecked). Images, fonts, media, service workers and WebSockets are blocked; responses are size-capped.
+  - In production the browser is a separate container on its own network (`BROWSER_WS_ENDPOINT`); in development it is launched locally: `uv run playwright install chromium`.
+
 ## Jobs
 
 | Job                   | When (IST, live only) | What it does                                                        |
@@ -77,6 +89,7 @@ Documents are content treated as data: the prompts tell the model never to follo
 | `write-encouragement` | Sunday 05:30          | New tips, motivation and reminders for review                       |
 | `daily-quizzes`       | 05:00                 | Today's 10-question quiz for every active paper                     |
 | `import-pyqs`         | every 30 minutes      | Previous-year papers added in the admin → PYQ drafts                |
+| `embed-questions`     | hourly (:20)          | Embeddings for questions that have none (no Claude calls)           |
 | `generate-for-target` | by hand               | Questions for one target                                            |
 
 In production the engine container serves these as Prefect deployments. Schedules are active only with `ENGINE_SCHEDULES=true` (live); everything can be started by hand from the Prefect dashboard.
@@ -135,20 +148,23 @@ The tests use a scripted fake in place of Claude, so they never call the API or 
 
 ## Settings
 
-| Variable                                                               | Default           | Meaning                                                            |
-| ---------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------ |
-| `DATABASE_URL`                                                         | (required)        | Postgres, the same database as the API                             |
-| `MODEL`                                                                | `claude-opus-5-5` | Model for generation and checks                                    |
-| `GENERATION_EFFORT` / `CHECK_EFFORT`                                   | `high` / `medium` | Effort per call type                                               |
-| `BATCH_SIZE`                                                           | `5`               | Questions per generation call                                      |
-| `RUN_BUDGET_USD`                                                       | `5.0`             | Spend limit per run                                                |
-| `SANDBOX_TIMEOUT_S`                                                    | `3.0`             | Time limit for verification programs                               |
-| `STORAGE_BACKEND`                                                      | `local`           | `local` (folder `pipeline/.data`) or `s3` (Cloudflare R2)          |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` |                   | R2 settings when `STORAGE_BACKEND=s3`                              |
-| `MAX_NEW_LINKS_PER_SOURCE`                                             | `5`               | New linked documents fetched per source per run                    |
-| `MAX_DOCUMENTS_PER_RUN`                                                | `20`              | Documents read by the model per run                                |
-| `CALIBRATION_MIN_ATTEMPTS`                                             | `30`              | Answers before difficulty is re-labelled or statistics can suspend |
-| `SUSPEND_POINT_BISERIAL`                                               | `-0.1`            | Suspend below this strong-vs-weak correlation                      |
-| `SUSPEND_OPEN_REPORTS`                                                 | `3`               | Suspend at this many open student reports                          |
-| `ENGINE_SCHEDULES`                                                     | `false`           | Activate the cron schedules (live only)                            |
-| `WATCH_SOURCES_CRON` … `ENCOURAGEMENT_CRON`                            | see Jobs          | Schedules, in `SCHEDULE_TIMEZONE` (`Asia/Kolkata`)                 |
+| Variable                                                               | Default             | Meaning                                                            |
+| ---------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------ |
+| `DATABASE_URL`                                                         | (required)          | Postgres, the same database as the API                             |
+| `MODEL`                                                                | `claude-opus-5-5`   | Model for generation and checks                                    |
+| `GENERATION_EFFORT` / `CHECK_EFFORT`                                   | `high` / `medium`   | Effort per call type                                               |
+| `BATCH_SIZE`                                                           | `5`                 | Questions per generation call                                      |
+| `RUN_BUDGET_USD`                                                       | `5.0`               | Spend limit per run                                                |
+| `SANDBOX_TIMEOUT_S`                                                    | `3.0`               | Time limit for verification programs                               |
+| `STORAGE_BACKEND`                                                      | `local`             | `local` (folder `pipeline/.data`) or `s3` (Cloudflare R2)          |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` |                     | R2 settings when `STORAGE_BACKEND=s3`                              |
+| `MAX_NEW_LINKS_PER_SOURCE`                                             | `5`                 | New linked documents fetched per source per run                    |
+| `MAX_DOCUMENTS_PER_RUN`                                                | `20`                | Documents read by the model per run                                |
+| `CALIBRATION_MIN_ATTEMPTS`                                             | `30`                | Answers before difficulty is re-labelled or statistics can suspend |
+| `SUSPEND_POINT_BISERIAL`                                               | `-0.1`              | Suspend below this strong-vs-weak correlation                      |
+| `SUSPEND_OPEN_REPORTS`                                                 | `3`                 | Suspend at this many open student reports                          |
+| `VOYAGE_API_KEY`                                                       |                     | Embeddings for the near-duplicate search                           |
+| `EMBEDDING_MODEL` / `NEAR_DUPLICATE_SIMILARITY`                        | `voyage-4` / `0.92` | Embedding model and the rejection threshold                        |
+| `BROWSER_WS_ENDPOINT`                                                  | (launch locally)    | Playwright server for sources that need a browser                  |
+| `ENGINE_SCHEDULES`                                                     | `false`             | Activate the cron schedules (live only)                            |
+| `WATCH_SOURCES_CRON` … `ENCOURAGEMENT_CRON`                            | see Jobs            | Schedules, in `SCHEDULE_TIMEZONE` (`Asia/Kolkata`)                 |

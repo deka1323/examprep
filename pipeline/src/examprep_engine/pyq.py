@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from . import db
 from .config import Settings
+from .embeddings import Embedder
 from .fetch import Fetcher, FetchError
 from .generation import (
     Candidate,
@@ -25,6 +26,7 @@ from .generation import (
     _blind_solve,
     _gate_checks,
     _write_draft,
+    similarity_checks,
 )
 from .llm import LLM, Document
 from .prompts import PYQ_OUTLINE_SYSTEM, PYQ_SYSTEM, pyq_user_prompt
@@ -121,6 +123,7 @@ def import_pyqs(
     *,
     run_id: str,
     spend: Spend,
+    embedder: Embedder | None,
     limit: int = 2,
 ) -> PyqStats:
     stats = PyqStats()
@@ -178,6 +181,7 @@ def import_pyqs(
                     )
                     candidates.append(candidate)
                 _gate_checks(conn, candidates, settings, fact_grounded=False, fact_ids=set())
+                similarity_checks(conn, embedder, settings, candidates, gate=False)
                 solvable = [c for c in candidates if not c.gate_failures]
                 if solvable:
                     spend.ensure_room()

@@ -30,8 +30,10 @@ const CHECK_LABELS: Record<string, string> = {
   contract: "Format",
   facts: "Verified facts",
   duplicate: "Not a duplicate",
+  similar: "Not a reworded copy",
   blind: "Independent solve",
   math: "Computed answer",
+  key: "Official answer key",
 };
 
 export default function ReviewPage() {

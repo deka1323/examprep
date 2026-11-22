@@ -13,6 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .embeddings import to_vector
 from .ids import uuid7
 from .pricing import Usage
 
@@ -203,15 +204,101 @@ def insert_draft(
     checks: dict[str, Any],
     confidence: float,
     reject_reason: str | None,
+    embedding: tuple[str, list[float]] | None = None,
+    nearest: tuple[str, float] | None = None,
 ) -> str:
+    """`embedding` is (model, vector); `nearest` is (question id, similarity)."""
     draft_id = uuid7()
     conn.execute(
         """INSERT INTO question_drafts (id, run_id, status, payload, checks, confidence,
-                                        reject_reason)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (draft_id, run_id, status, Jsonb(payload), Jsonb(checks), confidence, reject_reason),
+                                        reject_reason, embedding_model, embedding,
+                                        nearest_question_id, nearest_similarity)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s)""",
+        (
+            draft_id,
+            run_id,
+            status,
+            Jsonb(payload),
+            Jsonb(checks),
+            confidence,
+            reject_reason,
+            embedding[0] if embedding else None,
+            to_vector(embedding[1]) if embedding else None,
+            nearest[0] if nearest else None,
+            nearest[1] if nearest else None,
+        ),
     )
     return draft_id
+
+
+@dataclass(frozen=True)
+class Similar:
+    id: str
+    label: str
+    similarity: float
+
+
+def nearest_question(
+    conn: psycopg.Connection[dict[str, Any]], model: str, vector: list[float]
+) -> Similar | None:
+    """The most similar question in the bank (any status but retired), by cosine similarity."""
+    row = conn.execute(
+        """SELECT q.id::text AS id, q.number, 1 - (e.embedding <=> %(v)s::vector) AS similarity
+             FROM question_embeddings e JOIN questions q ON q.id = e.question_id
+            WHERE e.model = %(model)s AND q.status <> 'RETIRED'
+            ORDER BY e.embedding <=> %(v)s::vector
+            LIMIT 1""",
+        {"v": to_vector(vector), "model": model},
+    ).fetchone()
+    if row is None:
+        return None
+    return Similar(row["id"], f"Q#{row['number']}", float(row["similarity"]))
+
+
+def nearest_open_draft(
+    conn: psycopg.Connection[dict[str, Any]], model: str, vector: list[float]
+) -> Similar | None:
+    """The most similar draft still waiting for review (or approved but not yet promoted)."""
+    row = conn.execute(
+        """SELECT id::text AS id, 1 - (embedding <=> %(v)s::vector) AS similarity
+             FROM question_drafts
+            WHERE status IN ('NEEDS_REVIEW', 'APPROVED') AND question_id IS NULL
+              AND embedding_model = %(model)s
+            ORDER BY embedding <=> %(v)s::vector
+            LIMIT 1""",
+        {"v": to_vector(vector), "model": model},
+    ).fetchone()
+    if row is None:
+        return None
+    return Similar(row["id"], "a draft awaiting review", float(row["similarity"]))
+
+
+def questions_missing_embeddings(
+    conn: psycopg.Connection[dict[str, Any]], model: str, limit: int
+) -> list[dict[str, Any]]:
+    """Live questions with no embedding from `model` (new, edited, or embedded by an old model)."""
+    return conn.execute(
+        """SELECT q.id::text AS id, t.stem, t.options
+             FROM questions q
+             JOIN question_translations t ON t.question_id = q.id AND t.language = 'EN'
+             LEFT JOIN question_embeddings e ON e.question_id = q.id AND e.model = %s
+            WHERE q.status <> 'RETIRED' AND e.question_id IS NULL
+            ORDER BY q.created_at
+            LIMIT %s""",
+        (model, limit),
+    ).fetchall()
+
+
+def save_question_embedding(
+    conn: psycopg.Connection[dict[str, Any]], question_id: str, model: str, vector: list[float]
+) -> None:
+    conn.execute(
+        """INSERT INTO question_embeddings (question_id, model, embedding, updated_at)
+           VALUES (%s, %s, %s::vector, now())
+           ON CONFLICT (question_id) DO UPDATE
+             SET model = EXCLUDED.model, embedding = EXCLUDED.embedding, updated_at = now()""",
+        (question_id, model, to_vector(vector)),
+    )
 
 
 # ---- Sources and documents -------------------------------------------------------------------
@@ -224,12 +311,13 @@ class Source:
     kind: str
     url: str
     trust: float
+    needs_browser: bool = False
 
 
 def due_sources(conn: psycopg.Connection[dict[str, Any]]) -> list[Source]:
     rows = conn.execute(
         """
-        SELECT id::text, name, kind::text, url, trust FROM sources
+        SELECT id::text, name, kind::text, url, trust, needs_browser FROM sources
          WHERE is_enabled
            AND (last_crawled_at IS NULL
                 OR last_crawled_at + make_interval(mins => crawl_every_minutes) <= now())

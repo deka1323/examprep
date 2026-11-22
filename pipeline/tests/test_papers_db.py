@@ -206,7 +206,14 @@ def test_a_previous_year_paper_becomes_pyq_drafts(conn, engine_conn, tmp_path):
     )
 
     stats = import_pyqs(
-        engine_conn, llm, site, LocalStorage(tmp_path), SETTINGS, run_id=run_id, spend=Spend(5)
+        engine_conn,
+        llm,
+        site,
+        LocalStorage(tmp_path),
+        SETTINGS,
+        run_id=run_id,
+        spend=Spend(5),
+        embedder=None,
     )
     assert stats.imports[import_id]["skipped"] == {"needs_figure": 1}
     assert len(llm.calls[0]["document"]) == 2  # paper and answer key
@@ -243,6 +250,7 @@ def test_an_unreachable_paper_fails_the_import_clearly(conn, engine_conn, tmp_pa
         SETTINGS,
         run_id=str(uuid.uuid4()),
         spend=Spend(5),
+        embedder=None,
     )
     status, error = conn.execute("SELECT status, error FROM pyq_imports").fetchone()
     assert status == "FAILED" and "not found" in error

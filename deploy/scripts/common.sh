@@ -7,7 +7,7 @@ APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 PROJECT="$(basename "$APP_DIR")"
 REGISTRY="${REGISTRY:-ghcr.io/deka1323/examprep}"
 # Every image one release consists of (ghcr.io/deka1323/examprep/<name>:<sha>).
-IMAGES=(api migrate admin engine)
+IMAGES=(api migrate admin engine browser)
 # API replicas, restarted one at a time so one always serves (no downtime).
 API_REPLICAS=(api-a api-b)
 cd "$APP_DIR"
@@ -94,6 +94,8 @@ roll_out() {
   log "Restarting admin"
   compose up -d --no-deps --wait --wait-timeout 120 admin || return 1
   wait_for_url "http://127.0.0.1:$(env_value ADMIN_PORT)/sign-in" 30 || return 1
+  log "Restarting browser"
+  compose up -d --no-deps --wait --wait-timeout 120 browser || return 1
   log "Restarting engine"
   compose up -d --no-deps engine || return 1
   wait_running engine || return 1

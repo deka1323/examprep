@@ -44,3 +44,25 @@ class FakeLLM:
         )
         self._on_usage(purpose, usage)
         return LLMResult(output=output, usage=usage)
+
+
+class FakeEmbedder:
+    """Deterministic bag-of-words vectors: rewordings that share most words come out close,
+    different questions far apart, which is all the near-duplicate logic needs."""
+
+    def __init__(self, model: str = "fake-embed-1"):
+        self.model = model
+        self.calls = 0
+
+    def embed(self, texts: Any) -> list[list[float]]:
+        import hashlib
+        import re
+
+        self.calls += 1
+        vectors = []
+        for text in texts:
+            vector = [0.0] * 1024
+            for word in re.findall(r"[a-z0-9]+", text.lower()):
+                vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % 1024] += 1.0
+            vectors.append(vector)
+        return vectors

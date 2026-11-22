@@ -47,6 +47,9 @@ jobs:
           - image: engine
             file: pipeline/Dockerfile
             target: runner
+          - image: browser
+            file: pipeline/browser.Dockerfile
+            target: runner
     steps:
       - uses: actions/checkout@v7
 

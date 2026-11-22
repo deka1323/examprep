@@ -7,8 +7,10 @@ from typing import Any
 from prefect import flow, get_run_logger
 
 from . import db
+from .bank_embeddings import embed_questions
+from .browser import BrowserFetcher, BrowserSession
 from .calibration import calibrate
-from .config import get_settings, make_storage
+from .config import get_settings, make_embedder, make_storage
 from .current_affairs import assemble_daily_quiz, questions_from_fresh_facts
 from .daily_quiz import build_daily_quizzes
 from .encouragement import write_encouragement
@@ -32,7 +34,14 @@ def generate_for_target_flow(target_id: str, count: int = 10, trigger: str = "ma
         if target is None:
             raise ValueError(f"generation target {target_id} not found")
         stats = generate_for_target(
-            conn, llm, settings, run_id=run_id, target=target, count=count, spend=spend
+            conn,
+            llm,
+            settings,
+            run_id=run_id,
+            target=target,
+            count=count,
+            spend=spend,
+            embedder=make_embedder(settings),
         )
         return {"target": target.topic_path, "difficulty": target.difficulty, **stats.as_json()}
 
@@ -50,6 +59,7 @@ def fill_gaps_flow(max_targets: int = 10, per_target: int = 10, trigger: str = "
 
     def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
         results = []
+        embedder = make_embedder(settings)
         for target in db.targets_with_gaps(conn, max_targets):
             count = min(per_target, target.gap)
             logger.info(
@@ -60,7 +70,14 @@ def fill_gaps_flow(max_targets: int = 10, per_target: int = 10, trigger: str = "
                 count,
             )
             stats = generate_for_target(
-                conn, llm, settings, run_id=run_id, target=target, count=count, spend=spend
+                conn,
+                llm,
+                settings,
+                run_id=run_id,
+                target=target,
+                count=count,
+                spend=spend,
+                embedder=embedder,
             )
             results.append(
                 {"target": target.topic_path, "difficulty": target.difficulty, **stats.as_json()}
@@ -80,9 +97,16 @@ def watch_sources_flow(trigger: str = "schedule") -> str:
     storage = make_storage(settings)
 
     def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
-        monitored = monitor_sources(
-            conn, Fetcher(), storage, run_id=run_id, max_new_links=settings.max_new_links_per_source
-        )
+        fetcher = Fetcher()
+        with BrowserSession(settings.browser_ws_endpoint) as session:
+            monitored = monitor_sources(
+                conn,
+                fetcher,
+                storage,
+                run_id=run_id,
+                max_new_links=settings.max_new_links_per_source,
+                browser=lambda: BrowserFetcher(fetcher, session.browser()),
+            )
         budget = settings.max_documents_per_run
         spend.ensure_room()
         notices = extract_notices(conn, llm, storage, settings, limit=budget)
@@ -118,7 +142,9 @@ def current_affairs_flow(trigger: str = "schedule") -> str:
     settings = get_settings()
 
     def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
-        stats = questions_from_fresh_facts(conn, llm, settings, run_id=run_id, spend=spend)
+        stats = questions_from_fresh_facts(
+            conn, llm, settings, run_id=run_id, spend=spend, embedder=make_embedder(settings)
+        )
         stats.quiz = assemble_daily_quiz(conn)
         return stats.as_json()
 
@@ -155,7 +181,26 @@ def import_pyqs_flow(trigger: str = "schedule") -> str:
 
     def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
         return import_pyqs(
-            conn, llm, Fetcher(), storage, settings, run_id=run_id, spend=spend
+            conn,
+            llm,
+            Fetcher(),
+            storage,
+            settings,
+            run_id=run_id,
+            spend=spend,
+            embedder=make_embedder(settings),
         ).as_json()
 
     return run_recorded(settings, "import-pyqs", trigger, {}, work)
+
+
+@flow(name="embed-questions", log_prints=True)
+def embed_questions_flow(trigger: str = "schedule") -> str:
+    """Hourly: embeddings for live questions that have none from the current model, so the
+    near-duplicate search sees the whole bank. No Claude calls."""
+    settings = get_settings()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        return embed_questions(conn, make_embedder(settings), settings.embed_batch_limit)
+
+    return run_recorded(settings, "embed-questions", trigger, {}, work)

@@ -4,6 +4,8 @@ Checks, in order:
   contract   the payload matches the shared contract (gate)
   facts      factual subjects must cite verified facts that were provided (gate)
   duplicate  not already in the bank or earlier in this batch (gate)
+  similar    not a reworded copy of a bank question, a draft awaiting review, or another
+             question in this batch, by embedding similarity (gate)
   blind      an independent solve, without the key, picks the same option
   math       for maths/reasoning, the model's verification program computes the keyed answer
 
@@ -23,6 +25,7 @@ from pydantic import BaseModel
 from . import db, sandbox
 from .config import Settings
 from .contract import content_hash, contract_problems
+from .embeddings import Embedder, cosine, question_text
 from .llm import LLM
 from .prompts import (
     BLIND_SOLVE_SYSTEM,
@@ -85,6 +88,10 @@ class Candidate:
     payload: dict[str, Any]
     code: str | None
     checks: dict[str, Check] = field(default_factory=dict)
+    #: (model, vector) once embedded; stored with the draft.
+    embedding: tuple[str, list[float]] | None = None
+    #: The closest bank question: (id, similarity), shown to the reviewer.
+    nearest: tuple[str, float] | None = None
 
     @property
     def gate_failures(self) -> list[str]:
@@ -213,6 +220,7 @@ def generate_for_target(
     target: db.Target,
     count: int,
     spend: Spend,
+    embedder: Embedder | None,
     facts: list[db.Fact] | None = None,
 ) -> GenerationStats:
     """`facts` restricts a fact-grounded target to those facts (e.g. only this week's news)."""
@@ -251,6 +259,7 @@ def generate_for_target(
 
         candidates = [Candidate(to_payload(q, target), q.verification_code) for q in generated]
         _gate_checks(conn, candidates, settings, fact_grounded, fact_ids)
+        similarity_checks(conn, embedder, settings, candidates)
 
         solvable = [c for c in candidates if not c.gate_failures]
         if solvable:
@@ -308,6 +317,55 @@ def _gate_checks(
         else:
             candidate.checks["duplicate"] = Check(True, gate=True)
         seen.add(digest)
+
+
+def similarity_checks(
+    conn: psycopg.Connection[dict[str, Any]],
+    embedder: Embedder | None,
+    settings: Settings,
+    candidates: list[Candidate],
+    *,
+    gate: bool = True,
+) -> None:
+    """Near-duplicate check for candidates that passed the other gates (no point embedding the
+    rest). Compared with the bank, with drafts awaiting review, and with each other. With
+    `gate=False` (official previous-year questions, which exams do repeat) a match is shown to
+    the reviewer but rejects nothing."""
+    todo = [c for c in candidates if not c.gate_failures]
+    if not todo:
+        return
+    if embedder is None:
+        for candidate in todo:
+            candidate.checks["similar"] = Check(None, "not run: no embedding provider configured")
+        return
+    vectors = embedder.embed([question_text(c.payload) for c in todo])
+    threshold = settings.near_duplicate_similarity
+    accepted: list[list[float]] = []
+    for candidate, vector in zip(todo, vectors, strict=True):
+        candidate.embedding = (embedder.model, vector)
+        question = db.nearest_question(conn, embedder.model, vector)
+        if question:
+            candidate.nearest = (question.id, round(question.similarity, 4))
+        closest = [
+            match
+            for match in (question, db.nearest_open_draft(conn, embedder.model, vector))
+            if match is not None
+        ]
+        closest += [
+            db.Similar("", "another question in this batch", cosine(vector, other))
+            for other in accepted
+        ]
+        best = max(closest, key=lambda match: match.similarity, default=None)
+        if best and best.similarity >= threshold:
+            candidate.checks["similar"] = Check(
+                False,
+                f"reworded copy of {best.label} (similarity {best.similarity:.2f})",
+                gate=gate,
+            )
+            continue
+        detail = f"closest: {best.label} ({best.similarity:.2f})" if best else "bank is empty"
+        candidate.checks["similar"] = Check(True, detail, gate=gate)
+        accepted.append(vector)
 
 
 def _blind_solve(llm: LLM, settings: Settings, candidates: list[Candidate]) -> None:
@@ -371,6 +429,8 @@ def _write_draft(
         checks={name: check.as_json() for name, check in checks.items()},
         confidence=score,
         reject_reason=reject_reason,
+        embedding=candidate.embedding,
+        nearest=candidate.nearest,
     )
     if gates:
         stats.rejected_auto += 1

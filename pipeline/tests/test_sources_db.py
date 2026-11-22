@@ -121,6 +121,45 @@ def test_fetch_errors_are_recorded_on_the_source(conn, engine_conn, tmp_path):
     assert "not found" in error
 
 
+def test_sources_that_need_a_browser_are_rendered(conn, engine_conn, tmp_path):
+    source_id = add_source(conn)
+    conn.execute("UPDATE sources SET needs_browser = true WHERE id = %s", (source_id,))
+    conn.commit()
+    plain = site({})  # a plain fetch of this source would find nothing
+
+    # Without a browser the source is reported, not fetched half-empty.
+    stats = monitor_sources(
+        engine_conn, plain, LocalStorage(tmp_path), run_id=add_run(conn), max_new_links=5
+    )
+    assert "needs a browser" in stats.errors["OFFICIAL source"]
+
+    rendered = site(
+        {
+            "/notices": (200, LISTING, "text/html"),
+            "/docs/advt-constable-2027.pdf": (200, b"%PDF-1.7 constable", "application/pdf"),
+            "/docs/tender.pdf": (200, b"%PDF-1.7 tender", "application/pdf"),
+        }
+    )
+    started = []
+
+    def browser():
+        started.append(True)
+        return rendered
+
+    conn.execute("UPDATE sources SET last_crawled_at = NULL, last_error = NULL")
+    conn.commit()
+    stats = monitor_sources(
+        engine_conn,
+        plain,
+        LocalStorage(tmp_path),
+        run_id=add_run(conn),
+        max_new_links=5,
+        browser=browser,
+    )
+    assert stats.documents_stored == 3 and started
+    assert conn.execute("SELECT last_error FROM sources").fetchone()[0] is None
+
+
 def seed_exam(conn):
     body_id, exam_id = str(uuid.uuid4()), str(uuid.uuid4())
     conn.execute(

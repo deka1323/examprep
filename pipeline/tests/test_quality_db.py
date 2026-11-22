@@ -204,7 +204,9 @@ def test_current_affairs_questions_come_only_from_fresh_unused_facts(conn, engin
     )
     conn.commit()
 
-    stats = questions_from_fresh_facts(engine_conn, llm, SETTINGS, run_id=run_id, spend=Spend(5))
+    stats = questions_from_fresh_facts(
+        engine_conn, llm, SETTINGS, run_id=run_id, spend=Spend(5), embedder=None
+    )
     assert stats.topics == 1 and stats.drafts == 1
     prompt = llm.calls[0]["user"]
     assert fresh in prompt and old not in prompt  # only this week's facts
@@ -213,7 +215,12 @@ def test_current_affairs_questions_come_only_from_fresh_unused_facts(conn, engin
 
     # Once a draft cites the fact, it is not "fresh" any more.
     again = questions_from_fresh_facts(
-        engine_conn, FakeLLM(lambda *_: None, {}), SETTINGS, run_id=run_id, spend=Spend(5)
+        engine_conn,
+        FakeLLM(lambda *_: None, {}),
+        SETTINGS,
+        run_id=run_id,
+        spend=Spend(5),
+        embedder=None,
     )
     assert again.topics == 0
 

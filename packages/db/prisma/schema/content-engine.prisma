@@ -213,28 +213,33 @@ enum DraftStatus {
 }
 
 model QuestionDraft {
-  id                String       @id @default(uuid(7)) @db.Uuid
-  runId             String?      @map("run_id") @db.Uuid
-  run               PipelineRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
-  status            DraftStatus  @default(PENDING_CHECKS)
+  id                String                       @id @default(uuid(7)) @db.Uuid
+  runId             String?                      @map("run_id") @db.Uuid
+  run               PipelineRun?                 @relation(fields: [runId], references: [id], onDelete: SetNull)
+  status            DraftStatus                  @default(PENDING_CHECKS)
   /// The full candidate question (both languages, options, answer, explanation, topics,
   /// difficulty, provenance) in the shape the promote step expects.
   payload           Json
   /// Result of each check: structure, blind solve, code verification, fact check, duplicate
   /// search, translation consistency, difficulty estimate.
   checks            Json?
-  confidence        Float?       @db.Real
+  confidence        Float?                       @db.Real
   /// Closest existing question found by the duplicate search, and how similar it is.
-  nearestQuestionId String?      @map("nearest_question_id") @db.Uuid
-  nearestSimilarity Float?       @map("nearest_similarity") @db.Real
-  rejectReason      String?      @map("reject_reason")
-  reviewedById      String?      @map("reviewed_by_id") @db.Uuid
-  reviewedBy        User?        @relation("DraftReviewer", fields: [reviewedById], references: [id])
-  reviewedAt        DateTime?    @map("reviewed_at") @db.Timestamptz(3)
+  nearestQuestionId String?                      @map("nearest_question_id") @db.Uuid
+  nearestSimilarity Float?                       @map("nearest_similarity") @db.Real
+  /// Embedding of the English stem and options (same model and width as question_embeddings),
+  /// so new drafts are also compared with drafts still waiting for review. Copied into
+  /// question_embeddings when the draft is approved unedited.
+  embedding         Unsupported("vector(1024)")?
+  embeddingModel    String?                      @map("embedding_model")
+  rejectReason      String?                      @map("reject_reason")
+  reviewedById      String?                      @map("reviewed_by_id") @db.Uuid
+  reviewedBy        User?                        @relation("DraftReviewer", fields: [reviewedById], references: [id])
+  reviewedAt        DateTime?                    @map("reviewed_at") @db.Timestamptz(3)
   /// Set when approved and promoted.
-  questionId        String?      @unique @map("question_id") @db.Uuid
-  question          Question?    @relation(fields: [questionId], references: [id], onDelete: SetNull)
-  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  questionId        String?                      @unique @map("question_id") @db.Uuid
+  question          Question?                    @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  createdAt         DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([status, confidence])
   @@index([runId])

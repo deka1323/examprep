@@ -15,6 +15,7 @@ import psycopg
 
 from . import db
 from .config import Settings
+from .embeddings import Embedder
 from .generation import Spend, generate_for_target
 from .ids import uuid7
 from .llm import LLM
@@ -68,6 +69,7 @@ def questions_from_fresh_facts(
     *,
     run_id: str,
     spend: Spend,
+    embedder: Embedder | None,
     per_topic: int = 5,
 ) -> CurrentAffairsStats:
     stats = CurrentAffairsStats()
@@ -75,7 +77,15 @@ def questions_from_fresh_facts(
         count = min(per_topic, len(facts))
         target = db.topic_target(conn, topic_id, "EASY", count)
         result = generate_for_target(
-            conn, llm, settings, run_id=run_id, target=target, count=count, spend=spend, facts=facts
+            conn,
+            llm,
+            settings,
+            run_id=run_id,
+            target=target,
+            count=count,
+            spend=spend,
+            embedder=embedder,
+            facts=facts,
         )
         stats.topics += 1
         stats.drafts += result.generated

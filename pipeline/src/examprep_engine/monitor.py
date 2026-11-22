@@ -9,8 +9,9 @@ the first time it is seen. Every stored document waits for the extractors (notic
 import hashlib
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import psycopg
 
@@ -94,6 +95,10 @@ def notice_links(fetched: Fetched, source_url: str) -> list[str]:
     return links
 
 
+class PageFetcher(Protocol):
+    def fetch(self, url: str) -> Fetched: ...
+
+
 def monitor_sources(
     conn: psycopg.Connection[dict[str, Any]],
     fetcher: Fetcher,
@@ -101,20 +106,26 @@ def monitor_sources(
     *,
     run_id: str,
     max_new_links: int,
+    browser: Callable[[], PageFetcher] | None = None,
 ) -> MonitorStats:
+    """`browser` makes the page fetcher for sources marked "needs browser" (started on first
+    use); without it those sources are reported as errors rather than fetched half-empty."""
     stats = MonitorStats()
     for source in db.due_sources(conn):
         stats.sources_checked += 1
         stored = 0
         try:
-            page = fetcher.fetch(source.url)
+            if source.needs_browser and browser is None:
+                raise FetchError("this source needs a browser, which is not available")
+            pages: PageFetcher = browser() if source.needs_browser and browser else fetcher
+            page = pages.fetch(source.url)
             stored += _store(conn, storage, run_id, source, page)
             new_links = [
                 url for url in notice_links(page, source.url) if not db.url_seen(conn, url)
             ]
             for url in new_links[:max_new_links]:
                 try:
-                    stored += _store(conn, storage, run_id, source, fetcher.fetch(url))
+                    stored += _store(conn, storage, run_id, source, pages.fetch(url))
                 except FetchError as error:
                     log.warning("source %s: %s", source.name, error)
             db.mark_source(conn, source.id, changed=stored > 0, error=None)

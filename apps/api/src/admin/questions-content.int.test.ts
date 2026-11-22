@@ -81,6 +81,75 @@ afterAll(async () => {
   await runtime.close();
 });
 
+async function embeddingModel(questionId: string) {
+  const rows = await runtime.db.$queryRaw<Array<{ model: string }>>`
+    SELECT model FROM question_embeddings WHERE question_id = ${questionId}::uuid`;
+  return rows[0]?.model ?? null;
+}
+
+async function embeddedDraft(p = payload()) {
+  const draft = await runtime.db.questionDraft.create({
+    data: { status: "NEEDS_REVIEW", payload: p as object, confidence: 1 },
+  });
+  await runtime.db.$executeRaw`
+    UPDATE question_drafts SET embedding_model = 'voyage-4',
+           embedding = array_fill(0.1::real, ARRAY[1024])::vector
+     WHERE id = ${draft.id}::uuid`;
+  return draft.id;
+}
+
+async function approve(draftId: string, body: object = {}) {
+  const res = await jsonRequest(
+    runtime,
+    "POST",
+    `/admin/v1/drafts/${draftId}/approve`,
+    body,
+    cookie,
+  );
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { questionId: string }).questionId;
+}
+
+describe("question embeddings", () => {
+  it("approval carries the draft's embedding over while the English text is unchanged", async () => {
+    const unchanged = await approve(await embeddedDraft());
+    expect(await embeddingModel(unchanged)).toBe("voyage-4");
+
+    // Only the Assamese fixed: the English embedding still describes the question.
+    const asFixed = payload("What is 10% of 300?", ["30", "3", "300", "33"]);
+    const asOnly = await approve(await embeddedDraft(asFixed), {
+      payload: {
+        ...asFixed,
+        translations: {
+          ...asFixed.translations,
+          as: { stem: "৩০০ৰ ১০% কিমান?", options: ["৩০", "৩", "৩০০", "৩৩"] },
+        },
+      },
+    });
+    expect(await embeddingModel(asOnly)).toBe("voyage-4");
+
+    const reworded = payload("What is 20% of 50?", ["5", "10", "15", "20"]);
+    const edited = await approve(await embeddedDraft(reworded), {
+      payload: payload("Find 20 per cent of 50.", ["5", "10", "15", "20"]),
+    });
+    expect(await embeddingModel(edited)).toBeNull(); // left for the embed-questions job
+  });
+
+  it("editing a question's text drops its stale embedding", async () => {
+    const id = await approve(await embeddedDraft());
+    await suspendWithReports(id, 1);
+    const res = await jsonRequest(
+      runtime,
+      "POST",
+      `/admin/v1/questions/${id}/republish`,
+      { payload: payload("What is 25 per cent of 200?") },
+      cookie,
+    );
+    expect(res.status).toBe(200);
+    expect(await embeddingModel(id)).toBeNull();
+  });
+});
+
 describe("flagged questions", () => {
   it("fixing a question keeps the old version, republishes it and accepts the reports", async () => {
     const id = await publish();

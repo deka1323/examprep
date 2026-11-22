@@ -114,6 +114,8 @@ export async function republishQuestion(
           changeReason: input.note ?? null,
         },
       });
+      // The old embedding no longer describes the question; embed-questions makes a new one.
+      await tx.$executeRaw`DELETE FROM question_embeddings WHERE question_id = ${question.id}::uuid`;
       await tx.questionTranslation.deleteMany({ where: { questionId: question.id } });
       await tx.questionTopic.deleteMany({ where: { questionId: question.id } });
       await tx.question.update({

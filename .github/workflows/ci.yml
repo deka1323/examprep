@@ -127,6 +127,8 @@ jobs:
           python-version: "3.13"
       - run: pip install uv==0.12.23
       - run: uv sync --frozen
+      # Headless Chromium for the browser-fetching tests (they fail, not skip, in CI).
+      - run: uv run playwright install --with-deps --only-shell chromium
 
       - run: uv run ruff check src tests
       - run: uv run ruff format --check src tests
@@ -152,6 +154,7 @@ jobs:
           docker buildx build --load -f apps/api/Dockerfile --target migrate -t "$REGISTRY/migrate:$SHA" .
           docker buildx build --load -f apps/admin/Dockerfile --target runner -t "$REGISTRY/admin:$SHA" .
           docker buildx build --load -f pipeline/Dockerfile --target runner -t "$REGISTRY/engine:$SHA" .
+          docker buildx build --load -f pipeline/browser.Dockerfile --target runner -t "$REGISTRY/browser:$SHA" .
 
       - name: Lay out a server directory like /srv/examprep_qa
         run: |
@@ -191,7 +194,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:3092/sign-in
           curl -fsS http://127.0.0.1:3096/api/health
           # The engine registered all its jobs with Prefect (schedules inactive outside live).
-          expected="calibrate-questions current-affairs daily-quizzes fill-gaps generate-for-target import-pyqs watch-sources write-encouragement"
+          expected="calibrate-questions current-affairs daily-quizzes embed-questions fill-gaps generate-for-target import-pyqs watch-sources write-encouragement"
           for _ in $(seq 1 20); do
             names="$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
               http://127.0.0.1:3096/api/flows/filter | jq -r '[.[].name] | sort | join(" ")')"

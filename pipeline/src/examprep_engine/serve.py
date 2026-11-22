@@ -20,6 +20,7 @@ from .flows import (
     calibrate_flow,
     current_affairs_flow,
     daily_quizzes_flow,
+    embed_questions_flow,
     encouragement_flow,
     fill_gaps_flow,
     generate_for_target_flow,
@@ -74,6 +75,7 @@ def main() -> None:
                 (encouragement_flow, settings.encouragement_cron),
                 (daily_quizzes_flow, settings.daily_quizzes_cron),
                 (import_pyqs_flow, settings.import_pyqs_cron),
+                (embed_questions_flow, settings.embed_questions_cron),
             )
         ],
         _deployment(

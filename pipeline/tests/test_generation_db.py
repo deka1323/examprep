@@ -114,7 +114,7 @@ def test_a_batch_goes_through_every_check(conn, database_url):
     def work(c, llm, run_id, spend):
         target = db.load_target(c, target_id)
         return generate_for_target(
-            c, llm, config, run_id=run_id, target=target, count=5, spend=spend
+            c, llm, config, run_id=run_id, target=target, count=5, spend=spend, embedder=None
         ).as_json()
 
     run_id = run_recorded(config, "generate-for-target", "test", {}, work, llm_factory=factory)
@@ -177,7 +177,7 @@ def test_fact_grounded_subjects_need_verified_facts(conn, database_url):
     def work(c, llm, run_id, spend):
         target = db.load_target(c, target_id)
         return generate_for_target(
-            c, llm, config, run_id=run_id, target=target, count=5, spend=spend
+            c, llm, config, run_id=run_id, target=target, count=5, spend=spend, embedder=None
         ).as_json()
 
     run_id = run_recorded(config, "generate-for-target", "test", {}, work, llm_factory=factory)
@@ -206,7 +206,7 @@ def test_the_run_budget_stops_further_calls(conn, database_url):
     def work(c, llm, run_id, spend):
         target = db.load_target(c, target_id)
         return generate_for_target(
-            c, llm, config, run_id=run_id, target=target, count=5, spend=spend
+            c, llm, config, run_id=run_id, target=target, count=5, spend=spend, embedder=None
         ).as_json()
 
     run_id = run_recorded(config, "generate-for-target", "test", {}, work, llm_factory=factory)

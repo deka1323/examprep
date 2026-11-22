@@ -79,7 +79,7 @@ class Fetcher:
         self._max_bytes = max_bytes
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
 
-    def _allowed_by_robots(self, url: str) -> bool:
+    def allowed_by_robots(self, url: str) -> bool:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         if origin not in self._robots:
@@ -127,7 +127,7 @@ class Fetcher:
         raise FetchError(f"too many redirects from {url}")
 
     def fetch(self, url: str) -> Fetched:
-        if not self._allowed_by_robots(url):
+        if not self.allowed_by_robots(url):
             raise FetchError(f"robots.txt disallows {url}")
         fetched = self._get(url, self._max_bytes)
         if fetched is None:

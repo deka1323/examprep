@@ -4,9 +4,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .embeddings import Embedder, VoyageEmbedder
 from .llm import Effort
 from .storage import LocalStorage, S3Storage, Storage
 
@@ -54,6 +55,22 @@ class Settings(BaseSettings):
     #: Suspend when this many students have open reports on a question.
     suspend_open_reports: int = Field(default=3, ge=1)
 
+    #: Near-duplicate search. "voyage" needs VOYAGE_API_KEY; without a key the check is shown
+    #: as "not run" on every draft (never silently skipped). "none" turns it off on purpose.
+    embedding_provider: Literal["voyage", "none"] = "voyage"
+    voyage_api_key: SecretStr | None = None
+    #: Changing the model makes the embed-questions job re-embed the whole bank.
+    embedding_model: str = "voyage-4"
+    #: Cosine similarity at or above which a new question counts as a reworded duplicate.
+    near_duplicate_similarity: float = Field(default=0.92, gt=0.5, le=1.0)
+    #: Questions embedded per embed-questions run.
+    embed_batch_limit: int = Field(default=2000, ge=1)
+
+    #: Browser for sources marked "needs browser": a `playwright run-server` WebSocket address
+    #: (production, a separate container), or empty to launch Chromium locally (development:
+    #: `uv run playwright install chromium`).
+    browser_ws_endpoint: str | None = None
+
     #: Scheduled runs (production). Off by default so a qa or development engine never spends
     #: money on its own; the jobs can still be started by hand from Prefect or the CLI.
     engine_schedules: bool = False
@@ -66,7 +83,14 @@ class Settings(BaseSettings):
     encouragement_cron: str = "30 5 * * 0"
     daily_quizzes_cron: str = "0 5 * * *"
     import_pyqs_cron: str = "*/30 * * * *"
+    embed_questions_cron: str = "20 * * * *"
     schedule_timezone: str = "Asia/Kolkata"
+
+
+def make_embedder(settings: "Settings") -> Embedder | None:
+    if settings.embedding_provider == "none" or settings.voyage_api_key is None:
+        return None
+    return VoyageEmbedder(settings.voyage_api_key.get_secret_value(), settings.embedding_model)
 
 
 def make_storage(settings: "Settings") -> "Storage":

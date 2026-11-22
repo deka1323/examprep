@@ -8,6 +8,7 @@ dependencies = [
   "boto3==1.44.9",
   "httpx==0.28.1",
   "jsonschema==4.26.0",
+  "playwright==1.65.1",
   "prefect==3.9.4",
   "psycopg[binary]==3.3.9",
   "pydantic==2.14.4",

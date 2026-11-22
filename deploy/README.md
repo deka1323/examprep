@@ -24,6 +24,8 @@ Internet ──▶ Cloudflare (proxied) ──443──▶ Nginx (host, shared, 
           admin         Next.js admin panel, non-root, read-only filesystem, loopback only
           prefect       Prefect server (schedules, run history); dashboard on loopback only
           engine        content engine: serves and runs the scheduled jobs; lowest CPU priority
+          browser       headless Chromium (playwright run-server) for JavaScript-only sources;
+                        alone on its own network with the engine: no route to the data services
           pgbouncer     connection pooler (transaction mode)
           postgres      Postgres 17 + pgvector (+ the prefect database), internal network only
           redis         sessions, rate limits, queues; password; internal network only
@@ -49,14 +51,14 @@ feature/* ──PR──▶ dev ──push──▶ CI → images → deploy to 
                                     Actions → Deploy → production (manual click)
 ```
 
-A release is four images: `api`, `migrate`, `admin`, `engine` (`ghcr.io/<owner>/examprep/<image>:<sha>`).
+A release is five images: `api`, `migrate`, `admin`, `engine`, `browser` (`ghcr.io/<owner>/examprep/<image>:<sha>`).
 
 **CI** (every PR, and again before every release) runs:
 
 - format, lint, typecheck, unit tests
 - migrations on an empty database, the drift check, the production seed, integration tests (real Postgres + Redis), the content-engine checks (ruff, mypy, pytest), build, shellcheck, the compose-file check
-- **an end-to-end run of `deploy.sh` on a Linux runner with all four images:**
-  1. first deploy: the admin answers, Prefect is healthy, and the engine has registered its three jobs
+- **an end-to-end run of `deploy.sh` on a Linux runner with all five images:**
+  1. first deploy: the admin answers, Prefect is healthy, and the engine has registered all its jobs
   2. a second release while polling that at least one API replica always answers (no downtime)
   3. rollback
   4. backup and maintenance
@@ -125,7 +127,7 @@ cp deploy/env.production.example /srv/examprep/.env && chmod 600 /srv/examprep/.
 1. Fill in every `CHANGE_ME` with `openssl rand -hex 32`. Use the same Postgres password in `POSTGRES_PASSWORD`, `DATABASE_URL` and `DIRECT_DATABASE_URL`, and the same Redis password in `REDIS_PASSWORD` and `REDIS_URL`.
 2. Set the URLs, `SEED_ADMIN_EMAIL` and a real `SEED_ADMIN_PASSWORD`.
 3. For qa: `INSTANCE=qa`, ports `3032`/`3033`/`3034`/`3036`, `POSTGRES_DB=examprep_qa` and the `qa-` URLs.
-4. **Content engine:** set `ANTHROPIC_API_KEY` and the R2 settings (`S3_*`, with a bucket for fetched documents).
+4. **Content engine:** set `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` (near-duplicate search) and the R2 settings (`S3_*`, with a bucket for fetched documents).
    - Set `ENGINE_SCHEDULES=true` **on live only**.
    - On qa, leave it `false`: nothing runs or spends on its own, and you can start jobs by hand from the Prefect dashboard.
 5. Use different secrets for each instance.
@@ -186,7 +188,7 @@ All on the server as `examprep_deploy`, inside the instance's directory:
 
 | Task                      | Command                                                                                                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Logs                      | `docker compose logs -f --tail 200 api-a api-b admin engine`                                                                                     |
+| Logs                      | `docker compose logs -f --tail 200 api-a api-b admin engine browser`                                                                             |
 | Nginx logs                | `/var/log/nginx/<domain>.{access,error}.log`                                                                                                     |
 | What's running            | `cat .release`, `tail releases.log`, `docker compose ps`                                                                                         |
 | Backup now                | `scripts/backup.sh manual`                                                                                                                       |
@@ -211,7 +213,7 @@ Backups cover the application database. The `prefect` database holds only Prefec
 - **Rate limits:**
   - Nginx rate-limits auth POSTs per real client IP (restored from Cloudflare), on both the api and admin domains, and fail2ban bans repeat offenders.
   - The API's own rate limits are shared across both replicas through Redis.
-- **The engine fetches only public web addresses** and re-checks every redirect, so crawled links can never reach internal services.
+- **The engine fetches only public web addresses** and re-checks every redirect, so crawled links can never reach internal services. Pages rendered in the browser go through the same check for every request they make (the engine follows redirects itself, hop by hop), and the browser container has no network route to the data services anyway.
 - **The deploy user is effectively root:** `examprep_deploy` is in the `docker` group, so keep its key only in GitHub secrets and rotate it if it's ever exposed.
 
 ## Not yet in this stack
