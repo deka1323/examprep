@@ -57,6 +57,7 @@ model SourceDocument {
   syllabi    Syllabus[]
   proposals  ChangeProposal[]
   facts      FactEntry[]
+  pyqImports PyqImport[]
 
   @@unique([url, contentHash])
   @@index([sourceId, fetchedAt])
@@ -238,4 +239,36 @@ model QuestionDraft {
   @@index([status, confidence])
   @@index([runId])
   @@map("question_drafts")
+}
+
+enum PyqImportStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+/// An official previous-year question paper to import. Staff give the URLs of the paper (and of
+/// its official answer key when published); the content engine fetches them, extracts the
+/// questions as drafts marked PYQ with the year, and records how it went.
+model PyqImport {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  examPaperId      String          @map("exam_paper_id") @db.Uuid
+  examPaper        ExamPaper       @relation(fields: [examPaperId], references: [id])
+  year             Int             @db.SmallInt
+  paperUrl         String          @map("paper_url")
+  answerKeyUrl     String?         @map("answer_key_url")
+  status           PyqImportStatus @default(PENDING)
+  error            String?
+  questionsFound   Int?            @map("questions_found")
+  draftsCreated    Int?            @map("drafts_created")
+  sourceDocumentId String?         @map("source_document_id") @db.Uuid
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  createdById      String?         @map("created_by_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt       DateTime?       @map("finished_at") @db.Timestamptz(3)
+
+  @@unique([examPaperId, year, paperUrl])
+  @@index([status, createdAt])
+  @@map("pyq_imports")
 }

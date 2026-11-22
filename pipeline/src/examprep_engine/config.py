@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     calibrate_cron: str = "30 0 * * *"
     current_affairs_cron: str = "0 7 * * *"
     encouragement_cron: str = "30 5 * * 0"
+    daily_quizzes_cron: str = "0 5 * * *"
+    import_pyqs_cron: str = "*/30 * * * *"
     schedule_timezone: str = "Asia/Kolkata"
 
 

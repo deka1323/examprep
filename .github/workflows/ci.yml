@@ -191,7 +191,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:3092/sign-in
           curl -fsS http://127.0.0.1:3096/api/health
           # The engine registered all its jobs with Prefect (schedules inactive outside live).
-          expected="calibrate-questions current-affairs fill-gaps generate-for-target watch-sources write-encouragement"
+          expected="calibrate-questions current-affairs daily-quizzes fill-gaps generate-for-target import-pyqs watch-sources write-encouragement"
           for _ in $(seq 1 20); do
             names="$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
               http://127.0.0.1:3096/api/flows/filter | jq -r '[.[].name] | sort | join(" ")')"

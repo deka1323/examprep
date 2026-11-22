@@ -224,3 +224,143 @@ export interface ContentItem {
   isGenerated: boolean;
   createdAt: string;
 }
+
+export type Level = "EASY" | "MEDIUM" | "HARD";
+export type SyllabusStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
+
+export interface SyllabusSummary {
+  id: string;
+  version: number;
+  status: SyllabusStatus;
+  totalQuestions: number | null;
+  totalMarks: number | null;
+  durationMinutes: number | null;
+  negativeMarkPerWrong: number;
+  publishedAt: string | null;
+  createdAt: string;
+  _count: { subjects: number };
+}
+
+export interface SyllabusTopic {
+  topicId: string;
+  weight: number;
+  maxDifficulty: Level;
+  includeDescendants: boolean;
+  topic: { path: string; nameEn: string; depth: number };
+}
+
+export interface SyllabusSubject {
+  subjectId: string;
+  questionCount: number | null;
+  marks: number | null;
+  weightagePct: number | null;
+  titleEn: string | null;
+  titleAs: string | null;
+  subject: { code: string; nameEn: string; nameAs: string | null };
+  topics: SyllabusTopic[];
+}
+
+export interface SyllabusDetail extends Omit<SyllabusSummary, "_count"> {
+  notes: string | null;
+  examPaper: { code: string; nameEn: string; exam: { code: string; nameEn: string } };
+  subjects: SyllabusSubject[];
+  problems: string[];
+}
+
+export interface BlueprintSection {
+  subjectId: string;
+  titleEn: string;
+  titleAs: string | null;
+  questionCount: number;
+  marksPerQuestion: number;
+  negativeMark: number;
+}
+
+export interface BlueprintConfig {
+  sections: BlueprintSection[];
+  durationMinutes: number;
+  difficultyMix: Record<Level, number>;
+  avoidRecentDays: number;
+}
+
+export interface Blueprint {
+  id: string;
+  name: string;
+  config: BlueprintConfig;
+  isActive: boolean;
+  createdAt: string;
+  syllabus: { version: number; status: SyllabusStatus };
+  _count: { tests: number };
+}
+
+export interface Shortfall {
+  section: string;
+  difficulty: Level;
+  needed: number;
+  available: number;
+}
+
+export type TestStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "CLOSED" | "RESULTS_PUBLISHED";
+
+export interface TestRow {
+  id: string;
+  kind: string;
+  status: TestStatus;
+  titleEn: string;
+  titleAs: string | null;
+  durationMinutes: number;
+  totalMarks: number;
+  isFree: boolean;
+  opensAt: string | null;
+  closesAt: string | null;
+  resultsAt: string | null;
+  createdAt: string;
+  series: { titleEn: string } | null;
+  _count: { questions: number };
+}
+
+export interface TestDetail extends Omit<TestRow, "series" | "_count"> {
+  seriesId: string | null;
+  sections: Array<{
+    id: string;
+    titleEn: string;
+    position: number;
+    questionCount: number;
+    marksPerQuestion: number;
+    negativeMark: number;
+  }>;
+  questions: Array<{
+    position: number;
+    sectionId: string;
+    questionId: string;
+    number: number;
+    difficulty: Level;
+    pyqYear: number | null;
+    stem: string;
+    topic: string | null;
+  }>;
+}
+
+export interface TestSeries {
+  id: string;
+  slug: string;
+  titleEn: string;
+  titleAs: string | null;
+  status: string;
+  _count: { tests: number };
+}
+
+export interface PyqImport {
+  id: string;
+  examPaperId: string;
+  year: number;
+  paperUrl: string;
+  answerKeyUrl: string | null;
+  status: "PENDING" | "PROCESSING" | "DONE" | "FAILED";
+  error: string | null;
+  questionsFound: number | null;
+  draftsCreated: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+  examPaper: { code: string; nameEn: string; exam: { code: string; nameEn: string } };
+}

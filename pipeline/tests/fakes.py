@@ -26,7 +26,7 @@ class FakeLLM:
         output_type: type[T],
         effort: Effort,
         max_tokens: int = 16_000,
-        document: Document | None = None,
+        document: Document | list[Document] | None = None,
     ) -> LLMResult[T]:
         self.calls.append(
             {

@@ -10,6 +10,7 @@ from . import db
 from .calibration import calibrate
 from .config import get_settings, make_storage
 from .current_affairs import assemble_daily_quiz, questions_from_fresh_facts
+from .daily_quiz import build_daily_quizzes
 from .encouragement import write_encouragement
 from .facts import extract_facts
 from .fetch import Fetcher
@@ -17,6 +18,7 @@ from .generation import Spend, generate_for_target
 from .llm import LLM
 from .monitor import monitor_sources
 from .notices import extract_notices
+from .pyq import import_pyqs
 from .runs import run_recorded
 
 
@@ -132,3 +134,28 @@ def encouragement_flow(trigger: str = "schedule") -> str:
         return write_encouragement(conn, llm, settings, spend=spend).as_json()
 
     return run_recorded(settings, "write-encouragement", trigger, {}, work)
+
+
+@flow(name="daily-quizzes", log_prints=True)
+def daily_quizzes_flow(trigger: str = "schedule") -> str:
+    """Early morning: today's daily quiz for every active paper with a published syllabus."""
+    settings = get_settings()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        return build_daily_quizzes(conn).as_json()
+
+    return run_recorded(settings, "daily-quizzes", trigger, {}, work)
+
+
+@flow(name="import-pyqs", log_prints=True)
+def import_pyqs_flow(trigger: str = "schedule") -> str:
+    """Imports previous-year papers queued in the admin (no model calls when nothing waits)."""
+    settings = get_settings()
+    storage = make_storage(settings)
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        return import_pyqs(
+            conn, llm, Fetcher(), storage, settings, run_id=run_id, spend=spend
+        ).as_json()
+
+    return run_recorded(settings, "import-pyqs", trigger, {}, work)

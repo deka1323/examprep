@@ -105,7 +105,9 @@ export async function promoteDraft(
       data: {
         format: payload.format,
         status: "PUBLISHED",
-        origin: "GENERATED",
+        origin: payload.origin,
+        pyqExamPaperId: payload.pyq?.examPaperId ?? null,
+        pyqYear: payload.pyq?.year ?? null,
         difficulty: payload.difficulty,
         optionCount: payload.translations.en.options.length,
         correctOption: payload.correctOption,

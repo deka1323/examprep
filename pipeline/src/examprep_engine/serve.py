@@ -19,9 +19,11 @@ from .config import get_settings
 from .flows import (
     calibrate_flow,
     current_affairs_flow,
+    daily_quizzes_flow,
     encouragement_flow,
     fill_gaps_flow,
     generate_for_target_flow,
+    import_pyqs_flow,
     watch_sources_flow,
 )
 
@@ -70,6 +72,8 @@ def main() -> None:
                 (calibrate_flow, settings.calibrate_cron),
                 (current_affairs_flow, settings.current_affairs_cron),
                 (encouragement_flow, settings.encouragement_cron),
+                (daily_quizzes_flow, settings.daily_quizzes_cron),
+                (import_pyqs_flow, settings.import_pyqs_cron),
             )
         ],
         _deployment(

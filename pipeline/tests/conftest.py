@@ -42,7 +42,7 @@ def conn(database_url: str):
             "pipeline_runs, llm_usage, fact_entries, sources, source_documents, change_proposals, "
             "recruitment_bodies, exams, exam_papers, exam_cycles, exam_events, users, attempts, "
             "attempt_answers, quizzes, quiz_questions, content_items, question_reports, "
-            "question_stats, outbox_events, audit_logs RESTART IDENTITY CASCADE"
+            "question_stats, outbox_events, audit_logs, syllabi, pyq_imports RESTART IDENTITY CASCADE"
         )
         connection.commit()
         yield connection

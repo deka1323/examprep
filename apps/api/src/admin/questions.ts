@@ -40,6 +40,10 @@ export function toPayload(question: QuestionWithDetails): QuestionDraftPayload {
     correctOption: question.correctOption,
     translations: { en, ...(as ? { as } : {}) },
     isCurrentAffairs: question.isCurrentAffairs,
+    origin: question.origin === "MANUAL" ? "GENERATED" : question.origin,
+    ...(question.pyqExamPaperId && question.pyqYear
+      ? { pyq: { examPaperId: question.pyqExamPaperId, year: question.pyqYear } }
+      : {}),
     ...(question.validUntil ? { validUntil: question.validUntil.toISOString() } : {}),
     ...(question.sourceUrl ? { sourceUrl: question.sourceUrl } : {}),
   };
@@ -121,6 +125,9 @@ export async function republishQuestion(
           optionCount: corrected.translations.en.options.length,
           hasExplanation: Boolean(corrected.translations.en.explanation),
           isCurrentAffairs: corrected.isCurrentAffairs,
+          origin: corrected.origin,
+          pyqExamPaperId: corrected.pyq?.examPaperId ?? null,
+          pyqYear: corrected.pyq?.year ?? null,
           validUntil: corrected.validUntil ? new Date(corrected.validUntil) : null,
           sourceUrl: corrected.sourceUrl ?? null,
           contentHash: hash,

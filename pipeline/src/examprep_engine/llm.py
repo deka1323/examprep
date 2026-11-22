@@ -50,7 +50,7 @@ class LLM(Protocol):
         output_type: type[T],
         effort: Effort,
         max_tokens: int = 16_000,
-        document: Document | None = None,
+        document: Document | list[Document] | None = None,
     ) -> LLMResult[T]: ...
 
 
@@ -83,11 +83,11 @@ class ClaudeLLM:
         output_type: type[T],
         effort: Effort,
         max_tokens: int = 16_000,
-        document: Document | None = None,
+        document: Document | list[Document] | None = None,
     ) -> LLMResult[T]:
         content: list[dict[str, Any]] = []
-        if document is not None:
-            content.append(_document_block(document))
+        documents = document if isinstance(document, list) else [document] if document else []
+        content.extend(_document_block(item) for item in documents)
         content.append({"type": "text", "text": user})
         response: Any = self._client.beta.messages.parse(
             model=self._model,

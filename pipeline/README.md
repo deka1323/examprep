@@ -55,6 +55,17 @@ Documents are content treated as data: the prompts tell the model never to follo
   - All are drafts until approved in the admin's _Tips & reminders_.
   - Reminders fit a push notification (120 characters).
 
+## Papers: daily quizzes and previous-year questions
+
+- **Daily quiz (every morning).** Each active paper with a published syllabus gets a 10-question quiz: 4 easy, 4 medium, 2 hard, topped up from other levels when one is thin, easiest first.
+  - Topics are picked in proportion to their syllabus weight, not to how many questions they happen to have.
+  - A question used in that paper's daily quiz in the last 60 days is not used again. Fewer than 5 eligible questions means no quiz that day.
+- **Previous-year papers.** Add the official paper (and ideally its answer key) in the admin's _Previous-year papers_.
+  - Claude first outlines the paper, then transcribes it 25 questions at a time in both languages, with topic and difficulty.
+  - Questions that need a figure are skipped. Every question goes through the same checks as generated ones, plus the answer key: an official key passes, a key worked out by the model counts against confidence.
+  - Drafts are marked PYQ with the year and wait in the review queue like any other.
+  - Approved PYQs on a topic are shown to the generator as style examples (match the style, never copy).
+
 ## Jobs
 
 | Job                   | When (IST, live only) | What it does                                                        |
@@ -64,6 +75,8 @@ Documents are content treated as data: the prompts tell the model never to follo
 | `calibrate-questions` | 00:30                 | Statistics, difficulty, suspensions (no model calls)                |
 | `fill-gaps`           | 01:15                 | Questions for the generation targets furthest below their count     |
 | `write-encouragement` | Sunday 05:30          | New tips, motivation and reminders for review                       |
+| `daily-quizzes`       | 05:00                 | Today's 10-question quiz for every active paper                     |
+| `import-pyqs`         | every 30 minutes      | Previous-year papers added in the admin → PYQ drafts                |
 | `generate-for-target` | by hand               | Questions for one target                                            |
 
 In production the engine container serves these as Prefect deployments. Schedules are active only with `ENGINE_SCHEDULES=true` (live); everything can be started by hand from the Prefect dashboard.

@@ -144,6 +144,28 @@
         "format": "uuid",
         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
       }
+    },
+    "origin": {
+      "default": "GENERATED",
+      "type": "string",
+      "enum": ["GENERATED", "PYQ_OFFICIAL", "PYQ_ADAPTED"]
+    },
+    "pyq": {
+      "type": "object",
+      "properties": {
+        "examPaperId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 1990,
+          "maximum": 2100
+        }
+      },
+      "required": ["examPaperId", "year"],
+      "additionalProperties": false
     }
   },
   "required": ["format", "difficulty", "topicPaths", "correctOption", "translations"],

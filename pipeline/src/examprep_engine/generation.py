@@ -163,7 +163,9 @@ def math_check(code: str | None, correct_option_text: str, timeout_s: float) -> 
 
 def confidence(checks: dict[str, Check]) -> float:
     """0–1: how much the independent checks support the draft. Only applicable checks count."""
-    weights = {"blind": 0.5, "math": 0.3, "facts": 0.2}
+    # "key": True when the answer comes from an official answer key, False when the model had to
+    # work it out (previous-year papers without a published key).
+    weights = {"blind": 0.5, "math": 0.3, "facts": 0.2, "key": 0.3}
     score = total = 0.0
     for name, weight in weights.items():
         check = checks.get(name)
@@ -232,7 +234,12 @@ def generate_for_target(
             purpose="generate",
             system=GENERATION_SYSTEM,
             user=generation_user_prompt(
-                target, batch_size, facts, db.recent_stems(conn, target.topic_path), wants_code
+                target,
+                batch_size,
+                facts,
+                db.recent_stems(conn, target.topic_path),
+                wants_code,
+                db.pyq_examples(conn, target.topic_path),
             ),
             output_type=GenerationBatch,
             effort=settings.generation_effort,

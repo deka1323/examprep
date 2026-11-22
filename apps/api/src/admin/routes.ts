@@ -10,8 +10,11 @@ import { registerFacts } from "./facts.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
 import { promoteDraft, PromoteError } from "./promote.ts";
 import { registerProposals } from "./proposals.ts";
+import { registerPyq } from "./pyq.ts";
 import { registerQuestions } from "./questions.ts";
 import { registerSources } from "./sources.ts";
+import { registerSyllabus } from "./syllabus.ts";
+import { registerTests } from "./tests.ts";
 
 interface AdminDeps {
   db: Database;
@@ -483,6 +486,9 @@ export function createAdminRouter({ db, auth }: AdminDeps) {
   registerFacts(app, { db });
   registerQuestions(app, { db });
   registerContent(app, { db });
+  registerSyllabus(app, { db });
+  registerTests(app, { db });
+  registerPyq(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------
   app.get("/pipeline-runs", async (c) => {

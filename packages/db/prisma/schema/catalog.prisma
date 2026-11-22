@@ -82,6 +82,7 @@ model ExamPaper {
   purchases            Purchase[]
   contentItems         ContentItem[]
   leaderboardSnapshots LeaderboardSnapshot[]
+  pyqImports           PyqImport[]
 
   @@unique([examId, code])
   @@map("exam_papers")

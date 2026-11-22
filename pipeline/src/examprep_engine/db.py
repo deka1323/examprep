@@ -5,6 +5,7 @@ job, after review). The schema is owned by Prisma migrations in packages/db."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -497,3 +498,147 @@ def topic_target(
         pending=0,
         **row,
     )
+
+
+# ---- Previous-year papers ----------------------------------------------------------------------
+
+
+def pyq_examples(
+    conn: psycopg.Connection[dict[str, Any]], topic_path: str, limit: int = 5
+) -> list[str]:
+    """Published official previous-year questions on a topic (and its subtopics), newest first."""
+    rows = conn.execute(
+        """
+        SELECT tr.stem FROM questions q
+          JOIN question_topics qt ON qt.question_id = q.id AND qt.is_primary
+          JOIN topics t ON t.id = qt.topic_id
+          JOIN question_translations tr ON tr.question_id = q.id AND tr.language = 'EN'
+         WHERE q.status = 'PUBLISHED' AND q.origin = 'PYQ_OFFICIAL'
+           AND (t.path = %(path)s OR t.path LIKE %(path)s || '/%%')
+         ORDER BY q.pyq_year DESC NULLS LAST, q.created_at DESC
+         LIMIT %(limit)s
+        """,
+        {"path": topic_path, "limit": limit},
+    ).fetchall()
+    return [row["stem"] for row in rows]
+
+
+def all_topics(conn: psycopg.Connection[dict[str, Any]]) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT id::text, path, name_en FROM topics WHERE is_active ORDER BY path"
+    ).fetchall()
+
+
+@dataclass(frozen=True)
+class PyqImport:
+    id: str
+    exam_paper_id: str
+    year: int
+    paper_url: str
+    answer_key_url: str | None
+
+
+def pending_pyq_imports(conn: psycopg.Connection[dict[str, Any]], limit: int) -> list[PyqImport]:
+    rows = conn.execute(
+        """SELECT id::text, exam_paper_id::text, year, paper_url, answer_key_url
+             FROM pyq_imports WHERE status = 'PENDING' ORDER BY created_at LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return [PyqImport(**row) for row in rows]
+
+
+def set_pyq_status(
+    conn: psycopg.Connection[dict[str, Any]],
+    import_id: str,
+    status: str,
+    *,
+    error: str | None = None,
+    found: int | None = None,
+    drafts: int | None = None,
+    document_id: str | None = None,
+) -> None:
+    conn.execute(
+        """UPDATE pyq_imports SET status = %s::"PyqImportStatus", error = %s,
+                  questions_found = coalesce(%s, questions_found),
+                  drafts_created = coalesce(%s, drafts_created),
+                  source_document_id = coalesce(%s::uuid, source_document_id),
+                  finished_at = CASE WHEN %s IN ('DONE', 'FAILED') THEN now() ELSE finished_at END
+            WHERE id = %s""",
+        (status, error, found, drafts, document_id, status, import_id),
+    )
+    conn.commit()
+
+
+def insert_unlinked_document(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    run_id: str,
+    url: str,
+    kind: str,
+    content_hash: str,
+    storage_key: str,
+    title: str | None,
+) -> str:
+    """A document fetched for a specific job (not from a watched source), already processed."""
+    document_id = uuid7()
+    conn.execute(
+        """INSERT INTO source_documents (id, url, kind, content_hash, storage_key, title, run_id,
+                                         extracted)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, '{"job": "pyq-import"}')
+           ON CONFLICT (url, content_hash) DO NOTHING""",
+        (document_id, url, kind, content_hash, storage_key, title, run_id),
+    )
+    row = conn.execute(
+        "SELECT id::text FROM source_documents WHERE url = %s AND content_hash = %s",
+        (url, content_hash),
+    ).fetchone()
+    assert row is not None
+    return str(row["id"])
+
+
+# ---- Daily quizzes -----------------------------------------------------------------------------
+
+
+def papers_with_published_syllabus(
+    conn: psycopg.Connection[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Active papers of active exams that have a published syllabus."""
+    return conn.execute(
+        """SELECT p.id::text AS paper_id, s.id::text AS syllabus_id, e.code || '/' || p.code AS code
+             FROM exam_papers p JOIN exams e ON e.id = p.exam_id
+             JOIN syllabi s ON s.exam_paper_id = p.id AND s.status = 'PUBLISHED'
+            WHERE p.is_active AND e.is_active ORDER BY e.sort_order, p.sort_order"""
+    ).fetchall()
+
+
+def syllabus_candidates(
+    conn: psycopg.Connection[dict[str, Any]],
+    syllabus_id: str,
+    exclude_since_days: int,
+    paper_id: str,
+    as_of: datetime,
+) -> list[dict[str, Any]]:
+    """Published questions in a syllabus (any subject), with their syllabus topic and weight,
+    excluding questions used in this paper's daily quizzes recently."""
+    return conn.execute(
+        """
+        SELECT DISTINCT ON (q.id) q.id::text AS question_id, q.difficulty::text AS difficulty,
+               st.id::text AS syllabus_topic_id, st.weight::float8 AS weight
+          FROM syllabus_subjects ss
+          JOIN syllabus_topics st ON st.syllabus_subject_id = ss.id
+          JOIN topics root ON root.id = st.topic_id
+          JOIN topics t ON t.id = root.id
+                        OR (st.include_descendants AND t.path LIKE root.path || '/%%')
+          JOIN question_topics qt ON qt.topic_id = t.id AND qt.is_primary
+          JOIN questions q ON q.id = qt.question_id
+         WHERE ss.syllabus_id = %(syllabus)s AND q.status = 'PUBLISHED'
+           AND q.difficulty <= st.max_difficulty
+           AND (q.valid_until IS NULL OR q.valid_until > %(as_of)s)
+           AND NOT EXISTS (
+             SELECT 1 FROM quiz_questions qq JOIN quizzes z ON z.id = qq.quiz_id
+              WHERE qq.question_id = q.id AND z.kind = 'DAILY' AND z.exam_paper_id = %(paper)s
+                AND z.available_from > %(as_of)s - make_interval(days => %(days)s))
+         ORDER BY q.id, length(root.path) DESC
+        """,
+        {"syllabus": syllabus_id, "paper": paper_id, "days": exclude_since_days, "as_of": as_of},
+    ).fetchall()

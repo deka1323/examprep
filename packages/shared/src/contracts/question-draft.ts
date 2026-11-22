@@ -45,9 +45,23 @@ export const questionDraftPayloadSchema = z
     sourceUrl: z.url().optional(),
     /** Fact-base entries the question was generated from (Assam GK must cite facts). */
     factIds: z.array(z.uuid()).max(10).optional(),
+    /** Where the question comes from. Official previous-year questions show a "PYQ <year>" badge. */
+    origin: z.enum(["GENERATED", "PYQ_OFFICIAL", "PYQ_ADAPTED"]).default("GENERATED"),
+    /** For PYQs: the paper and year it appeared in. */
+    pyq: z
+      .object({ examPaperId: z.uuid(), year: z.number().int().min(1990).max(2100) })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((draft, ctx) => {
+    if (draft.origin !== "GENERATED" && !draft.pyq) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pyq"],
+        message: "previous-year questions need their paper and year",
+      });
+    }
     const count = draft.translations.en.options.length;
     if (draft.correctOption >= count) {
       ctx.addIssue({ code: "custom", path: ["correctOption"], message: "points past the options" });

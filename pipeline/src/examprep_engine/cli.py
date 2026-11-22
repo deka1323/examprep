@@ -6,9 +6,11 @@ import logging
 from .flows import (
     calibrate_flow,
     current_affairs_flow,
+    daily_quizzes_flow,
     encouragement_flow,
     fill_gaps_flow,
     generate_for_target_flow,
+    import_pyqs_flow,
     watch_sources_flow,
 )
 
@@ -32,6 +34,8 @@ def main() -> None:
     commands.add_parser("calibrate", help="question statistics, difficulty, suspensions")
     commands.add_parser("current-affairs", help="questions from fresh facts + today's quiz")
     commands.add_parser("write-encouragement", help="new tips, motivation and reminders")
+    commands.add_parser("daily-quizzes", help="today's daily quiz for every active paper")
+    commands.add_parser("import-pyqs", help="import queued previous-year papers")
 
     args = parser.parse_args()
     if args.command == "generate":
@@ -44,8 +48,12 @@ def main() -> None:
         run_id = calibrate_flow(trigger="cli")
     elif args.command == "current-affairs":
         run_id = current_affairs_flow(trigger="cli")
-    else:
+    elif args.command == "write-encouragement":
         run_id = encouragement_flow(trigger="cli")
+    elif args.command == "daily-quizzes":
+        run_id = daily_quizzes_flow(trigger="cli")
+    else:
+        run_id = import_pyqs_flow(trigger="cli")
     print(f"run {run_id} finished")
 
 
