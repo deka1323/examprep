@@ -1,0 +1,63 @@
+"""Prefect flows: the schedulable entry points. Each one is a recorded run (runs.py), so the
+admin panel shows its history and cost whether it ran on a schedule, from the CLI, or from a
+manual trigger in the Prefect UI."""
+
+from typing import Any
+
+from prefect import flow, get_run_logger
+
+from . import db
+from .config import get_settings
+from .generation import Spend, generate_for_target
+from .llm import LLM
+from .runs import run_recorded
+
+
+@flow(name="generate-for-target", log_prints=True)
+def generate_for_target_flow(target_id: str, count: int = 10, trigger: str = "manual") -> str:
+    """Generates up to `count` drafts for one generation target."""
+    settings = get_settings()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        target = db.load_target(conn, target_id)
+        if target is None:
+            raise ValueError(f"generation target {target_id} not found")
+        stats = generate_for_target(
+            conn, llm, settings, run_id=run_id, target=target, count=count, spend=spend
+        )
+        return {"target": target.topic_path, "difficulty": target.difficulty, **stats.as_json()}
+
+    return run_recorded(
+        settings, "generate-for-target", trigger, {"targetId": target_id, "count": count}, work
+    )
+
+
+@flow(name="fill-gaps", log_prints=True)
+def fill_gaps_flow(max_targets: int = 10, per_target: int = 10, trigger: str = "schedule") -> str:
+    """Daily job: works through the targets furthest below their count, highest priority first,
+    until the run budget is spent."""
+    settings = get_settings()
+    logger = get_run_logger()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        results = []
+        for target in db.targets_with_gaps(conn, max_targets):
+            count = min(per_target, target.gap)
+            logger.info(
+                "target %s %s: gap %d, generating %d",
+                target.topic_path,
+                target.difficulty,
+                target.gap,
+                count,
+            )
+            stats = generate_for_target(
+                conn, llm, settings, run_id=run_id, target=target, count=count, spend=spend
+            )
+            results.append(
+                {"target": target.topic_path, "difficulty": target.difficulty, **stats.as_json()}
+            )
+        return {"targets": results}
+
+    return run_recorded(
+        settings, "fill-gaps", trigger, {"maxTargets": max_targets, "perTarget": per_target}, work
+    )

@@ -9,15 +9,17 @@ Exam preparation platform for Assam's lower-grade government recruitment exams (
 ## Layout
 
 ```
-apps/api/            Hono API (staff auth, student phone OTP, /v1), bundled to one file for production
+apps/api/            Hono API (staff auth, student phone OTP, /v1, staff /admin/v1), bundled for production
+apps/admin/          Admin panel (Next.js): review queue, exams, topics, generation targets, engine runs
 packages/db/         Prisma 7 schema (multi-file), migrations, database client
-packages/shared/     Shared helpers (environment validation, …)
+packages/shared/     Shared helpers and contracts (question-draft schema shared with the engine)
 packages/ui-tokens/  Design tokens (colours, type, spacing, motion) with WCAG contrast tests
+pipeline/            Content engine (Python): generates and verifies questions with Claude, writes drafts
 deploy/              Production compose file, deploy/backup scripts, Nginx templates, server setup
 docs/                Plan and schema design
 ```
 
-Coming next: `apps/admin`, `apps/web`, `apps/mobile`, `apps/realtime`, `apps/workers`, and the Python content engine in `pipeline/`.
+Coming next: `apps/web`, `apps/mobile`, `apps/realtime`, `apps/workers`.
 
 ## Development
 
@@ -30,7 +32,9 @@ cp packages/db/.env.example packages/db/.env
 cp apps/api/.env.example apps/api/.env
 pnpm db:deploy                                # apply migrations
 pnpm db:seed                                  # first staff owner (SEED_ADMIN_* in apps/api/.env)
-pnpm dev                                      # API on http://localhost:4000
+pnpm db:seed:catalog                          # exams, papers, subjects, topic tree
+cp apps/admin/.env.example apps/admin/.env.local
+pnpm dev                                      # API :4000, admin :3000
 ```
 
 | Command                     | Does                                                                             |

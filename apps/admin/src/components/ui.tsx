@@ -1,0 +1,133 @@
+import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from "react";
+
+const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(" ");
+
+type Variant = "primary" | "secondary" | "danger" | "ghost";
+
+export function Button({
+  variant = "secondary",
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={cx(
+        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        variant === "primary" && "bg-accent text-on-accent hover:opacity-90",
+        variant === "secondary" && "border border-border bg-surface hover:bg-surface-muted",
+        variant === "danger" &&
+          "border border-wrong/40 bg-wrong-surface text-wrong hover:opacity-90",
+        variant === "ghost" && "text-text-muted hover:bg-surface-muted hover:text-text",
+        className,
+      )}
+    />
+  );
+}
+
+export function Card({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className={cx("rounded-card border border-border bg-surface", className)}>{children}</div>
+  );
+}
+
+export function PageHeader({
+  title,
+  description,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+        {description ? <p className="mt-1 max-w-2xl text-text-muted">{description}</p> : null}
+      </div>
+      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+    </div>
+  );
+}
+
+type Tone = "neutral" | "good" | "bad" | "warn" | "accent";
+
+export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap",
+        tone === "neutral" && "bg-surface-muted text-text-muted",
+        tone === "good" && "bg-correct-surface text-correct",
+        tone === "bad" && "bg-wrong-surface text-wrong",
+        tone === "warn" && "bg-caution-surface text-caution",
+        tone === "accent" && "bg-accent text-on-accent",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+const field =
+  "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm placeholder:text-text-muted";
+
+export function Input(props: ComponentProps<"input">) {
+  return <input {...props} className={cx(field, "h-9", props.className)} />;
+}
+
+export function Textarea(props: ComponentProps<"textarea">) {
+  return <textarea {...props} className={cx(field, "min-h-20", props.className)} />;
+}
+
+export function Select(props: ComponentProps<"select">) {
+  return <select {...props} className={cx(field, "h-9", props.className)} />;
+}
+
+export function Label({ children, hint }: { children: ReactNode; hint?: string }) {
+  return (
+    <span className="mb-1 block text-xs font-semibold tracking-wide text-text-muted uppercase">
+      {children}
+      {hint ? <span className="ml-1 font-normal normal-case tracking-normal">({hint})</span> : null}
+    </span>
+  );
+}
+
+export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <Card className="px-6 py-12 text-center">
+      <p className="font-semibold">{title}</p>
+      {children ? <div className="mx-auto mt-2 max-w-md text-text-muted">{children}</div> : null}
+    </Card>
+  );
+}
+
+export function ErrorNote({ error }: { error: unknown }) {
+  if (!error) return null;
+  const message =
+    typeof error === "object" &&
+    error &&
+    "describe" in error &&
+    typeof error.describe === "function"
+      ? (error.describe as () => string)()
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  return (
+    <p className="rounded-lg bg-wrong-surface px-3 py-2 text-sm text-wrong" role="alert">
+      {message}
+    </p>
+  );
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="rounded border border-border bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-text-muted">
+      {children}
+    </kbd>
+  );
+}
+
+export { cx };

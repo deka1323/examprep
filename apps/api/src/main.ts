@@ -1,5 +1,6 @@
 import { createDatabase } from "@examprep/db";
 
+import { createAdminRouter } from "./admin/routes.ts";
 import { createApp } from "./app.ts";
 import { consoleOtpSender, createAuth, disabledOtpSender, type OtpSender } from "./auth.ts";
 import type { Env } from "./env.ts";
@@ -40,6 +41,7 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
       redis: () => redis.ping(),
     },
     minSupportedBuild: cachedMinSupportedBuild(db),
+    admin: createAdminRouter({ db, auth }),
   });
 
   async function close() {

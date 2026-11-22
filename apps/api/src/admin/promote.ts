@@ -1,0 +1,146 @@
+import { createHash } from "node:crypto";
+
+import type { Database } from "@examprep/db";
+import { questionDraftPayloadSchema, type QuestionDraftPayload } from "@examprep/shared";
+
+import { audit } from "./audit.ts";
+
+/** Normalises text for duplicate detection: case, whitespace and Unicode form. */
+function normalise(value: string): string {
+  return value.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** Hash of the English stem + options (order-insensitive): blocks exact duplicates. */
+export function contentHash(payload: QuestionDraftPayload): string {
+  const en = payload.translations.en;
+  const options = en.options.map(normalise).sort();
+  return createHash("sha256")
+    .update([normalise(en.stem), ...options].join("\u0001"))
+    .digest("hex");
+}
+
+export class PromoteError extends Error {
+  constructor(
+    readonly code:
+      "NOT_FOUND" | "NOT_REVIEWABLE" | "INVALID_PAYLOAD" | "UNKNOWN_TOPIC" | "DUPLICATE",
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+const REVIEWABLE = new Set(["NEEDS_REVIEW", "REJECTED_AUTO", "PENDING_CHECKS"]);
+
+/**
+ * Approves a draft: validates it against the contract, creates the published question (both
+ * languages, topics, empty stats), marks the draft approved, and writes the audit entry and the
+ * `question.published` outbox event, all in one transaction.
+ */
+export async function promoteDraft(
+  db: Database,
+  input: { draftId: string; reviewerId: string; editedPayload?: unknown },
+): Promise<{ questionId: string; number: number }> {
+  const draft = await db.questionDraft.findUnique({ where: { id: input.draftId } });
+  if (!draft) throw new PromoteError("NOT_FOUND", "draft not found");
+  if (!REVIEWABLE.has(draft.status)) {
+    throw new PromoteError("NOT_REVIEWABLE", `draft is ${draft.status}`);
+  }
+
+  const parsed = questionDraftPayloadSchema.safeParse(input.editedPayload ?? draft.payload);
+  if (!parsed.success) {
+    throw new PromoteError(
+      "INVALID_PAYLOAD",
+      "payload does not match the contract",
+      parsed.error.issues,
+    );
+  }
+  const payload = parsed.data;
+
+  const topics = await db.topic.findMany({
+    where: { path: { in: payload.topicPaths } },
+    select: { id: true, path: true },
+  });
+  const byPath = new Map(topics.map((topic) => [topic.path, topic.id]));
+  const missing = payload.topicPaths.filter((path) => !byPath.has(path));
+  if (missing.length > 0) throw new PromoteError("UNKNOWN_TOPIC", "unknown topic paths", missing);
+
+  const hash = contentHash(payload);
+  const duplicate = await db.question.findUnique({
+    where: { contentHash: hash },
+    select: { number: true },
+  });
+  if (duplicate)
+    throw new PromoteError("DUPLICATE", `same question already exists (Q#${duplicate.number})`);
+
+  const now = new Date();
+  const translations = Object.entries(payload.translations).flatMap(([lang, t]) =>
+    t
+      ? [
+          {
+            language: lang === "as" ? ("AS" as const) : ("EN" as const),
+            stem: t.stem,
+            options: t.options,
+            explanation: t.explanation ?? null,
+            optionRationales: t.optionRationales ?? undefined,
+            isMachineTranslated: lang === "as",
+            reviewedAt: now,
+          },
+        ]
+      : [],
+  );
+
+  return db.$transaction(async (tx) => {
+    const question = await tx.question.create({
+      data: {
+        format: payload.format,
+        status: "PUBLISHED",
+        origin: "GENERATED",
+        difficulty: payload.difficulty,
+        optionCount: payload.translations.en.options.length,
+        correctOption: payload.correctOption,
+        hasExplanation: Boolean(payload.translations.en.explanation),
+        isCurrentAffairs: payload.isCurrentAffairs,
+        validUntil: payload.validUntil ? new Date(payload.validUntil) : null,
+        sourceUrl: payload.sourceUrl ?? null,
+        contentHash: hash,
+        qualityScore: draft.confidence,
+        publishedAt: now,
+        translations: { create: translations },
+        topics: {
+          create: payload.topicPaths.map((path, index) => ({
+            topicId: byPath.get(path)!,
+            isPrimary: index === 0,
+          })),
+        },
+        stats: { create: {} },
+      },
+      select: { id: true, number: true },
+    });
+    await tx.questionDraft.update({
+      where: { id: draft.id },
+      data: {
+        status: "APPROVED",
+        payload: payload as object,
+        reviewedById: input.reviewerId,
+        reviewedAt: now,
+        questionId: question.id,
+      },
+    });
+    await tx.outboxEvent.create({
+      data: {
+        type: "question.published",
+        aggregateId: question.id,
+        payload: { questionId: question.id },
+      },
+    });
+    await audit(tx, {
+      actorId: input.reviewerId,
+      action: input.editedPayload ? "draft.approve_edited" : "draft.approve",
+      entity: "question_drafts",
+      entityId: draft.id,
+      after: { questionId: question.id },
+    });
+    return { questionId: question.id, number: question.number };
+  });
+}

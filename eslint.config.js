@@ -27,7 +27,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["**/scripts/**", "**/*.config.{js,ts}", "**/seed*.ts"],
+    files: ["**/scripts/**", "**/seed/**", "**/*.config.{js,ts}", "**/seed*.ts"],
     rules: { "no-console": "off" },
   },
 ]);

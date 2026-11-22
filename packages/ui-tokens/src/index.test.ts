@@ -47,3 +47,13 @@ describe("readingScale", () => {
     expect(readingScale.max).toBe(2.0);
   });
 });
+
+describe("themeCss", () => {
+  it("emits every colour token for every theme", async () => {
+    const { themeCss } = await import("./css.ts");
+    const css = themeCss();
+    expect(css).toContain("--ep-on-accent: #FFFFFF;");
+    expect(css).toContain('[data-theme="sepia"]');
+    expect(css.match(/--ep-text-muted:/g)).toHaveLength(5);
+  });
+});

@@ -89,6 +89,50 @@ jobs:
           cp deploy/env.production.example deploy/.env
           docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env config --quiet
 
+  engine:
+    name: Content engine (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ENGINE_TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/examprep_engine_test
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v7
+
+      # Node + pnpm: the tests apply the Prisma migrations to their database.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install uv==0.12.23
+      - run: uv sync --frozen
+
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run mypy
+      - run: uv run pytest -q
+
   deploy-smoke:
     name: Deploy script end to end
     runs-on: ubuntu-24.04

@@ -4,3 +4,6 @@ dist
 pnpm-lock.yaml
 *.sql
 *.prisma
+.next
+next-env.d.ts
+pipeline/.venv

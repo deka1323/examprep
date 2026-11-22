@@ -7,3 +7,14 @@ allowBuilds:
   "@prisma/engines": true
   esbuild: true
   prisma: true
+
+# eslint-config-next supports ESLint 10, but some of its plugins have not widened their peer
+# ranges yet (same as Kalpana MIS).
+peerDependencyRules:
+  allowedVersions:
+    eslint: "10"
+
+# Security: effect <=3.22.0 has a ReDoS (GHSA via `pnpm audit`); Prisma 7.10.1 still pins 3.20.0.
+# Remove once Prisma ships with a patched effect.
+overrides:
+  effect: 3.22.1

@@ -16,6 +16,9 @@ export interface AppDeps {
   checks: Record<string, () => Promise<unknown>>;
   /** Lowest Android build still allowed to use /v1 (null = no minimum yet). */
   minSupportedBuild: () => Promise<number | null>;
+  /** Staff-only admin API, mounted at /admin/v1 (absent in unit tests that don't need it). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
+  admin?: Hono<any>;
 }
 
 type Variables = { requestId: string };
@@ -75,6 +78,20 @@ export function createApp(deps: AppDeps) {
     }),
   );
   app.on(["GET", "POST"], "/api/auth/*", (c) => deps.authHandler(c.req.raw));
+
+  if (deps.admin) {
+    app.use(
+      "/admin/v1/*",
+      cors({
+        origin: deps.adminUrl,
+        credentials: true,
+        allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowHeaders: ["Content-Type"],
+        maxAge: 600,
+      }),
+    );
+    app.route("/admin/v1", deps.admin);
+  }
 
   // ---- Versioned API for the app ----------------------------------------------------------
   const v1 = new Hono<{ Variables: Variables }>();
