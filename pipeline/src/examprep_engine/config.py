@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     #: Documents read by the model per run (notices and fact sources together).
     max_documents_per_run: int = Field(default=20, ge=0, le=200)
 
+    #: Scheduled runs (production). Off by default so a qa or development engine never spends
+    #: money on its own; the jobs can still be started by hand from Prefect or the CLI.
+    engine_schedules: bool = False
+    #: IST cron schedules. Watching is light (fetching + a few model calls); generation is the
+    #: heavy job, so it runs in the night window agreed for the shared server (docs/PLAN.md §5).
+    watch_sources_cron: str = "0 6,12,18 * * *"
+    fill_gaps_cron: str = "15 1 * * *"
+    schedule_timezone: str = "Asia/Kolkata"
+
 
 def make_storage(settings: "Settings") -> "Storage":
     if settings.storage_backend == "local":

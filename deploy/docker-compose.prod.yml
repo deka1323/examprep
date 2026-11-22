@@ -1,6 +1,6 @@
 # Stack for one instance of examprep. The same file serves both sites:
-#   /srv/examprep/      live  (main)    loopback ports 3021–3025
-#   /srv/examprep_qa/   qa    (dev)     loopback ports 3031–3035
+#   /srv/examprep/      live  (main)    loopback ports 3022 admin, 3023/3024 API, 3026 Prefect
+#   /srv/examprep_qa/   qa    (dev)     loopback ports 3032 admin, 3033/3034 API, 3036 Prefect
 # The Deploy workflow copies it there as docker-compose.yml, next to that instance's .env
 # (from deploy/env.production.example).
 #
@@ -31,10 +31,21 @@ x-api: &api
   image: examprep/api:${INSTANCE:-live}
   pull_policy: never
   restart: unless-stopped
-  env_file: .env
+  # Only what the API needs (least privilege): never the engine's Claude key or storage secrets.
   environment: &api-env
     TZ: Asia/Kolkata
     NODE_ENV: production
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+    REDIS_URL: ${REDIS_URL:?set REDIS_URL in .env}
+    BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+    BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL in .env}
+    ADMIN_URL: ${ADMIN_URL:?set ADMIN_URL in .env}
+    OTP_DELIVERY: ${OTP_DELIVERY:-disabled}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+    SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+    SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-Owner}
   read_only: true
   tmpfs:
     - /tmp
@@ -70,6 +81,112 @@ services:
       SERVICE_INSTANCE: api-b
     ports:
       - "127.0.0.1:${API_B_PORT:?set API_B_PORT in .env}:4000"
+
+  # Admin panel (Next.js). Nginx on the admin domain serves it and forwards /api/auth and
+  # /admin/v1 to the API replicas, so the admin talks only to its own origin.
+  admin:
+    image: examprep/admin:${INSTANCE:-live}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Kolkata
+      NODE_ENV: production
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/admin/.next/cache
+    <<: *hardening
+    stop_grace_period: 15s
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:?set ADMIN_PORT in .env}:3000"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384m
+    networks: [edge]
+    logging: *logging
+
+  # Prefect server: schedules, retries and run history for the content engine. Its dashboard is
+  # on a loopback port only (reach it with an SSH tunnel); its state lives in its own database.
+  prefect:
+    image: prefecthq/prefect:3.9.4-python3.13
+    restart: unless-stopped
+    command: ["prefect", "server", "start", "--host", "0.0.0.0", "--port", "4200"]
+    environment:
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/prefect
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      PREFECT_UI_API_URL: http://localhost:${PREFECT_PORT:?set PREFECT_PORT in .env}/api
+      PREFECT_HOME: /tmp/prefect
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PREFECT_PORT}:4200"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'python -c "import urllib.request; urllib.request.urlopen(''http://127.0.0.1:4200/api/health'', timeout=3)"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512m
+    networks: [backend, edge]
+    logging: *logging
+
+  # Content engine: serves the scheduled jobs (ENGINE_SCHEDULES=true only in production) and runs
+  # them. Lowest CPU priority: it must never slow the API or the other projects on the server.
+  engine:
+    image: examprep/engine:${INSTANCE:-live}
+    pull_policy: never
+    restart: unless-stopped
+    # Only what the engine needs (least privilege): never the API's auth secret or Redis.
+    environment:
+      TZ: Asia/Kolkata
+      PREFECT_API_URL: http://prefect:4200/api
+      # Direct to Postgres: engine jobs hold longer transactions than PgBouncer's
+      # transaction pooling is meant for.
+      DATABASE_URL: ${DIRECT_DATABASE_URL:?set DIRECT_DATABASE_URL in .env}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ENGINE_SCHEDULES: ${ENGINE_SCHEDULES:-false}
+      RUN_BUDGET_USD: ${RUN_BUDGET_USD:-5}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      LOCAL_STORAGE_DIR: /data/objects
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - enginedata:/data
+    <<: *hardening
+    # A deploy lets a running job finish its current step before stopping.
+    stop_grace_period: 120s
+    depends_on:
+      prefect:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    cpu_shares: 256
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 768m
+    networks: [backend, edge]
+    logging: *logging
 
   postgres:
     image: pgvector/pgvector:0.8.1-pg17
@@ -205,3 +322,4 @@ networks:
 volumes:
   pgdata:
   redisdata:
+  enginedata:

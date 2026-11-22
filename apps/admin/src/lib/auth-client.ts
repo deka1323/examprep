@@ -1,10 +1,7 @@
-import { createAuthClient } from "better-auth/react";
 import { adminClient, twoFactorClient } from "better-auth/client/plugins";
+import { createAuthClient } from "better-auth/react";
 
-import { API_URL } from "./api";
-
+// No baseURL: the client uses the page's own origin (/api/auth is forwarded to the API).
 export const authClient = createAuthClient({
-  baseURL: `${API_URL}/api/auth`,
-  fetchOptions: { credentials: "include" },
   plugins: [twoFactorClient(), adminClient()],
 });

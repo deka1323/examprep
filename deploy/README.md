@@ -2,12 +2,12 @@
 
 Stage 1 hosting: the shared navyasys VPS (2 vCPU, 7.7 GB RAM), next to Kalpana MIS and Navyasis MIS. This setup follows Kalpana's deploy design (host Nginx, one deploy user per project, images tagged with the commit SHA, automatic rollback) and never touches the other projects.
 
-| Instance          | Branch | Server directory   | Loopback ports (API a / b) |
-| ----------------- | ------ | ------------------ | -------------------------- |
-| Production (live) | `main` | `/srv/examprep`    | 3023 / 3024                |
-| Staging (qa)      | `dev`  | `/srv/examprep_qa` | 3033 / 3034                |
+| Instance          | Branch | Server directory   | Loopback ports                            |
+| ----------------- | ------ | ------------------ | ----------------------------------------- |
+| Production (live) | `main` | `/srv/examprep`    | admin 3022 · API 3023/3024 · Prefect 3026 |
+| Staging (qa)      | `dev`  | `/srv/examprep_qa` | admin 3032 · API 3033/3034 · Prefect 3036 |
 
-Reserved for later services: 3021 web, 3022 admin, 3025 realtime (qa: 3031, 3032, 3035).
+Reserved for later services: 3021 web, 3025 realtime (qa: 3031, 3035).
 
 Ports already used on the server: Navyasis 3001/3002, Kalpana 3011/3012.
 
@@ -15,18 +15,30 @@ Ports already used on the server: Navyasis 3001/3002, Kalpana 3011/3012.
 
 ```
 Internet ──▶ Cloudflare (proxied) ──443──▶ Nginx (host, shared, Let's Encrypt)
-                                             │ api.<domain>    → 127.0.0.1:3023 + 3024
-                                             │ qa-api.<domain> → 127.0.0.1:3033 + 3034
+                                             │ api.<domain>    → API replicas 3023 + 3024
+                                             │ admin.<domain>  → admin 3022, and its /api/auth/*,
+                                             │                   /admin/v1/* → API replicas
                                              ▼
         docker compose project "examprep" (/srv/examprep), "examprep_qa" alike
           api-a, api-b  Hono API, 2 replicas, non-root, read-only filesystem, loopback only
+          admin         Next.js admin panel, non-root, read-only filesystem, loopback only
+          prefect       Prefect server (schedules, run history); dashboard on loopback only
+          engine        content engine: serves and runs the scheduled jobs; lowest CPU priority
           pgbouncer     connection pooler (transaction mode)
-          postgres      Postgres 17 + pgvector, internal network only (no port, no internet)
+          postgres      Postgres 17 + pgvector (+ the prefect database), internal network only
           redis         sessions, rate limits, queues; password; internal network only
           migrate       one-off: prisma migrate deploy (connects to Postgres directly)
 ```
 
-Every container has CPU and memory limits (see `docker-compose.prod.yml`), so this stack can never starve the other projects.
+The admin reaches the API through its own domain:
+
+- The staff session cookie is host-only on the admin domain (`__Secure-` prefixed, HttpOnly).
+- No CORS is involved, and the admin's security policy allows contacting only its own origin.
+- One admin image serves both qa and live.
+
+**Least privilege:** each container receives only the variables it needs. The API never sees the Claude key, and the engine never sees the auth secret.
+
+**Resource limits:** every container has CPU and memory limits (see `docker-compose.prod.yml`), so this stack can never starve the other projects. The engine also has the lowest CPU priority.
 
 ## Release flow
 
@@ -37,24 +49,29 @@ feature/* ──PR──▶ dev ──push──▶ CI → images → deploy to 
                                     Actions → Deploy → production (manual click)
 ```
 
+A release is four images: `api`, `migrate`, `admin`, `engine` (`ghcr.io/<owner>/examprep/<image>:<sha>`).
+
 **CI** (every PR, and again before every release) runs:
 
 - format, lint, typecheck, unit tests
-- migrations on an empty database, the drift check, the production seed, integration tests (real Postgres + Redis), build, shellcheck, the compose-file check
-- **an end-to-end run of `deploy.sh` on a Linux runner:**
-  1. first deploy
-  2. a second release while polling that at least one replica always answers (no downtime)
+- migrations on an empty database, the drift check, the production seed, integration tests (real Postgres + Redis), the content-engine checks (ruff, mypy, pytest), build, shellcheck, the compose-file check
+- **an end-to-end run of `deploy.sh` on a Linux runner with all four images:**
+  1. first deploy: the admin answers, Prefect is healthy, and the engine has registered its three jobs
+  2. a second release while polling that at least one API replica always answers (no downtime)
   3. rollback
   4. backup and maintenance
 
 **Every deploy** (`scripts/deploy.sh`):
 
-1. Pull the images with the job's short-lived token.
-2. Start the data services.
+1. Pull the four images with the job's short-lived token.
+2. Start the data services and the Prefect server, creating its database on first use.
 3. Back up the database (except on the first deploy).
 4. Run migrations.
 5. Run the seed on the first deploy.
-6. Restart `api-a`, then `api-b`, each passing `/ready` before the next.
+6. Roll out:
+   - `api-a`, then `api-b`, each passing `/ready` before the next
+   - the admin, which must answer
+   - the engine, which must stay running; a job in progress gets 120 s to finish its current step
 7. If anything fails, put the previous release back automatically.
 
 **Rollback:** run Deploy again with an older SHA, or on the server run `/srv/examprep/scripts/rollback.sh [sha]`. Migrations are not reverted, so write them backward-compatible: add first, and drop or rename in a later release.
@@ -68,7 +85,7 @@ feature/* ──PR──▶ dev ──push──▶ CI → images → deploy to 
 
 ### 1. DNS (Cloudflare)
 
-Create A records for `api` and `qa-api` (on the chosen domain) → the VPS IP, **proxied** (orange cloud). Set SSL/TLS mode to **Full (strict)**.
+Create A records for `api`, `admin`, `qa-api` and `qa-admin` (on the chosen domain) → the VPS IP, **proxied** (orange cloud). Set SSL/TLS mode to **Full (strict)**.
 
 ### 2. Deploy key for GitHub Actions
 
@@ -107,25 +124,38 @@ cp deploy/env.production.example /srv/examprep/.env && chmod 600 /srv/examprep/.
 
 1. Fill in every `CHANGE_ME` with `openssl rand -hex 32`. Use the same Postgres password in `POSTGRES_PASSWORD`, `DATABASE_URL` and `DIRECT_DATABASE_URL`, and the same Redis password in `REDIS_PASSWORD` and `REDIS_URL`.
 2. Set the URLs, `SEED_ADMIN_EMAIL` and a real `SEED_ADMIN_PASSWORD`.
-3. For qa: `INSTANCE=qa`, ports `3033`/`3034`, `POSTGRES_DB=examprep_qa` and the `qa-` URLs.
-4. Use different secrets for each instance.
-5. Set `RCLONE_REMOTE` (Cloudflare R2): backups kept only on the server die with it.
+3. For qa: `INSTANCE=qa`, ports `3032`/`3033`/`3034`/`3036`, `POSTGRES_DB=examprep_qa` and the `qa-` URLs.
+4. **Content engine:** set `ANTHROPIC_API_KEY` and the R2 settings (`S3_*`, with a bucket for fetched documents).
+   - Set `ENGINE_SCHEDULES=true` **on live only**.
+   - On qa, leave it `false`: nothing runs or spends on its own, and you can start jobs by hand from the Prefect dashboard.
+5. Use different secrets for each instance.
+6. Set `RCLONE_REMOTE` (Cloudflare R2): backups kept only on the server die with it.
 
 ### 5. TLS and Nginx
 
+Set up each instance's **api** site first; its admin site uses the api site's upstream and rate limits.
+
 ```bash
-sudo bash deploy/server/setup-site.sh you@example.com qa qa-api.<domain>
+sudo bash deploy/server/setup-site.sh you@example.com qa api qa-api.<domain>
 ```
 
 ```bash
-sudo bash deploy/server/setup-site.sh you@example.com live api.<domain>
+sudo bash deploy/server/setup-site.sh you@example.com qa admin qa-admin.<domain>
+```
+
+```bash
+sudo bash deploy/server/setup-site.sh you@example.com live api api.<domain>
+```
+
+```bash
+sudo bash deploy/server/setup-site.sh you@example.com live admin admin.<domain>
 ```
 
 The script:
 
 - installs the Cloudflare real-IP snippet
 - gets the certificate
-- generates both Nginx files from the templates in `deploy/nginx/`
+- generates the Nginx files from the templates in `deploy/nginx/`
 - reloads Nginx only if `nginx -t` passes (otherwise it removes the new files again, so the other sites keep running)
 
 ### 6. GitHub repository settings
@@ -148,34 +178,40 @@ Optional: `VPS_USER` (default `examprep_deploy`), `VPS_SSH_PORT` (default 22).
 
 ### 7. First release
 
-Push to `dev`: qa deploys and seeds itself. Then merge `dev` into `main` and run Deploy for production. Sign in with `SEED_ADMIN_EMAIL` and change the password.
+Push to `dev`: qa deploys and seeds itself. Then merge `dev` into `main` and run Deploy for production. Sign in at `https://admin.<domain>` with `SEED_ADMIN_EMAIL` and change the password.
 
 ## Everyday operations
 
 All on the server as `examprep_deploy`, inside the instance's directory:
 
-| Task                      | Command                                                  |
-| ------------------------- | -------------------------------------------------------- |
-| Logs                      | `docker compose logs -f --tail 200 api-a api-b`          |
-| Nginx logs                | `/var/log/nginx/<domain>.{access,error}.log`             |
-| What's running            | `cat .release`, `tail releases.log`, `docker compose ps` |
-| Backup now                | `scripts/backup.sh manual`                               |
-| Restore                   | `scripts/restore.sh backups/db-….dump`                   |
-| Partitions / housekeeping | `scripts/maintenance.sh` (also nightly)                  |
+| Task                      | Command                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Logs                      | `docker compose logs -f --tail 200 api-a api-b admin engine`                                                                                     |
+| Nginx logs                | `/var/log/nginx/<domain>.{access,error}.log`                                                                                                     |
+| What's running            | `cat .release`, `tail releases.log`, `docker compose ps`                                                                                         |
+| Backup now                | `scripts/backup.sh manual`                                                                                                                       |
+| Restore                   | `scripts/restore.sh backups/db-….dump`                                                                                                           |
+| Partitions / housekeeping | `scripts/maintenance.sh` (also nightly)                                                                                                          |
+| Prefect dashboard         | From your machine: `ssh -L 3026:127.0.0.1:3026 <you>@<vps>`, then open http://localhost:3026 (qa: 3036). Start a job by hand from _Deployments_. |
+
+Backups cover the application database. The `prefect` database holds only Prefect's own run state; the engine's run history and costs are in the application database (`pipeline_runs`, `llm_usage`), which the admin's _Engine runs_ page shows.
 
 ## Security notes
 
 - **Only Nginx is reachable from the internet.**
-  - The API listens on loopback only.
+  - The API, admin and Prefect listen on loopback only.
   - Postgres, PgBouncer and Redis are on an internal network with no published ports (published ports would bypass ufw).
-- **Containers are locked down:** the API runs as a non-root user with a read-only filesystem, no capabilities and `no-new-privileges`.
+  - The Prefect dashboard is reachable only through an SSH tunnel.
+- **Containers are locked down:** the API, admin and engine run as non-root users with read-only filesystems, no capabilities and `no-new-privileges`. Security headers come from the apps.
 - **Credentials:**
+  - Each container gets only its own variables.
   - Redis requires a password.
   - Postgres uses SCRAM authentication.
   - No long-lived registry credentials on the server: each deploy uses the workflow's short-lived token, and the SSH host key is pinned.
 - **Rate limits:**
-  - Nginx rate-limits auth POSTs per real client IP (restored from Cloudflare), and fail2ban bans repeat offenders.
+  - Nginx rate-limits auth POSTs per real client IP (restored from Cloudflare), on both the api and admin domains, and fail2ban bans repeat offenders.
   - The API's own rate limits are shared across both replicas through Redis.
+- **The engine fetches only public web addresses** and re-checks every redirect, so crawled links can never reach internal services.
 - **The deploy user is effectively root:** `examprep_deploy` is in the `docker` group, so keep its key only in GitHub secrets and rotate it if it's ever exposed.
 
 ## Not yet in this stack
@@ -183,8 +219,7 @@ All on the server as `examprep_deploy`, inside the instance's directory:
 These come with their phases:
 
 - WAL-G continuous archiving (point-in-time recovery)
-- the admin and web apps
+- the public website
 - realtime
 - workers
-- the content engine
 - OpenTelemetry export

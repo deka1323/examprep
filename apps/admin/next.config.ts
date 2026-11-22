@@ -1,13 +1,27 @@
+import path from "node:path";
+
 import type { NextConfig } from "next";
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const isDev = process.env.NODE_ENV !== "production";
+/** Local API for `next dev`. In production Nginx forwards these paths, so no rewrites exist. */
+const devApi = process.env.API_DEV_URL ?? "http://localhost:4000";
 
 const config: NextConfig = {
   output: "standalone",
+  // The monorepo root, so the standalone build includes workspace packages.
+  outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   reactStrictMode: true,
   poweredByHeader: false,
   // Workspace packages ship TypeScript source.
   transpilePackages: ["@examprep/shared", "@examprep/ui-tokens"],
+  async rewrites() {
+    return isDev
+      ? [
+          { source: "/api/auth/:path*", destination: `${devApi}/api/auth/:path*` },
+          { source: "/admin/v1/:path*", destination: `${devApi}/admin/v1/:path*` },
+        ]
+      : [];
+  },
   async headers() {
     return [
       {
@@ -21,20 +35,20 @@ const config: NextConfig = {
             key: "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              `connect-src 'self' ${apiUrl}`,
+              // Same-origin API: nothing else may be contacted.
+              "connect-src 'self'",
               "img-src 'self' data: blob:",
               "font-src 'self'",
               "style-src 'self' 'unsafe-inline'",
-              "script-src 'self' 'unsafe-inline'" +
-                (process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""),
+              "script-src 'self' 'unsafe-inline'" + (isDev ? " 'unsafe-eval'" : ""),
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'",
             ].join("; "),
           },
-          ...(process.env.NODE_ENV === "production"
-            ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
-            : []),
+          ...(isDev
+            ? []
+            : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
         ],
       },
     ];

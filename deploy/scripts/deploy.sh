@@ -33,8 +33,10 @@ for name in "${IMAGES[@]}"; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image"
 done
 
-# 2. Data services first.
+# 2. Data services first, then the Prefect server (its own database inside this Postgres).
 compose up -d --wait postgres pgbouncer redis
+ensure_prefect_database
+compose up -d --wait --wait-timeout 180 prefect
 
 # 3. Snapshot before touching the schema (skipped on the very first deploy: nothing to lose).
 if [[ -n "$PREVIOUS" ]]; then
@@ -53,14 +55,15 @@ if [[ "$SEED" == "--seed" ]]; then
   compose run --rm -T --no-deps api-a node dist/seed.js
 fi
 
-# 5. Roll the API replicas one at a time; put the previous release back if any fails.
+# 5. Roll out (API replicas one at a time, admin, engine); put the previous release back if
+#    anything fails.
 if activate_release "$TAG"; then
   echo "$TAG" > "$APP_DIR/.release"
   echo "$(date '+%F %T') $TAG" >> "$APP_DIR/releases.log"
   log "Deployed $TAG: healthy"
 else
   log "New release failed its health check"
-  compose logs --tail 80 api-a api-b || true
+  compose logs --tail 80 api-a api-b admin engine || true
   if [[ -n "$PREVIOUS" ]]; then
     log "Rolling back to $PREVIOUS"
     activate_release "$PREVIOUS" && log "Rolled back to $PREVIOUS"

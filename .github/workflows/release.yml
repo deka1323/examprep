@@ -34,12 +34,19 @@ jobs:
       packages: write
     strategy:
       matrix:
-        image: [api, migrate]
         include:
           - image: api
+            file: apps/api/Dockerfile
             target: runner
           - image: migrate
+            file: apps/api/Dockerfile
             target: migrate
+          - image: admin
+            file: apps/admin/Dockerfile
+            target: runner
+          - image: engine
+            file: pipeline/Dockerfile
+            target: runner
     steps:
       - uses: actions/checkout@v7
 
@@ -54,7 +61,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: apps/api/Dockerfile
+          file: ${{ matrix.file }}
           target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
@@ -74,7 +81,7 @@ jobs:
       - run: |
           {
             echo "### Images for \`${GITHUB_SHA}\`"
-            echo "- \`$REGISTRY/api:$GITHUB_SHA\` and \`$REGISTRY/migrate:$GITHUB_SHA\`"
+            echo "- \`$REGISTRY/{api,migrate,admin,engine}:$GITHUB_SHA\`"
             if [[ "$GITHUB_REF_NAME" == "main" ]]; then
               echo "To go live: Actions → Deploy → Run workflow (target: production)."
             fi

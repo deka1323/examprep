@@ -33,8 +33,7 @@ cp apps/api/.env.example apps/api/.env
 pnpm db:deploy                                # apply migrations
 pnpm db:seed                                  # first staff owner (SEED_ADMIN_* in apps/api/.env)
 pnpm db:seed:catalog                          # exams, papers, subjects, topic tree
-cp apps/admin/.env.example apps/admin/.env.local
-pnpm dev                                      # API :4000, admin :3000
+pnpm dev                                      # API :4000, admin :3000 (forwards to the API)
 ```
 
 | Command                     | Does                                                                             |

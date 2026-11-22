@@ -150,6 +150,8 @@ jobs:
         run: |
           docker buildx build --load -f apps/api/Dockerfile --target runner -t "$REGISTRY/api:$SHA" .
           docker buildx build --load -f apps/api/Dockerfile --target migrate -t "$REGISTRY/migrate:$SHA" .
+          docker buildx build --load -f apps/admin/Dockerfile --target runner -t "$REGISTRY/admin:$SHA" .
+          docker buildx build --load -f pipeline/Dockerfile --target runner -t "$REGISTRY/engine:$SHA" .
 
       - name: Lay out a server directory like /srv/examprep_qa
         run: |
@@ -159,8 +161,10 @@ jobs:
           pw="$(openssl rand -hex 16)"; rpw="$(openssl rand -hex 16)"
           cat > "$APP_DIR/.env" <<ENV
           INSTANCE=ci
+          ADMIN_PORT=3092
           API_A_PORT=3093
           API_B_PORT=3094
+          PREFECT_PORT=3096
           BETTER_AUTH_URL=https://api.example.test
           ADMIN_URL=https://admin.example.test
           COOKIE_DOMAIN=example.test
@@ -173,21 +177,34 @@ jobs:
           REDIS_URL=redis://:$rpw@redis:6379/0
           BETTER_AUTH_SECRET=$(openssl rand -hex 32)
           OTP_DELIVERY=disabled
+          ENGINE_SCHEDULES=false
+          STORAGE_BACKEND=local
           SEED_ADMIN_EMAIL=owner@example.test
           SEED_ADMIN_PASSWORD=$(openssl rand -hex 12)
           ENV
           sed -i 's/^ *//' "$APP_DIR/.env"
 
-      - name: First deploy (migrations, seed, both replicas)
+      - name: First deploy (migrations, seed, API replicas, admin, Prefect, engine)
         run: |
           REGISTRY="$REGISTRY" "$APP_DIR/scripts/deploy.sh" "$SHA" < /dev/null
           curl -fsS http://127.0.0.1:3093/ready && curl -fsS http://127.0.0.1:3094/ready
+          curl -fsS -o /dev/null http://127.0.0.1:3092/sign-in
+          curl -fsS http://127.0.0.1:3096/api/health
+          # The engine registered its three jobs with Prefect (schedules inactive outside live).
+          for _ in $(seq 1 20); do
+            count="$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
+              http://127.0.0.1:3096/api/deployments/filter | jq length)"
+            [[ "$count" == "3" ]] && break
+            sleep 3
+          done
+          [[ "$count" == "3" ]] || { echo "engine registered $count deployments"; exit 1; }
 
       - name: Second release deploys over the first without downtime
         run: |
           NEXT="$(printf '%040d' 1)"
-          docker tag "$REGISTRY/api:$SHA" "$REGISTRY/api:$NEXT"
-          docker tag "$REGISTRY/migrate:$SHA" "$REGISTRY/migrate:$NEXT"
+          for image in api migrate admin engine; do
+            docker tag "$REGISTRY/$image:$SHA" "$REGISTRY/$image:$NEXT"
+          done
           # Poll throughout the roll-out: at least one replica must answer every time.
           ( for _ in $(seq 1 120); do
               curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:3093/ready \

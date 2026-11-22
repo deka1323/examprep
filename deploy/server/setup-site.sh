@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# Issues the Let's Encrypt certificate for one API domain and enables its Nginx config, generated
-# from deploy/nginx/api*.template. Run once DNS for the domain points at this server (through
+# Issues the Let's Encrypt certificate for one domain and enables its Nginx config, generated from
+# deploy/nginx/<role>*.template. Run once DNS for the domain points at this server (through
 # Cloudflare's proxy is fine). Adds files only; `nginx -t` must pass before Nginx is reloaded, so
-# a mistake here can't take the other sites down.
+# a mistake here can't take the other sites down. Set up the api site of an instance first: the
+# admin site uses its upstream and rate-limit zones.
 #
-#   sudo bash setup-site.sh <email> <live|qa> <domain>
-#   sudo bash setup-site.sh you@example.com qa qa-api.example.com
+#   sudo bash setup-site.sh <email> <live|qa> <api|admin> <domain>
+#   sudo bash setup-site.sh you@example.com qa api qa-api.example.com
+#   sudo bash setup-site.sh you@example.com qa admin qa-admin.example.com
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
-EMAIL="${1:?usage: setup-site.sh <email> <live|qa> <domain>}"
-INSTANCE="${2:?usage: setup-site.sh <email> <live|qa> <domain>}"
-DOMAIN="${3:?usage: setup-site.sh <email> <live|qa> <domain>}"
+USAGE="usage: setup-site.sh <email> <live|qa> <api|admin> <domain>"
+EMAIL="${1:?$USAGE}"
+INSTANCE="${2:?$USAGE}"
+ROLE="${3:?$USAGE}"
+DOMAIN="${4:?$USAGE}"
+[[ "$ROLE" == "api" || "$ROLE" == "admin" ]] || { echo "$USAGE"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 case "$INSTANCE" in
   live) APP_DIR_NAME=examprep ;;
@@ -21,8 +26,11 @@ esac
 ENV_FILE="/srv/$APP_DIR_NAME/.env"
 [[ -f "$ENV_FILE" ]] || { echo "$ENV_FILE missing: create it first"; exit 1; }
 env_value() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2-; }
-PORT_A="$(env_value API_A_PORT)"; PORT_B="$(env_value API_B_PORT)"
-[[ -n "$PORT_A" && -n "$PORT_B" ]] || { echo "API_A_PORT / API_B_PORT missing in $ENV_FILE"; exit 1; }
+PORT_A="$(env_value API_A_PORT)"; PORT_B="$(env_value API_B_PORT)"; ADMIN_PORT="$(env_value ADMIN_PORT)"
+[[ -n "$PORT_A" && -n "$PORT_B" && -n "$ADMIN_PORT" ]] || { echo "API_A_PORT / API_B_PORT / ADMIN_PORT missing in $ENV_FILE"; exit 1; }
+if [[ "$ROLE" == "admin" && ! -f "/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf" ]]; then
+  echo "set up the $INSTANCE api site first (the admin site uses its upstream)"; exit 1
+fi
 
 echo "==> Cloudflare real-IP snippet (current ranges from cloudflare.com)"
 SNIPPET=/etc/nginx/snippets/examprep-cloudflare-real-ip.conf
@@ -45,16 +53,22 @@ if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
 fi
 
 echo "==> Nginx site"
-export DOMAIN INSTANCE PORT_A PORT_B APP_DIR_NAME
+export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT APP_DIR_NAME
 # Literal names on purpose: envsubst replaces only these, leaving Nginx's own $variables alone.
 # shellcheck disable=SC2016
-VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${APP_DIR_NAME}'
-envsubst "$VARS" < "$HERE/../nginx/api.http.conf.template" > "/etc/nginx/conf.d/$DOMAIN.http.conf"
-envsubst "$VARS" < "$HERE/../nginx/api.conf.template" > "/etc/nginx/sites-available/$DOMAIN"
+VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${APP_DIR_NAME}'
+# http-level pieces (upstream, rate-limit zones) belong to the instance's api site.
+HTTP_CONF=""
+if [[ "$ROLE" == "api" ]]; then
+  HTTP_CONF="/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf"
+  envsubst "$VARS" < "$HERE/../nginx/api.http.conf.template" > "$HTTP_CONF"
+fi
+envsubst "$VARS" < "$HERE/../nginx/$ROLE.conf.template" > "/etc/nginx/sites-available/$DOMAIN"
 ln -sf "/etc/nginx/sites-available/$DOMAIN" "/etc/nginx/sites-enabled/$DOMAIN"
 if ! nginx -t; then
   echo "nginx -t failed: removing $DOMAIN again so the other sites keep running"
-  rm -f "/etc/nginx/sites-enabled/$DOMAIN" "/etc/nginx/conf.d/$DOMAIN.http.conf"
+  rm -f "/etc/nginx/sites-enabled/$DOMAIN"
+  if [[ -n "$HTTP_CONF" ]]; then rm -f "$HTTP_CONF"; fi
   exit 1
 fi
 systemctl reload nginx

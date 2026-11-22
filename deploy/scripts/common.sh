@@ -7,7 +7,7 @@ APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 PROJECT="$(basename "$APP_DIR")"
 REGISTRY="${REGISTRY:-ghcr.io/deka1323/examprep}"
 # Every image one release consists of (ghcr.io/deka1323/examprep/<name>:<sha>).
-IMAGES=(api migrate)
+IMAGES=(api migrate admin engine)
 # API replicas, restarted one at a time so one always serves (no downtime).
 API_REPLICAS=(api-a api-b)
 cd "$APP_DIR"
@@ -32,16 +32,43 @@ replica_port() {
   esac
 }
 
-# Polls a replica's /ready through its loopback port (what Nginx sees).
-wait_for_ready() {
-  local port="$1" tries="${2:-30}"
+# Polls a URL on this host until it answers 2xx (what Nginx sees).
+wait_for_url() {
+  local url="$1" tries="${2:-30}"
   for ((i = 1; i <= tries; i++)); do
-    if curl -fsS --max-time 3 "http://127.0.0.1:${port}/ready" >/dev/null 2>&1; then
+    if curl -fsS --max-time 3 "$url" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
   done
   return 1
+}
+
+wait_for_ready() { wait_for_url "http://127.0.0.1:$1/ready" "${2:-30}"; }
+
+# A service without an HTTP endpoint (the engine) counts as up once it has stayed running,
+# without restarting, for a few checks in a row.
+wait_running() {
+  local service="$1" id restarts
+  id="$(compose ps -q "$service")"
+  [[ -n "$id" ]] || return 1
+  restarts="$(docker inspect -f '{{.RestartCount}}' "$id")"
+  for ((i = 1; i <= 5; i++)); do
+    sleep 3
+    [[ "$(docker inspect -f '{{.State.Status}}' "$id")" == "running" ]] || return 1
+    [[ "$(docker inspect -f '{{.RestartCount}}' "$id")" == "$restarts" ]] || return 1
+  done
+}
+
+# Creates the Prefect server's own database in the instance's Postgres, once.
+ensure_prefect_database() {
+  local user db
+  user="$(env_value POSTGRES_USER)"; db="$(env_value POSTGRES_DB)"
+  if ! compose exec -T postgres psql -U "$user" -d "$db" -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'prefect'" | grep -q 1; then
+    log "Creating the prefect database"
+    compose exec -T postgres psql -U "$user" -d "$db" -qc "CREATE DATABASE prefect"
+  fi
 }
 
 current_release() { cat "$APP_DIR/.release" 2>/dev/null || true; }
@@ -55,7 +82,8 @@ tag_release() {
   done
 }
 
-# Recreates the API replicas one by one; each must pass /ready before the next is touched.
+# Rolls the release out: API replicas one by one (each must pass /ready before the next is
+# touched, so one always serves), then the admin panel, then the content engine.
 roll_out() {
   local replica
   for replica in "${API_REPLICAS[@]}"; do
@@ -63,6 +91,12 @@ roll_out() {
     compose up -d --no-deps --wait --wait-timeout 120 "$replica" || return 1
     wait_for_ready "$(replica_port "$replica")" 30 || return 1
   done
+  log "Restarting admin"
+  compose up -d --no-deps --wait --wait-timeout 120 admin || return 1
+  wait_for_url "http://127.0.0.1:$(env_value ADMIN_PORT)/sign-in" 30 || return 1
+  log "Restarting engine"
+  compose up -d --no-deps engine || return 1
+  wait_running engine || return 1
 }
 
 activate_release() {

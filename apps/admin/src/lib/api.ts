@@ -1,4 +1,7 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+// The admin calls the API on its own origin: in production Nginx on the admin domain forwards
+// /api/auth/* and /admin/v1/* to the API replicas; in development next.config.ts rewrites them to
+// the local API. Same-origin means a host-only session cookie, no CORS, and one image for every
+// environment.
 
 export class ApiError extends Error {
   constructor(
@@ -28,9 +31,9 @@ export async function api<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
-  const response = await fetch(`${API_URL}/admin/v1${path}`, {
+  const response = await fetch(`/admin/v1${path}`, {
     method: init.method ?? "GET",
-    credentials: "include",
+    credentials: "same-origin",
     headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
