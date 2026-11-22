@@ -206,7 +206,7 @@ jobs:
       - name: Second release deploys over the first without downtime
         run: |
           NEXT="$(printf '%040d' 1)"
-          for image in api migrate admin engine; do
+          for image in api migrate admin engine browser; do
             docker tag "$REGISTRY/$image:$SHA" "$REGISTRY/$image:$NEXT"
           done
           # Poll throughout the roll-out: at least one replica must answer every time.
