@@ -25,6 +25,9 @@ model User {
   banned              Boolean   @default(false)
   banReason           String?   @map("ban_reason")
   banExpires          DateTime? @map("ban_expires") @db.Timestamptz(3)
+  /// Better Auth anonymous plugin: a student using the app before verifying a phone number.
+  /// Their progress moves to the real account when they sign in (see apps/api student/merge.ts).
+  isAnonymous         Boolean   @default(false) @map("is_anonymous")
   // Better Auth two-factor plugin (staff)
   twoFactorEnabled    Boolean   @default(false) @map("two_factor_enabled")
   /// Set when the account is deleted on request (DPDP): personal data is erased, the row stays

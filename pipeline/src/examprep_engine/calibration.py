@@ -53,8 +53,17 @@ def irt_difficulty(p_value: float) -> float:
     return round(math.log((1 - p) / p), 4)
 
 
+def ensure_answer_partitions(conn: psycopg.Connection[dict[str, Any]]) -> None:
+    """Answers are stored in monthly partitions; the next three months must always exist.
+    (A month missing would send that month's answers to the default partition, which then
+    blocks creating it.) Idempotent; part of the nightly maintenance."""
+    conn.execute("SELECT ensure_attempt_answer_partitions(3)")
+    conn.commit()
+
+
 def calibrate(conn: psycopg.Connection[dict[str, Any]], settings: Settings) -> CalibrationStats:
     stats = CalibrationStats()
+    ensure_answer_partitions(conn)
     rows = conn.execute(
         """
         WITH answers AS (

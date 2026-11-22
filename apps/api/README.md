@@ -1,0 +1,60 @@
+# API
+
+Hono on Node 24, Prisma 7 (PgBouncer → Postgres 17), Redis, Better Auth. Two replicas behind Nginx in production; stateless, so more replicas only need a bigger load balancer pool.
+
+| Path                | Who                  | What                                                                         |
+| ------------------- | -------------------- | ---------------------------------------------------------------------------- |
+| `/api/auth/*`       | everyone             | Better Auth: anonymous sessions, phone OTP, staff email + password + 2FA     |
+| `/v1/*`             | the Android app      | The student API below, behind the minimum-build gate (426 → "please update") |
+| `/admin/v1/*`       | staff (admin panel)  | Content, catalog, review and engine control; every change audited            |
+| `/health`, `/ready` | Nginx, deploy script | Liveness; readiness checks Postgres and Redis                                |
+
+## Students: sessions and sign-in
+
+1. **First launch:** the app calls `POST /api/auth/sign-in/anonymous` and keeps the token from the `set-auth-token` response header in secure storage. Every `/v1` request sends it as `Authorization: Bearer <token>`. The first quiz happens before any sign-up.
+2. **When something needs an account** (leaderboards, groups, purchases, a second phone), the student verifies a phone number (`/api/auth/phone-number/send-otp`, then `/verify`, with the anonymous token attached).
+3. **Their progress moves with them** (`src/student/merge.ts`, in one transaction): attempts and answers, per-question memory (counts added up, the later schedule wins), topic progress, daily usage, streak and totals, profile and target exams, install, reports and referral. A returning student's own settings win over the anonymous ones. The anonymous account is then deleted.
+
+Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mobile networks put many phones behind one address.
+
+## The student API (`/v1`)
+
+| Endpoint                          | Purpose                                                                                       |
+| --------------------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /me`                         | Account (anonymous or not), profile, target exams, streak and totals                          |
+| `PUT /me/profile`                 | Languages, reading size and theme, daily goal, place (district and block derived), visibility |
+| `PUT /me/target-exams`            | Up to 5 papers, exactly one main                                                              |
+| `GET /locations?parentId=`        | Districts, then the places under the one chosen                                               |
+| `GET /catalog`                    | Active exams and papers (`ready` = a published syllabus)                                      |
+| `GET /papers/:id`                 | The paper's syllabus by subject and topic, questions available, and the student's progress    |
+| `GET /papers/:id/exam-info`       | Live recruitment cycles: dates, links, and the countdown to the exam                          |
+| `GET /home`                       | Everything the home screen shows, in one round trip                                           |
+| `POST /practice`                  | A practice set for a paper, subject or topic, in a difficulty mode                            |
+| `GET /daily-quiz?paperId=`        | Today's daily quiz and whether it is done                                                     |
+| `POST /attempts`                  | Submit an attempt (practice, quiz or revision); idempotent by `clientAttemptId`               |
+| `GET /revision`, `POST /revision` | Counts and sets: due reviews, mistakes, guesses, bookmarks                                    |
+| `PUT /questions/:id/state`        | Bookmark, private note, "I've got this"                                                       |
+| `POST /questions/:id/report`      | Report a problem (one open report per student per question)                                   |
+
+### How practice works
+
+- **No repeats.** A set draws never-seen questions first, at random in proportion to each syllabus topic's weight (not to how many questions a topic has). Only when everything in scope has been seen do the questions seen longest ago come back. `unseen` in the response says how many are new.
+- **Difficulty modes:** Easy, Medium, Hard, Mixed, and Adaptive (follows the student's mastery of the scope). Syllabus difficulty ceilings always apply.
+- **Answers come with the set** (key, explanations, both languages): practice gives feedback at once and works offline. Mocks will withhold them.
+- **Submitting** scores on the server (the app's own scoring is only for display) and, in one transaction per attempt with a per-student lock, updates:
+  - per-question memory and **spaced repetition** (SM-2): wrong, skipped and guessed answers enter revision; once a question is in revision every answer reschedules it; after a 90-day interval it graduates
+  - **topic mastery** (moves toward what each answer shows, easy questions alone never reach "strong", fades with a 60-day half-life when read)
+  - the day's usage and goal, **points** (difficulty-weighted, 500 a day max for ranking), **streak** (IST days, freezes cover missed days)
+  - an `attempt.submitted` outbox event for workers (leaderboards, badges)
+- **Phone clocks are not trusted:** times more than 30 days old or in the future become the server's time.
+
+The rules are pure functions in `src/student/learning.ts` with unit tests; the flows are covered by `src/student/student.int.test.ts` against real Postgres and Redis.
+
+## Running
+
+```bash
+pnpm services:up && pnpm db:deploy
+pnpm --filter @examprep/api dev
+pnpm --filter @examprep/api test                 # unit
+pnpm test:integration                             # real Postgres + Redis
+```

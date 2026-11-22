@@ -80,17 +80,17 @@ Documents are content treated as data: the prompts tell the model never to follo
 
 ## Jobs
 
-| Job                   | When (IST, live only) | What it does                                                        |
-| --------------------- | --------------------- | ------------------------------------------------------------------- |
-| `watch-sources`       | 06:00, 12:00, 18:00   | New notices → exam-date proposals; trusted texts → unverified facts |
-| `current-affairs`     | 07:00                 | Questions from fresh current-affairs facts; today's quiz            |
-| `calibrate-questions` | 00:30                 | Statistics, difficulty, suspensions (no model calls)                |
-| `fill-gaps`           | 01:15                 | Questions for the generation targets furthest below their count     |
-| `write-encouragement` | Sunday 05:30          | New tips, motivation and reminders for review                       |
-| `daily-quizzes`       | 05:00                 | Today's 10-question quiz for every active paper                     |
-| `import-pyqs`         | every 30 minutes      | Previous-year papers added in the admin → PYQ drafts                |
-| `embed-questions`     | hourly (:20)          | Embeddings for questions that have none (no Claude calls)           |
-| `generate-for-target` | by hand               | Questions for one target                                            |
+| Job                   | When (IST, live only) | What it does                                                                                |
+| --------------------- | --------------------- | ------------------------------------------------------------------------------------------- |
+| `watch-sources`       | 06:00, 12:00, 18:00   | New notices → exam-date proposals; trusted texts → unverified facts                         |
+| `current-affairs`     | 07:00                 | Questions from fresh current-affairs facts; today's quiz                                    |
+| `calibrate-questions` | 00:30                 | Statistics, difficulty, suspensions; answer partitions kept 3 months ahead (no model calls) |
+| `fill-gaps`           | 01:15                 | Questions for the generation targets furthest below their count                             |
+| `write-encouragement` | Sunday 05:30          | New tips, motivation and reminders for review                                               |
+| `daily-quizzes`       | 05:00                 | Today's 10-question quiz for every active paper                                             |
+| `import-pyqs`         | every 30 minutes      | Previous-year papers added in the admin → PYQ drafts                                        |
+| `embed-questions`     | hourly (:20)          | Embeddings for questions that have none (no Claude calls)                                   |
+| `generate-for-target` | by hand               | Questions for one target                                                                    |
 
 In production the engine container serves these as Prefect deployments. Schedules are active only with `ENGINE_SCHEDULES=true` (live); everything can be started by hand from the Prefect dashboard.
 

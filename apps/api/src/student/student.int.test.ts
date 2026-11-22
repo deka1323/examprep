@@ -1,0 +1,536 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { createTestRuntime } from "../../test/runtime.ts";
+
+const { runtime, sentCodes } = createTestRuntime();
+const ids: Record<string, string> = {};
+const qids: string[] = [];
+
+/** A request as the Android app sends it: no Origin, the session as a bearer token. */
+async function app(method: string, path: string, body?: unknown, token?: string) {
+  return runtime.app.request(path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function json<T>(method: string, path: string, body: unknown, token: string, status = 200) {
+  const res = await app(method, path, body, token);
+  const payload = await res.json();
+  expect(res.status, JSON.stringify(payload)).toBe(status);
+  return payload as T;
+}
+
+async function anonymous(): Promise<string> {
+  const res = await app("POST", "/api/auth/sign-in/anonymous", {});
+  expect(res.status).toBe(200);
+  const token = res.headers.get("set-auth-token");
+  expect(token).toBeTruthy();
+  return token!;
+}
+
+async function seed() {
+  const db = runtime.db;
+  const body = await db.recruitmentBody.create({ data: { code: "SLPRB", nameEn: "SLPRB" } });
+  const exam = await db.exam.create({
+    data: {
+      code: "POLICE_CONSTABLE",
+      slug: "police-constable",
+      nameEn: "Assam Police Constable",
+      category: "POLICE",
+      bodyId: body.id,
+      isActive: true,
+    },
+  });
+  const paper = await db.examPaper.create({
+    data: { examId: exam.id, code: "UB", nameEn: "Constable (UB)", isActive: true },
+  });
+  const maths = await db.subject.create({ data: { code: "MATHS", nameEn: "Mathematics" } });
+  const pct = await db.topic.create({
+    data: {
+      subjectId: maths.id,
+      slug: "percentage",
+      nameEn: "Percentage",
+      path: "maths/percentage",
+      depth: 1,
+    },
+  });
+  const syllabus = await db.syllabus.create({
+    data: { examPaperId: paper.id, version: 1, status: "PUBLISHED", totalQuestions: 100 },
+  });
+  await db.syllabusSubject.create({
+    data: {
+      syllabusId: syllabus.id,
+      subjectId: maths.id,
+      questionCount: 100,
+      topics: { create: [{ topicId: pct.id }] },
+    },
+  });
+  for (let i = 0; i < 12; i++) {
+    const q = await db.question.create({
+      data: {
+        origin: "GENERATED",
+        status: "PUBLISHED",
+        difficulty: (["EASY", "MEDIUM", "HARD"] as const)[i % 3]!,
+        correctOption: 1,
+        contentHash: `hash-${i}`,
+        publishedAt: new Date(),
+        translations: {
+          create: [
+            {
+              language: "EN",
+              stem: `What is ${i}% of 100?`,
+              options: ["0", String(i), "2", "3"],
+              explanation: "Because.",
+            },
+            { language: "AS", stem: `১০০ৰ ${i}% কিমান?`, options: ["০", String(i), "২", "৩"] },
+          ],
+        },
+        topics: { create: { topicId: pct.id } },
+      },
+    });
+    qids.push(q.id);
+  }
+  Object.assign(ids, { exam: exam.id, paper: paper.id, maths: maths.id, pct: pct.id });
+}
+
+beforeAll(async () => {
+  await runtime.redis.flushdb();
+  await runtime.db.$executeRawUnsafe(
+    "TRUNCATE users, recruitment_bodies, exams, exam_papers, subjects, topics, syllabi, questions, quizzes, content_items, outbox_events RESTART IDENTITY CASCADE",
+  );
+  await seed();
+});
+
+beforeEach(async () => {
+  sentCodes.clear();
+  await runtime.redis.flushdb();
+  await runtime.db.$executeRawUnsafe(
+    "TRUNCATE users, attempts, attempt_answers, user_question_states, quizzes RESTART IDENTITY CASCADE",
+  );
+});
+
+afterAll(async () => {
+  await runtime.close();
+});
+
+function answers(
+  questions: Array<{ id: string; correctOption: number }>,
+  pattern: Array<"right" | "wrong" | "skip" | "guess">,
+) {
+  const now = new Date().toISOString();
+  return questions.map((q, position) => {
+    const kind = pattern[position % pattern.length]!;
+    return {
+      questionId: q.id,
+      position,
+      selectedOption:
+        kind === "skip" ? null : kind === "wrong" ? (q.correctOption + 1) % 4 : q.correctOption,
+      guessed: kind === "guess",
+      timeMs: 20_000,
+      answeredAt: now,
+    };
+  });
+}
+
+function attempt(extra: object, list: ReturnType<typeof answers>) {
+  return {
+    clientAttemptId: crypto.randomUUID(),
+    kind: "PRACTICE",
+    examPaperId: ids.paper,
+    language: "AS",
+    startedAt: new Date().toISOString(),
+    durationMs: 120_000,
+    answers: list,
+    ...extra,
+  };
+}
+
+describe("sessions", () => {
+  it("starts anonymous and refuses requests without a session", async () => {
+    expect((await app("GET", "/v1/me")).status).toBe(401);
+    const token = await anonymous();
+    const me = await json<{ isAnonymous: boolean; profile: unknown }>(
+      "GET",
+      "/v1/me",
+      undefined,
+      token,
+    );
+    expect(me).toMatchObject({ isAnonymous: true, profile: null });
+  });
+
+  it("is still behind the minimum-build gate", async () => {
+    const token = await anonymous();
+    await runtime.db.appRelease.create({
+      data: { build: 20, version: "1.2", minSupportedBuild: 15 },
+    });
+    const res = await runtime.app.request("/v1/me", {
+      headers: { Authorization: `Bearer ${token}`, "X-App-Build": "10" },
+    });
+    expect(res.status).toBe(426);
+    await runtime.db.appRelease.deleteMany();
+  });
+});
+
+describe("onboarding and catalog", () => {
+  it("saves language, goal and the target exam", async () => {
+    const token = await anonymous();
+    const catalog = await json<Array<{ papers: Array<{ id: string; ready: boolean }> }>>(
+      "GET",
+      "/v1/catalog",
+      undefined,
+      token,
+    );
+    expect(catalog[0]!.papers).toEqual([expect.objectContaining({ id: ids.paper, ready: true })]);
+
+    await json(
+      "PUT",
+      "/v1/me/profile",
+      { appLanguage: "AS", dailyGoalQuestions: 20, readingFontScale: 1.2 },
+      token,
+    );
+    await json(
+      "PUT",
+      "/v1/me/target-exams",
+      { papers: [{ examPaperId: ids.paper, isPrimary: true }] },
+      token,
+    );
+    const bad = await app("PUT", "/v1/me/profile", { dailyGoalQuestions: 1 }, token);
+    expect(bad.status).toBe(400);
+
+    const me = await json<{
+      profile: { dailyGoalQuestions: number; readingFontScale: number };
+      targets: unknown[];
+    }>("GET", "/v1/me", undefined, token);
+    expect(me.profile).toMatchObject({ dailyGoalQuestions: 20, readingFontScale: 1.2 });
+    expect(me.targets).toEqual([{ examPaperId: ids.paper, isPrimary: true }]);
+
+    const paper = await json<{
+      syllabus: {
+        subjects: Array<{ topics: Array<{ questions: number; progress: { state: string } }> }>;
+      };
+    }>("GET", `/v1/papers/${ids.paper}`, undefined, token);
+    expect(paper.syllabus.subjects[0]!.topics[0]).toMatchObject({
+      questions: 12,
+      progress: { state: "NOT_STARTED" },
+    });
+  });
+});
+
+describe("practice", () => {
+  it("never repeats a question until everything in scope has been seen", async () => {
+    const token = await anonymous();
+    type Set = {
+      questions: Array<{
+        id: string;
+        correctOption: number;
+        translations: { as: { stem: string } };
+      }>;
+      unseen: number;
+    };
+    const first = await json<Set>(
+      "POST",
+      "/v1/practice",
+      { examPaperId: ids.paper, count: 5 },
+      token,
+    );
+    expect(first.questions).toHaveLength(5);
+    expect(first.unseen).toBe(5);
+    expect(first.questions[0]!.translations.as.stem).toContain("কিমান");
+    await json("POST", "/v1/attempts", attempt({}, answers(first.questions, ["right"])), token);
+
+    const second = await json<Set>(
+      "POST",
+      "/v1/practice",
+      { examPaperId: ids.paper, count: 5 },
+      token,
+    );
+    expect(
+      second.questions.map((q) => q.id).some((id) => first.questions.some((q) => q.id === id)),
+    ).toBe(false);
+    await json("POST", "/v1/attempts", attempt({}, answers(second.questions, ["right"])), token);
+
+    // 10 of 12 seen: 2 new ones first, then the ones seen longest ago.
+    const third = await json<Set>(
+      "POST",
+      "/v1/practice",
+      { examPaperId: ids.paper, count: 5 },
+      token,
+    );
+    expect(third.unseen).toBe(2);
+    expect(third.questions).toHaveLength(5);
+  });
+
+  it("scores an attempt once, however often it is sent, and remembers what it taught", async () => {
+    const token = await anonymous();
+    const set = await json<{
+      questions: Array<{ id: string; correctOption: number; difficulty: string }>;
+    }>("POST", "/v1/practice", { examPaperId: ids.paper, count: 8 }, token);
+    const body = attempt({}, answers(set.questions, ["right", "wrong", "skip", "guess"]));
+    const summary = await json<{
+      correct: number;
+      wrong: number;
+      skipped: number;
+      streak: number;
+      today: { answered: number };
+      points: number;
+    }>("POST", "/v1/attempts", body, token);
+    expect(summary).toMatchObject({
+      correct: 4,
+      wrong: 2,
+      skipped: 2,
+      streak: 1,
+      today: { answered: 6 },
+    });
+    expect(summary.points).toBeGreaterThan(0);
+    const again = await json<{ attemptId: string }>("POST", "/v1/attempts", body, token);
+    expect(await runtime.db.attempt.count()).toBe(1);
+    expect(again).toMatchObject({ correct: 4 });
+
+    // Wrong, skipped and guessed questions come back for revision; confident right ones don't.
+    const revision = await json<{ due: number; mistakes: number; guesses: number }>(
+      "GET",
+      "/v1/revision",
+      undefined,
+      token,
+    );
+    expect(revision).toMatchObject({ due: 0, mistakes: 2, guesses: 2 });
+    const scheduled = await runtime.db.userQuestionState.count({
+      where: { srsDueAt: { not: null } },
+    });
+    expect(scheduled).toBe(6);
+    const mistakes = await json<{ questions: unknown[] }>(
+      "POST",
+      "/v1/revision",
+      { source: "mistakes" },
+      token,
+    );
+    expect(mistakes.questions).toHaveLength(2);
+
+    const progress = await runtime.db.userTopicProgress.findFirstOrThrow();
+    expect(progress).toMatchObject({ answered: 6, correct: 4, uniqueSeen: 8 });
+  });
+
+  it("rejects attempts with unknown or repeated questions", async () => {
+    const token = await anonymous();
+    const base = answers([{ id: qids[0]!, correctOption: 1 }], ["right"]);
+    const twice = await app(
+      "POST",
+      "/v1/attempts",
+      attempt({}, [...base, { ...base[0]!, position: 1 }]),
+      token,
+    );
+    expect(twice.status).toBe(422);
+    const unknown = await app(
+      "POST",
+      "/v1/attempts",
+      attempt({}, [{ ...base[0]!, questionId: crypto.randomUUID() }]),
+      token,
+    );
+    expect(unknown.status).toBe(422);
+  });
+
+  it("bookmarks, notes and reports", async () => {
+    const token = await anonymous();
+    const state = await json(
+      "PUT",
+      `/v1/questions/${qids[0]}/state`,
+      { bookmarked: true, note: "tricky" },
+      token,
+    );
+    expect(state).toEqual({ bookmarked: true, note: "tricky", mastered: false });
+    const bookmarks = await json<{
+      questions: Array<{ id: string; bookmarked: boolean; note: string }>;
+    }>("POST", "/v1/revision", { source: "bookmarks" }, token);
+    expect(bookmarks.questions).toEqual([
+      expect.objectContaining({ id: qids[0], bookmarked: true, note: "tricky" }),
+    ]);
+
+    const report = { reason: "WRONG_ANSWER", language: "AS", note: "key looks wrong" };
+    const first = await json<{ id: string }>(
+      "POST",
+      `/v1/questions/${qids[0]}/report`,
+      report,
+      token,
+      201,
+    );
+    const second = await json<{ id: string }>(
+      "POST",
+      `/v1/questions/${qids[0]}/report`,
+      report,
+      token,
+    );
+    expect(second.id).toBe(first.id);
+  });
+});
+
+describe("daily quiz and home", () => {
+  it("serves today's quiz, accepts only its questions, and shows it done on home", async () => {
+    const now = Date.now();
+    const quiz = await runtime.db.quiz.create({
+      data: {
+        kind: "DAILY",
+        status: "PUBLISHED",
+        examPaperId: ids.paper,
+        questionCount: 3,
+        availableFrom: new Date(now - 3_600_000),
+        availableUntil: new Date(now + 3_600_000),
+        questions: {
+          create: qids.slice(0, 3).map((questionId, position) => ({ questionId, position })),
+        },
+      },
+    });
+    const token = await anonymous();
+    await json(
+      "PUT",
+      "/v1/me/target-exams",
+      { papers: [{ examPaperId: ids.paper, isPrimary: true }] },
+      token,
+    );
+
+    const daily = await json<{
+      questions: Array<{ id: string; correctOption: number }>;
+      done: unknown;
+    }>("GET", `/v1/daily-quiz?paperId=${ids.paper}`, undefined, token);
+    expect(daily.questions.map((q) => q.id)).toEqual(qids.slice(0, 3));
+    expect(daily.done).toBeNull();
+
+    const outside = answers([{ id: qids[5]!, correctOption: 1 }], ["right"]);
+    expect(
+      (
+        await app(
+          "POST",
+          "/v1/attempts",
+          attempt({ kind: "QUIZ", quizId: quiz.id }, outside),
+          token,
+        )
+      ).status,
+    ).toBe(422);
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt({ kind: "QUIZ", quizId: quiz.id }, answers(daily.questions, ["right"])),
+      token,
+    );
+
+    const home = await json<{
+      dailyQuiz: { done: boolean };
+      today: { answered: number; goal: number };
+      streak: { current: number };
+      paper: { id: string };
+    }>("GET", "/v1/home", undefined, token);
+    expect(home).toMatchObject({
+      dailyQuiz: { done: true },
+      today: { answered: 3, goal: 30 },
+      streak: { current: 1 },
+      paper: { id: ids.paper },
+    });
+  });
+});
+
+describe("signing in keeps what was done anonymously", () => {
+  async function verifyPhone(token: string, phoneNumber: string) {
+    await json("POST", "/api/auth/phone-number/send-otp", { phoneNumber }, token);
+    const res = await app(
+      "POST",
+      "/api/auth/phone-number/verify",
+      { phoneNumber, code: sentCodes.get(phoneNumber) },
+      token,
+    );
+    expect(res.status).toBe(200);
+    return res.headers.get("set-auth-token")!;
+  }
+
+  it("moves progress to a new phone account and removes the anonymous one", async () => {
+    const token = await anonymous();
+    await json("PUT", "/v1/me/profile", { dailyGoalQuestions: 40 }, token);
+    await json(
+      "PUT",
+      "/v1/me/target-exams",
+      { papers: [{ examPaperId: ids.paper, isPrimary: true }] },
+      token,
+    );
+    const set = await json<{ questions: Array<{ id: string; correctOption: number }> }>(
+      "POST",
+      "/v1/practice",
+      { examPaperId: ids.paper, count: 5 },
+      token,
+    );
+    await json("POST", "/v1/attempts", attempt({}, answers(set.questions, ["wrong"])), token);
+    const anonymousId = (await json<{ id: string }>("GET", "/v1/me", undefined, token)).id;
+
+    const signedIn = await verifyPhone(token, "+919876543210");
+    const me = await json<{
+      id: string;
+      isAnonymous: boolean;
+      phoneNumber: string;
+      profile: { dailyGoalQuestions: number };
+      targets: unknown[];
+    }>("GET", "/v1/me", undefined, signedIn);
+    expect(me).toMatchObject({
+      isAnonymous: false,
+      phoneNumber: "+919876543210",
+      profile: { dailyGoalQuestions: 40 },
+    });
+    expect(me.targets).toHaveLength(1);
+    expect(me.id).not.toBe(anonymousId);
+    expect(await runtime.db.user.count({ where: { id: anonymousId } })).toBe(0);
+    expect(await runtime.db.attempt.count({ where: { userId: me.id } })).toBe(1);
+    expect(await runtime.db.userQuestionState.count({ where: { userId: me.id } })).toBe(5);
+    const revision = await json<{ mistakes: number }>("GET", "/v1/revision", undefined, signedIn);
+    expect(revision.mistakes).toBe(5);
+  });
+
+  it("merges into an existing account: the account's settings win, memories combine", async () => {
+    // First install: signs in, sets a goal, answers a question correctly.
+    const first = await anonymous();
+    const account = await verifyPhone(first, "+919812345678");
+    await json("PUT", "/v1/me/profile", { dailyGoalQuestions: 60 }, account);
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt({}, answers([{ id: qids[0]!, correctOption: 1 }], ["right"])),
+      account,
+    );
+
+    // New phone: anonymous practice on the same question (wrong) and another one.
+    const second = await anonymous();
+    await json("PUT", "/v1/me/profile", { dailyGoalQuestions: 10 }, second);
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt(
+        {},
+        answers(
+          [
+            { id: qids[0]!, correctOption: 1 },
+            { id: qids[1]!, correctOption: 1 },
+          ],
+          ["wrong"],
+        ),
+      ),
+      second,
+    );
+    const back = await verifyPhone(second, "+919812345678");
+
+    const me = await json<{
+      profile: { dailyGoalQuestions: number };
+      stats: { totalAnswered: number };
+    }>("GET", "/v1/me", undefined, back);
+    expect(me.profile.dailyGoalQuestions).toBe(60);
+    expect(me.stats.totalAnswered).toBe(3);
+    const state = await runtime.db.userQuestionState.findMany({ orderBy: { lastSeenAt: "asc" } });
+    expect(state).toHaveLength(2);
+    const shared = state.find((s) => s.questionId === qids[0])!;
+    expect(shared).toMatchObject({
+      seenCount: 2,
+      correctCount: 1,
+      wrongCount: 1,
+      lastCorrect: false,
+    });
+  });
+});

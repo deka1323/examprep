@@ -19,6 +19,9 @@ export interface AppDeps {
   /** Staff-only admin API, mounted at /admin/v1 (absent in unit tests that don't need it). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   admin?: Hono<any>;
+  /** The app's API (students), mounted under /v1 behind the minimum-build gate. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
+  student?: Hono<any>;
 }
 
 type Variables = { requestId: string };
@@ -111,6 +114,7 @@ export function createApp(deps: AppDeps) {
   });
 
   v1.get("/meta", async (c) => c.json({ minSupportedBuild: await deps.minSupportedBuild() }));
+  if (deps.student) v1.route("/", deps.student);
 
   app.route("/v1", v1);
 

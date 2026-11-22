@@ -2,6 +2,7 @@ import { createDatabase } from "@examprep/db";
 
 import { createAdminRouter } from "./admin/routes.ts";
 import { createApp } from "./app.ts";
+import { createStudentRouter } from "./student/routes.ts";
 import { consoleOtpSender, createAuth, disabledOtpSender, type OtpSender } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { createLogger } from "./logger.ts";
@@ -42,6 +43,7 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
     },
     minSupportedBuild: cachedMinSupportedBuild(db),
     admin: createAdminRouter({ db, auth }),
+    student: createStudentRouter({ db, auth }),
   });
 
   async function close() {

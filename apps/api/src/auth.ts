@@ -2,10 +2,11 @@ import type { Database } from "@examprep/db";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { APIError } from "better-auth/api";
-import { admin, phoneNumber, twoFactor } from "better-auth/plugins";
+import { admin, anonymous, bearer, phoneNumber, twoFactor } from "better-auth/plugins";
 
 import type { Env } from "./env.ts";
 import type { Logger } from "./logger.ts";
+import { mergeStudent } from "./student/merge.ts";
 import { authStorage, type Redis } from "./redis.ts";
 
 /** Indian mobile numbers in E.164 form: +91 followed by 10 digits starting 6–9. */
@@ -39,7 +40,9 @@ interface AuthDeps {
 }
 
 /**
- * Students: phone OTP (WhatsApp first, SMS fallback; provider added with the student app).
+ * Students start anonymous on first launch (the first quiz comes before any sign-up) and verify a
+ * phone number (OTP: WhatsApp first, SMS fallback) when something needs an account; their
+ * progress then moves to that account. The app sends its session as a bearer token.
  * Staff: email + password, created by the seed or by an owner, never by public sign-up; 2FA.
  */
 export function createAuth({ env, db, redis, otp }: AuthDeps) {
@@ -82,6 +85,9 @@ export function createAuth({ env, db, redis, otp }: AuthDeps) {
         "/sign-in/email": { window: 60, max: 5 },
         "/phone-number/send-otp": { window: 60, max: 3 },
         "/phone-number/verify": { window: 60, max: 5 },
+        // Per IP, and Indian mobile networks put many phones behind one address (CGNAT), so
+        // this only stops scripted floods.
+        "/sign-in/anonymous": { window: 60, max: 30 },
         "/two-factor/verify-totp": { window: 60, max: 5 },
       },
     },
@@ -98,6 +104,14 @@ export function createAuth({ env, db, redis, otp }: AuthDeps) {
           getTempName: () => "Aspirant",
         },
       }),
+      anonymous({
+        emailDomainName: "anonymous.invalid",
+        generateName: () => "Aspirant",
+        onLinkAccount: ({ anonymousUser, newUser }) =>
+          mergeStudent(db, anonymousUser.user.id, newUser.user.id),
+      }),
+      // The Android app keeps its session token in secure storage and sends it as a header.
+      bearer(),
       twoFactor({ issuer: "Examprep" }),
       // Built-in roles: "admin" (staff owner) and "user". Finer staff permissions come from Foundry.
       admin({ defaultRole: "user", adminRoles: ["admin"] }),
