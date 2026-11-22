@@ -72,18 +72,29 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
 }
 
 const field =
-  "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm placeholder:text-text-muted";
+  "rounded-lg border border-border bg-surface px-3 py-2 text-sm placeholder:text-text-muted";
+
+/** Full width unless the caller sets a width (both classes would clash in the stylesheet). */
+const width = (className?: string) =>
+  className && /(^|\s)(w-|min-w-|max-w-|flex-1)/.test(className) ? "" : "w-full";
 
 export function Input(props: ComponentProps<"input">) {
-  return <input {...props} className={cx(field, "h-9", props.className)} />;
+  return <input {...props} className={cx(field, width(props.className), "h-9", props.className)} />;
 }
 
 export function Textarea(props: ComponentProps<"textarea">) {
-  return <textarea {...props} className={cx(field, "min-h-20", props.className)} />;
+  return (
+    <textarea
+      {...props}
+      className={cx(field, width(props.className), "min-h-20", props.className)}
+    />
+  );
 }
 
 export function Select(props: ComponentProps<"select">) {
-  return <select {...props} className={cx(field, "h-9", props.className)} />;
+  return (
+    <select {...props} className={cx(field, width(props.className), "h-9", props.className)} />
+  );
 }
 
 export function Label({ children, hint }: { children: ReactNode; hint?: string }) {

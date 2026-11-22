@@ -7,7 +7,10 @@ from typing import Any
 from prefect import flow, get_run_logger
 
 from . import db
+from .calibration import calibrate
 from .config import get_settings, make_storage
+from .current_affairs import assemble_daily_quiz, questions_from_fresh_facts
+from .encouragement import write_encouragement
 from .facts import extract_facts
 from .fetch import Fetcher
 from .generation import Spend, generate_for_target
@@ -92,3 +95,40 @@ def watch_sources_flow(trigger: str = "schedule") -> str:
         }
 
     return run_recorded(settings, "watch-sources", trigger, {}, work)
+
+
+@flow(name="calibrate-questions", log_prints=True)
+def calibrate_flow(trigger: str = "schedule") -> str:
+    """Nightly: question statistics from real answers, difficulty calibration, and suspension of
+    questions that look wrong (statistics or student reports). No model calls."""
+    settings = get_settings()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        return calibrate(conn, settings).as_json()
+
+    return run_recorded(settings, "calibrate-questions", trigger, {}, work)
+
+
+@flow(name="current-affairs", log_prints=True)
+def current_affairs_flow(trigger: str = "schedule") -> str:
+    """Morning: questions from this week's verified current-affairs facts (as drafts), then
+    today's current-affairs quiz from recently approved questions."""
+    settings = get_settings()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        stats = questions_from_fresh_facts(conn, llm, settings, run_id=run_id, spend=spend)
+        stats.quiz = assemble_daily_quiz(conn)
+        return stats.as_json()
+
+    return run_recorded(settings, "current-affairs", trigger, {}, work)
+
+
+@flow(name="write-encouragement", log_prints=True)
+def encouragement_flow(trigger: str = "schedule") -> str:
+    """Weekly: new tips, motivation and reminders (Assamese + English) for review."""
+    settings = get_settings()
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        return write_encouragement(conn, llm, settings, spend=spend).as_json()
+
+    return run_recorded(settings, "write-encouragement", trigger, {}, work)

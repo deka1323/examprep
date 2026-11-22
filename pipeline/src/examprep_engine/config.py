@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     #: Documents read by the model per run (notices and fact sources together).
     max_documents_per_run: int = Field(default=20, ge=0, le=200)
 
+    #: Calibration: answers a question needs before its difficulty is re-labelled from real
+    #: results, and before its statistics can suspend it.
+    calibration_min_attempts: int = Field(default=30, ge=5)
+    #: Suspend when strong students miss a question more often than weak ones (point-biserial
+    #: correlation below this): the classic sign of a wrong answer key.
+    suspend_point_biserial: float = -0.1
+    #: Suspend when this many students have open reports on a question.
+    suspend_open_reports: int = Field(default=3, ge=1)
+
     #: Scheduled runs (production). Off by default so a qa or development engine never spends
     #: money on its own; the jobs can still be started by hand from Prefect or the CLI.
     engine_schedules: bool = False
@@ -52,6 +61,9 @@ class Settings(BaseSettings):
     #: heavy job, so it runs in the night window agreed for the shared server (docs/PLAN.md §5).
     watch_sources_cron: str = "0 6,12,18 * * *"
     fill_gaps_cron: str = "15 1 * * *"
+    calibrate_cron: str = "30 0 * * *"
+    current_affairs_cron: str = "0 7 * * *"
+    encouragement_cron: str = "30 5 * * 0"
     schedule_timezone: str = "Asia/Kolkata"
 
 

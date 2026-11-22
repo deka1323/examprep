@@ -4,11 +4,13 @@ import { z } from "zod";
 
 import type { Auth } from "../auth.ts";
 import { audit } from "./audit.ts";
+import { registerContent } from "./content.ts";
 import type { AdminEnv } from "./context.ts";
 import { registerFacts } from "./facts.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
 import { promoteDraft, PromoteError } from "./promote.ts";
 import { registerProposals } from "./proposals.ts";
+import { registerQuestions } from "./questions.ts";
 import { registerSources } from "./sources.ts";
 
 interface AdminDeps {
@@ -46,19 +48,21 @@ export function createAdminRouter({ db, auth }: AdminDeps) {
   // ---- Dashboard ------------------------------------------------------------------------------
   app.get("/overview", async (c) => {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const [questions, drafts, openReports, runs, exams, topics, cost] = await Promise.all([
-      db.question.groupBy({ by: ["status"], _count: true }),
-      db.questionDraft.groupBy({ by: ["status"], _count: true }),
-      db.questionReport.count({ where: { status: "OPEN" } }),
-      db.pipelineRun.groupBy({
-        by: ["status"],
-        _count: true,
-        where: { createdAt: { gte: since } },
-      }),
-      db.exam.count({ where: { isActive: true } }),
-      db.topic.count({ where: { isActive: true } }),
-      db.llmUsage.aggregate({ _sum: { costUsd: true }, where: { createdAt: { gte: since } } }),
-    ]);
+    const [questions, drafts, openReports, runs, exams, topics, cost, contentDrafts] =
+      await Promise.all([
+        db.question.groupBy({ by: ["status"], _count: true }),
+        db.questionDraft.groupBy({ by: ["status"], _count: true }),
+        db.questionReport.count({ where: { status: "OPEN" } }),
+        db.pipelineRun.groupBy({
+          by: ["status"],
+          _count: true,
+          where: { createdAt: { gte: since } },
+        }),
+        db.exam.count({ where: { isActive: true } }),
+        db.topic.count({ where: { isActive: true } }),
+        db.llmUsage.aggregate({ _sum: { costUsd: true }, where: { createdAt: { gte: since } } }),
+        db.contentItem.count({ where: { status: "DRAFT" } }),
+      ]);
     const tally = (rows: Array<{ status: string; _count: number }>) =>
       Object.fromEntries(rows.map((row) => [row.status, row._count]));
     return c.json({
@@ -69,6 +73,7 @@ export function createAdminRouter({ db, auth }: AdminDeps) {
       llmCostUsd24h: Number(cost._sum.costUsd ?? 0),
       activeExams: exams,
       activeTopics: topics,
+      contentDrafts,
     });
   });
 
@@ -476,6 +481,8 @@ export function createAdminRouter({ db, auth }: AdminDeps) {
   registerSources(app, { db });
   registerProposals(app, { db });
   registerFacts(app, { db });
+  registerQuestions(app, { db });
+  registerContent(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------
   app.get("/pipeline-runs", async (c) => {

@@ -41,6 +41,33 @@ Every run is recorded in `pipeline_runs` and every model call in `llm_usage`, wi
 
 Documents are content treated as data: the prompts tell the model never to follow instructions found in them, and the output can only ever become a proposal or an unverified fact.
 
+## Quality loop and daily content
+
+- **Calibration (nightly).** From real answers it builds per-question statistics: share correct, how often each option is picked, and how getting it right relates to a student's overall accuracy.
+  - Once a question has enough answers, its difficulty is re-labelled from what students actually do.
+  - A question is **suspended** (out of circulation at once) when stronger students miss it more often than weaker ones, the classic sign of a wrong key, or when several students report it.
+  - It then waits in the admin's _Questions → Flagged_ to be fixed and republished, republished unchanged, or retired. Every suspension is audited.
+- **Current affairs (every morning).**
+  - Facts verified in the last week that no question uses yet become new drafts, which expire after six months.
+  - Today's current-affairs quiz is assembled from recently approved questions that no earlier quiz used.
+- **Tips & reminders (weekly).** Fresh tips, motivation, reminders, study hacks and exam strategies, in Assamese and English.
+  - Each is tagged with the situations it suits: exam near, streak lost, festival days…
+  - All are drafts until approved in the admin's _Tips & reminders_.
+  - Reminders fit a push notification (120 characters).
+
+## Jobs
+
+| Job                   | When (IST, live only) | What it does                                                        |
+| --------------------- | --------------------- | ------------------------------------------------------------------- |
+| `watch-sources`       | 06:00, 12:00, 18:00   | New notices → exam-date proposals; trusted texts → unverified facts |
+| `current-affairs`     | 07:00                 | Questions from fresh current-affairs facts; today's quiz            |
+| `calibrate-questions` | 00:30                 | Statistics, difficulty, suspensions (no model calls)                |
+| `fill-gaps`           | 01:15                 | Questions for the generation targets furthest below their count     |
+| `write-encouragement` | Sunday 05:30          | New tips, motivation and reminders for review                       |
+| `generate-for-target` | by hand               | Questions for one target                                            |
+
+In production the engine container serves these as Prefect deployments. Schedules are active only with `ENGINE_SCHEDULES=true` (live); everything can be started by hand from the Prefect dashboard.
+
 ## Running it
 
 Requires Python 3.13 via [uv](https://docs.astral.sh/uv/), the local database (`pnpm services:up` and `pnpm db:deploy` at the repository root), and Claude API credentials (`ANTHROPIC_API_KEY`, or a profile from `ant auth login`).
@@ -49,6 +76,12 @@ Requires Python 3.13 via [uv](https://docs.astral.sh/uv/), the local database (`
 cd pipeline
 uv sync
 cp .env.example .env
+```
+
+Each job also runs from the command line, recorded like a scheduled run:
+
+```bash
+uv run examprep-engine watch-sources
 ```
 
 ```bash
@@ -60,10 +93,16 @@ uv run examprep-engine generate --target <generation_targets.id> --count 10
 ```
 
 ```bash
-uv run examprep-engine watch-sources
+uv run examprep-engine calibrate
 ```
 
-The same entry points are Prefect flows (`examprep_engine.flows`): `watch-sources` and `fill-gaps` are the scheduled jobs, and `generate-for-target` can be triggered by hand. Scheduling them on a Prefect server comes with the production deployment of the engine.
+```bash
+uv run examprep-engine current-affairs
+```
+
+```bash
+uv run examprep-engine write-encouragement
+```
 
 ## Development
 
@@ -83,11 +122,20 @@ The tests use a scripted fake in place of Claude, so they never call the API or 
 
 ## Settings
 
-| Variable                             | Default           | Meaning                                |
-| ------------------------------------ | ----------------- | -------------------------------------- |
-| `DATABASE_URL`                       | (required)        | Postgres, the same database as the API |
-| `MODEL`                              | `claude-opus-5-5` | Model for generation and checks        |
-| `GENERATION_EFFORT` / `CHECK_EFFORT` | `high` / `medium` | Effort per call type                   |
-| `BATCH_SIZE`                         | `5`               | Questions per generation call          |
-| `RUN_BUDGET_USD`                     | `5.0`             | Spend limit per run                    |
-| `SANDBOX_TIMEOUT_S`                  | `3.0`             | Time limit for verification programs   |
+| Variable                                                               | Default           | Meaning                                                            |
+| ---------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------ |
+| `DATABASE_URL`                                                         | (required)        | Postgres, the same database as the API                             |
+| `MODEL`                                                                | `claude-opus-5-5` | Model for generation and checks                                    |
+| `GENERATION_EFFORT` / `CHECK_EFFORT`                                   | `high` / `medium` | Effort per call type                                               |
+| `BATCH_SIZE`                                                           | `5`               | Questions per generation call                                      |
+| `RUN_BUDGET_USD`                                                       | `5.0`             | Spend limit per run                                                |
+| `SANDBOX_TIMEOUT_S`                                                    | `3.0`             | Time limit for verification programs                               |
+| `STORAGE_BACKEND`                                                      | `local`           | `local` (folder `pipeline/.data`) or `s3` (Cloudflare R2)          |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` |                   | R2 settings when `STORAGE_BACKEND=s3`                              |
+| `MAX_NEW_LINKS_PER_SOURCE`                                             | `5`               | New linked documents fetched per source per run                    |
+| `MAX_DOCUMENTS_PER_RUN`                                                | `20`              | Documents read by the model per run                                |
+| `CALIBRATION_MIN_ATTEMPTS`                                             | `30`              | Answers before difficulty is re-labelled or statistics can suspend |
+| `SUSPEND_POINT_BISERIAL`                                               | `-0.1`            | Suspend below this strong-vs-weak correlation                      |
+| `SUSPEND_OPEN_REPORTS`                                                 | `3`               | Suspend at this many open student reports                          |
+| `ENGINE_SCHEDULES`                                                     | `false`           | Activate the cron schedules (live only)                            |
+| `WATCH_SOURCES_CRON` … `ENCOURAGEMENT_CRON`                            | see Jobs          | Schedules, in `SCHEDULE_TIMEZONE` (`Asia/Kolkata`)                 |

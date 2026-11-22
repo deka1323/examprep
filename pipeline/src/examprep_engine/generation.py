@@ -13,6 +13,7 @@ confidence score; nothing is published without a reviewer (the API promotes appr
 
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -190,6 +191,11 @@ def to_payload(question: GeneratedQuestion, target: db.Target) -> dict[str, Any]
     }
     if question.fact_ids:
         payload["factIds"] = question.fact_ids
+    if target.subject_code == "CURRENT_AFFAIRS":
+        # Current affairs go stale: served for six months, then out of circulation on their own.
+        payload["validUntil"] = (
+            (datetime.now(UTC) + timedelta(days=183)).replace(microsecond=0).isoformat()
+        )
     return payload
 
 
@@ -205,10 +211,13 @@ def generate_for_target(
     target: db.Target,
     count: int,
     spend: Spend,
+    facts: list[db.Fact] | None = None,
 ) -> GenerationStats:
+    """`facts` restricts a fact-grounded target to those facts (e.g. only this week's news)."""
     stats = GenerationStats()
     fact_grounded = target.subject_code in FACT_GROUNDED_SUBJECTS
-    facts = db.verified_facts(conn, target.topic_id) if fact_grounded else []
+    if facts is None:
+        facts = db.verified_facts(conn, target.topic_id) if fact_grounded else []
     if fact_grounded and not facts:
         stats.reasons["no_verified_facts"] = 1
         return stats

@@ -29,6 +29,7 @@ export interface Overview {
   llmCostUsd24h: number;
   activeExams: number;
   activeTopics: number;
+  contentDrafts: number;
 }
 
 export interface Paper {
@@ -177,4 +178,49 @@ export interface Fact {
   createdAt: string;
   topic: { path: string };
   sourceDocument: { title: string | null; url: string } | null;
+}
+
+export interface QuestionStatsRow {
+  attempts: number;
+  correct: number;
+  skipped: number;
+  avgTimeMs: number | null;
+  pValue: number | null;
+  pointBiserial: number | null;
+  optionPicks: number[] | null;
+  openReports: number;
+}
+
+export interface QuestionRow {
+  id: string;
+  number: number;
+  status: "PUBLISHED" | "SUSPENDED" | "RETIRED" | "IN_REVIEW";
+  origin: string;
+  difficulty: string;
+  version: number;
+  suspendedReason: string | null;
+  calibratedAt: string | null;
+  stats: QuestionStatsRow | null;
+  reports: Array<{
+    id: string;
+    reason: string;
+    note: string | null;
+    language: string;
+    createdAt: string;
+  }>;
+  payload: import("@examprep/shared").QuestionDraftPayload;
+}
+
+export type ContentKind = "TIP" | "MOTIVATION" | "REMINDER" | "STUDY_HACK" | "EXAM_STRATEGY";
+
+export interface ContentItem {
+  id: string;
+  kind: ContentKind;
+  language: "AS" | "EN";
+  title: string | null;
+  body: string;
+  tags: string[];
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  isGenerated: boolean;
+  createdAt: string;
 }

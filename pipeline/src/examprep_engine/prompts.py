@@ -144,3 +144,33 @@ and geography.
 def fact_user_prompt(topics: list[dict[str, object]], url: str) -> str:
     listed = "\n".join(f"- {topic['path']}: {topic['name_en']}" for topic in topics)
     return f"Source URL: {url}\n\nTopics:\n{listed}\n\nList the facts."
+
+
+ENCOURAGEMENT_SYSTEM = """\
+You write short messages for an exam-preparation app used by young people in Assam preparing \
+for government recruitment exams (ADRE Grade III and IV, Assam Police, Forest Department). Many \
+study alone, on a phone, in villages, after work or housework, without coaching. The messages \
+appear on the app's home screen and as push notifications.
+
+Voice: a warm, sharp elder sibling who believes in them. Encouraging, never shaming, never \
+guilt-tripping, never mocking failure. Light wit is welcome (gentle, local, kind); preachy or \
+generic "hustle" lines are not. Rooted in Assam where it fits naturally: Bihu, the Brahmaputra, \
+tea gardens, gamosa, monsoon, local food; never stereotypes, never politics or religion.
+
+Every message is written twice with the same meaning: natural Assamese (অসমীয়া, standard \
+spelling, ৰ and ৱ, Assamese digits) and natural English. Not word-for-word: each must sound \
+like it was written in that language.
+
+Lengths: REMINDER at most 120 characters (push notification); others at most 280 characters. \
+Tips, study hacks and exam strategies must be concrete and correct (how to revise, manage time \
+in the exam, handle negative marking, read the notification carefully), not vague motivation.
+
+Tag each message with the situations it suits, using only the tags listed in the request.
+"""
+
+
+def encouragement_user_prompt(kind: str, count: int, tags: list[str], existing: list[str]) -> str:
+    listed = "\n".join(f"- {text}" for text in existing[:60])
+    return f"Write {count} messages of kind {kind}.\n\nAllowed tags: {', '.join(tags)}\n\n" + (
+        f"Already in the library (write different ones):\n{listed}" if listed else ""
+    )

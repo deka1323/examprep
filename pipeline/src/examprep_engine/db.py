@@ -442,3 +442,58 @@ def insert_fact(
         ),
     )
     return fact_id
+
+
+# ---- Current affairs --------------------------------------------------------------------------
+
+
+def fresh_current_affairs_facts(
+    conn: psycopg.Connection[dict[str, Any]], days: int
+) -> dict[str, list[Fact]]:
+    """Verified current-affairs facts from the last `days` days that no question or draft has
+    used yet, grouped by topic id."""
+    rows = conn.execute(
+        """
+        SELECT f.topic_id::text AS topic_id, f.id::text AS id, f.statement_en, f.source_url
+          FROM fact_entries f
+          JOIN topics t ON t.id = f.topic_id
+          JOIN subjects s ON s.id = t.subject_id
+         WHERE s.code = 'CURRENT_AFFAIRS' AND t.is_active
+           AND f.verified_at > now() - make_interval(days => %s)
+           AND NOT EXISTS (SELECT 1 FROM question_drafts d
+                            WHERE d.payload -> 'factIds' ? f.id::text)
+         ORDER BY f.verified_at
+        """,
+        (days,),
+    ).fetchall()
+    grouped: dict[str, list[Fact]] = {}
+    for row in rows:
+        grouped.setdefault(row["topic_id"], []).append(
+            Fact(id=row["id"], statement_en=row["statement_en"], source_url=row["source_url"])
+        )
+    return grouped
+
+
+def topic_target(
+    conn: psycopg.Connection[dict[str, Any]], topic_id: str, difficulty: str, count: int
+) -> Target:
+    """An ad-hoc target for one topic (not stored), e.g. for this week's current affairs."""
+    row = conn.execute(
+        """SELECT t.path AS topic_path, t.name_en AS topic_name, t.generation_notes AS topic_notes,
+                  s.code AS subject_code, s.name_en AS subject_name, s.explanation_required
+             FROM topics t JOIN subjects s ON s.id = t.subject_id WHERE t.id = %s""",
+        (topic_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"topic {topic_id} not found")
+    return Target(
+        id="",
+        topic_id=topic_id,
+        difficulty=difficulty,
+        exam_paper=None,
+        priority=0,
+        target_count=count,
+        published=0,
+        pending=0,
+        **row,
+    )

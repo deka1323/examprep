@@ -7,8 +7,10 @@ import {
   ClipboardCheck,
   Cpu,
   GraduationCap,
+  FileQuestion,
   LayoutDashboard,
   Library,
+  MessageSquareHeart,
   LogOut,
   Network,
   Radar,
@@ -26,9 +28,11 @@ import { ThemeSwitch } from "./theme-switch";
 
 const nav = [
   { href: "/", label: "Overview", Icon: LayoutDashboard },
-  { href: "/review", label: "Review queue", Icon: ClipboardCheck, badge: true },
+  { href: "/review", label: "Review queue", Icon: ClipboardCheck, badge: "review" },
+  { href: "/questions", label: "Questions", Icon: FileQuestion, badge: "flagged" },
   { href: "/proposals", label: "Exam date updates", Icon: CalendarClock },
   { href: "/facts", label: "Fact base", Icon: Library },
+  { href: "/content", label: "Tips & reminders", Icon: MessageSquareHeart, badge: "content" },
   { href: "/exams", label: "Exams", Icon: GraduationCap },
   { href: "/topics", label: "Subjects & topics", Icon: Network },
   { href: "/targets", label: "Generation targets", Icon: Target },
@@ -72,7 +76,12 @@ export function Shell({ children }: { children: ReactNode }) {
     );
   }
 
-  const waiting = overview.data?.drafts.NEEDS_REVIEW ?? 0;
+  // Work waiting for staff, shown as badges in the navigation.
+  const badges: Record<string, number> = {
+    review: overview.data?.drafts.NEEDS_REVIEW ?? 0,
+    flagged: overview.data?.questions.SUSPENDED ?? 0,
+    content: overview.data?.contentDrafts ?? 0,
+  };
 
   return (
     <div className="flex min-h-dvh">
@@ -96,9 +105,11 @@ export function Shell({ children }: { children: ReactNode }) {
               >
                 <Icon size={17} aria-hidden />
                 {label}
-                {"badge" in item && waiting > 0 ? (
-                  <span className="ml-auto rounded-full bg-accent px-2 text-xs font-semibold text-on-accent">
-                    {waiting}
+                {"badge" in item && badges[item.badge] ? (
+                  <span
+                    className={`ml-auto rounded-full px-2 text-xs font-semibold ${item.badge === "flagged" ? "bg-wrong text-surface" : "bg-accent text-on-accent"}`}
+                  >
+                    {badges[item.badge]}
                   </span>
                 ) : null}
               </Link>

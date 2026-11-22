@@ -40,7 +40,9 @@ def conn(database_url: str):
         connection.execute(
             "TRUNCATE subjects, topics, generation_targets, questions, question_drafts, "
             "pipeline_runs, llm_usage, fact_entries, sources, source_documents, change_proposals, "
-            "recruitment_bodies, exams, exam_papers, exam_cycles, exam_events RESTART IDENTITY CASCADE"
+            "recruitment_bodies, exams, exam_papers, exam_cycles, exam_events, users, attempts, "
+            "attempt_answers, quizzes, quiz_questions, content_items, question_reports, "
+            "question_stats, outbox_events, audit_logs RESTART IDENTITY CASCADE"
         )
         connection.commit()
         yield connection

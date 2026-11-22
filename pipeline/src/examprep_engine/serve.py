@@ -16,7 +16,14 @@ from prefect.deployments.runner import RunnerDeployment
 from prefect.schedules import Cron
 
 from .config import get_settings
-from .flows import fill_gaps_flow, generate_for_target_flow, watch_sources_flow
+from .flows import (
+    calibrate_flow,
+    current_affairs_flow,
+    encouragement_flow,
+    fill_gaps_flow,
+    generate_for_target_flow,
+    watch_sources_flow,
+)
 
 
 def _deployment(made: Any) -> RunnerDeployment:
@@ -50,6 +57,21 @@ def main() -> None:
                 parameters={"trigger": "schedule"},
             )
         ),
+        *[
+            _deployment(
+                made.to_deployment(
+                    name="scheduled",
+                    schedules=[Cron(cron, timezone=zone, active=active)],
+                    concurrency_limit=1,
+                    parameters={"trigger": "schedule"},
+                )
+            )
+            for made, cron in (
+                (calibrate_flow, settings.calibrate_cron),
+                (current_affairs_flow, settings.current_affairs_cron),
+                (encouragement_flow, settings.encouragement_cron),
+            )
+        ],
         _deployment(
             generate_for_target_flow.to_deployment(
                 name="manual", concurrency_limit=1, parameters={"trigger": "prefect-ui"}

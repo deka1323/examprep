@@ -19,6 +19,35 @@ export function contentHash(payload: QuestionDraftPayload): string {
     .digest("hex");
 }
 
+/** Question translations to store, from a contract payload (Assamese marked machine-written). */
+export function translationRows(payload: QuestionDraftPayload, reviewedAt: Date) {
+  return Object.entries(payload.translations).flatMap(([lang, t]) =>
+    t
+      ? [
+          {
+            language: lang === "as" ? ("AS" as const) : ("EN" as const),
+            stem: t.stem,
+            options: t.options,
+            explanation: t.explanation ?? null,
+            optionRationales: t.optionRationales ?? undefined,
+            isMachineTranslated: lang === "as",
+            reviewedAt,
+          },
+        ]
+      : [],
+  );
+}
+
+/** Resolves topic paths to ids; lists any path that does not exist. */
+export async function topicIds(db: Database, paths: string[]) {
+  const topics = await db.topic.findMany({
+    where: { path: { in: paths } },
+    select: { id: true, path: true },
+  });
+  const byPath = new Map(topics.map((topic) => [topic.path, topic.id]));
+  return { byPath, missing: paths.filter((path) => !byPath.has(path)) };
+}
+
 export class PromoteError extends Error {
   constructor(
     readonly code:
@@ -57,12 +86,7 @@ export async function promoteDraft(
   }
   const payload = parsed.data;
 
-  const topics = await db.topic.findMany({
-    where: { path: { in: payload.topicPaths } },
-    select: { id: true, path: true },
-  });
-  const byPath = new Map(topics.map((topic) => [topic.path, topic.id]));
-  const missing = payload.topicPaths.filter((path) => !byPath.has(path));
+  const { byPath, missing } = await topicIds(db, payload.topicPaths);
   if (missing.length > 0) throw new PromoteError("UNKNOWN_TOPIC", "unknown topic paths", missing);
 
   const hash = contentHash(payload);
@@ -74,21 +98,7 @@ export async function promoteDraft(
     throw new PromoteError("DUPLICATE", `same question already exists (Q#${duplicate.number})`);
 
   const now = new Date();
-  const translations = Object.entries(payload.translations).flatMap(([lang, t]) =>
-    t
-      ? [
-          {
-            language: lang === "as" ? ("AS" as const) : ("EN" as const),
-            stem: t.stem,
-            options: t.options,
-            explanation: t.explanation ?? null,
-            optionRationales: t.optionRationales ?? undefined,
-            isMachineTranslated: lang === "as",
-            reviewedAt: now,
-          },
-        ]
-      : [],
-  );
+  const translations = translationRows(payload, now);
 
   return db.$transaction(async (tx) => {
     const question = await tx.question.create({

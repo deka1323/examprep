@@ -59,6 +59,13 @@ export default function OverviewPage() {
             href="/review"
           />
           <Stat label="Approved drafts" value={data.drafts.APPROVED ?? 0} />
+          <Stat
+            label="Flagged questions"
+            value={data.questions.SUSPENDED ?? 0}
+            href="/questions"
+            note="suspended until you decide"
+          />
+          <Stat label="Tips to review" value={data.contentDrafts} href="/content" />
           <Stat label="Active exams" value={data.activeExams} href="/exams" />
           <Stat label="Active topics" value={data.activeTopics} href="/topics" />
         </div>

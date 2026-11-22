@@ -3,7 +3,14 @@
 import argparse
 import logging
 
-from .flows import fill_gaps_flow, generate_for_target_flow, watch_sources_flow
+from .flows import (
+    calibrate_flow,
+    current_affairs_flow,
+    encouragement_flow,
+    fill_gaps_flow,
+    generate_for_target_flow,
+    watch_sources_flow,
+)
 
 
 def main() -> None:
@@ -22,14 +29,23 @@ def main() -> None:
     fill.add_argument("--per-target", type=int, default=10)
 
     commands.add_parser("watch-sources", help="check sources, propose exam dates, extract facts")
+    commands.add_parser("calibrate", help="question statistics, difficulty, suspensions")
+    commands.add_parser("current-affairs", help="questions from fresh facts + today's quiz")
+    commands.add_parser("write-encouragement", help="new tips, motivation and reminders")
 
     args = parser.parse_args()
     if args.command == "generate":
         run_id = generate_for_target_flow(args.target, args.count, trigger="cli")
     elif args.command == "fill-gaps":
         run_id = fill_gaps_flow(args.max_targets, args.per_target, trigger="cli")
-    else:
+    elif args.command == "watch-sources":
         run_id = watch_sources_flow(trigger="cli")
+    elif args.command == "calibrate":
+        run_id = calibrate_flow(trigger="cli")
+    elif args.command == "current-affairs":
+        run_id = current_affairs_flow(trigger="cli")
+    else:
+        run_id = encouragement_flow(trigger="cli")
     print(f"run {run_id} finished")
 
 
