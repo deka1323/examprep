@@ -49,6 +49,25 @@ Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mob
   - an `attempt.submitted` outbox event for workers (leaderboards, badges)
 - **Phone clocks are not trusted:** times more than 30 days old or in the future become the server's time.
 
+### Mock tests
+
+| Endpoint                            | Purpose                                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| `GET /papers/:id/tests`             | Upcoming, open and past tests with the student's own attempt and access          |
+| `POST /tests/:id/start`             | Start or resume the one attempt: questions without answers, server-held deadline |
+| `PUT /test-attempts/:id/checkpoint` | Save answers so far (Redis), every 30 s and when the app goes to the background  |
+| `POST /test-attempts/:id/submit`    | Score with each section's negative marking                                       |
+| `GET /test-attempts/:id`            | Score at once, solutions once the window closes, rank and analysis with results  |
+
+- **Who can take them:** a signed-in student, because ranks need real identities. Paid tests also need an active plan for the paper (entitlements; billing comes in Phase 4).
+- **One attempt per student per test,** enforced by a unique index.
+- **The deadline** is the attempt's own time limit or the window's close, whichever comes first, plus 2 minutes' grace for slow networks.
+- **The worker** (`src/worker.ts`, same image, `node dist/worker.js`; BullMQ on Redis) runs a tick every minute (`src/worker/tests-tick.ts`):
+  - attempts that ran out of time end with their last checkpoint
+  - tests open, then close and are ranked (score, then time taken; percentile; district rank)
+  - at the results time they are ranked again and published, with an outbox event
+- Every step is idempotent, and only one of "submit" and "expire" can win.
+
 ### Maths
 
 Question text writes maths as `$…$` (inline) or `$$…$$` (its own line). When a question is approved or edited, `src/math.ts` turns each expression into SVG with MathJax 4 (stored in `question_translations.rendered_math`), so phones only draw it: no maths engine on a 2 GB device, sharp at every reading size, and it works offline.

@@ -4,7 +4,7 @@ import { Tabs } from "expo-router";
 import { useT } from "@/i18n/index.ts";
 import { fontFamily, useTheme } from "@/lib/theme.tsx";
 
-/** Bottom tabs with icon and label. Tests and Compete join when mocks and live quizzes ship. */
+/** Bottom tabs with icon and label. Compete joins when live quizzes ship. */
 export default function TabsLayout() {
   const { c } = useTheme();
   const { t, lang } = useT();
@@ -38,6 +38,15 @@ export default function TabsLayout() {
           title: t("tabPractice"),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="book-outline" color={color as string} size={size} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="tests"
+        options={{
+          title: t("tabTests"),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="document-text-outline" color={color as string} size={size} />
           ),
         }}
       />

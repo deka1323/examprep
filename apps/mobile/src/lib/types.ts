@@ -160,3 +160,85 @@ export interface ExamCycle {
   }>;
   countdown: { startsAt: string; isTentative: boolean; daysLeft: number } | null;
 }
+
+export type TestPhase = "upcoming" | "live" | "closed" | "results";
+
+export interface TestListItem {
+  id: string;
+  kind: string;
+  titleEn: string;
+  titleAs: string | null;
+  series: { id: string; titleEn: string; titleAs: string | null } | null;
+  durationMinutes: number;
+  totalMarks: number;
+  questionCount: number;
+  opensAt: string;
+  closesAt: string;
+  resultsAt: string | null;
+  phase: TestPhase;
+  isFree: boolean;
+  locked: boolean;
+  myAttempt: { id: string; status: string; score: number } | null;
+}
+
+export interface TestSection {
+  id: string;
+  titleEn: string;
+  titleAs: string | null;
+  questionCount: number;
+  marksPerQuestion: number;
+  negativeMark: number;
+}
+
+/** A question during a live test: no key or explanation yet. */
+export type TestQuestion = Omit<Question, "correctOption"> & {
+  correctOption: number | null;
+  sectionId: string;
+};
+
+export interface StartedTest {
+  attemptId: string;
+  testId: string;
+  titleEn: string;
+  titleAs: string | null;
+  instructionsEn: string | null;
+  instructionsAs: string | null;
+  startedAt: string;
+  deadline: string;
+  serverTime: string;
+  sections: TestSection[];
+  questions: TestQuestion[];
+  saved: Array<{ questionId: string; selectedOption: number | null }>;
+}
+
+export interface TestResultView {
+  attemptId: string;
+  status: string;
+  test: {
+    id: string;
+    titleEn: string;
+    titleAs: string | null;
+    totalMarks: number;
+    closesAt: string;
+    resultsAt: string;
+    phase: TestPhase;
+  };
+  score: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  durationMs: number | null;
+  sections: Array<{
+    sectionId: string;
+    titleEn: string;
+    titleAs: string | null;
+    score: number;
+    maxScore: number;
+    correct: number;
+    wrong: number;
+    skipped: number;
+  }>;
+  rank: { rank: number; of: number; percentile: number; districtRank: number | null } | null;
+  weakTopics: Array<{ id: string; nameEn: string; nameAs: string | null }>;
+  solutions: Array<Question & { selectedOption: number | null; isCorrect: boolean | null }> | null;
+}

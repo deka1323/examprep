@@ -91,6 +91,9 @@ roll_out() {
     compose up -d --no-deps --wait --wait-timeout 120 "$replica" || return 1
     wait_for_ready "$(replica_port "$replica")" 30 || return 1
   done
+  log "Restarting worker"
+  compose up -d --no-deps worker || return 1
+  wait_running worker || return 1
   log "Restarting admin"
   compose up -d --no-deps --wait --wait-timeout 120 admin || return 1
   wait_for_url "http://127.0.0.1:$(env_value ADMIN_PORT)/sign-in" 30 || return 1

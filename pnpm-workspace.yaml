@@ -7,6 +7,8 @@ allowBuilds:
   "@prisma/engines": true
   esbuild: true
   prisma: true
+  # Optional native speed-up for BullMQ's message encoding; the pure-JS fallback is used.
+  msgpackr-extract: false
 
 # eslint-config-next supports ESLint 10, but some of its plugins have not widened their peer
 # ranges yet (same as Kalpana MIS).

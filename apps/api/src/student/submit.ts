@@ -207,151 +207,7 @@ export async function submitAttempt(
         })),
       });
 
-      // Per-question memory and spaced repetition.
-      const states = await tx.userQuestionState.findMany({
-        where: { userId, questionId: { in: ids } },
-      });
-      const stateOf = new Map(states.map((s) => [s.questionId, s]));
-      const firstSeen = new Set<string>();
-      for (const a of graded) {
-        const state = stateOf.get(a.questionId);
-        if (!state) firstSeen.add(a.questionId);
-        const current = {
-          dueAt: state?.srsDueAt ?? null,
-          intervalDays: state?.srsIntervalDays ?? 0,
-          ease: state?.srsEase ?? 2.5,
-          repetitions: state?.srsRepetitions ?? 0,
-        };
-        const inRevision =
-          input.kind === "REVISION" || current.dueAt !== null || current.repetitions > 0;
-        const srs = state?.mastered
-          ? current
-          : nextSrs(
-              current,
-              // A skip means "didn't know": it comes back like a wrong answer.
-              { correct: a.isCorrect === true, guessed: a.guessed, inRevision },
-              now,
-            );
-        const fields = {
-          lastCorrect: a.isCorrect,
-          lastGuessed: a.selectedOption !== null && a.guessed,
-          lastSeenAt: a.answeredAt,
-          srsDueAt: srs.dueAt,
-          srsIntervalDays: srs.intervalDays,
-          srsEase: srs.ease,
-          srsRepetitions: srs.repetitions,
-        };
-        await tx.userQuestionState.upsert({
-          where: { userId_questionId: { userId, questionId: a.questionId } },
-          create: {
-            userId,
-            questionId: a.questionId,
-            seenCount: 1,
-            correctCount: a.isCorrect === true ? 1 : 0,
-            wrongCount: a.isCorrect === false ? 1 : 0,
-            firstSeenAt: a.answeredAt,
-            ...fields,
-          },
-          update: {
-            seenCount: { increment: 1 },
-            correctCount: { increment: a.isCorrect === true ? 1 : 0 },
-            wrongCount: { increment: a.isCorrect === false ? 1 : 0 },
-            ...fields,
-          },
-        });
-      }
-
-      // Topic progress (answered questions only; a skip says nothing about mastery).
-      const byTopic = new Map<string, typeof graded>();
-      for (const a of graded) {
-        if (!a.topicId) continue;
-        byTopic.set(a.topicId, [...(byTopic.get(a.topicId) ?? []), a]);
-      }
-      const progress = await tx.userTopicProgress.findMany({
-        where: { userId, topicId: { in: [...byTopic.keys()] } },
-      });
-      const progressOf = new Map(progress.map((p) => [p.topicId, p]));
-      for (const [topicId, answers] of byTopic) {
-        const answered = answers.filter((a) => a.isCorrect !== null);
-        let mastery = progressOf.get(topicId)?.mastery ?? 0;
-        for (const a of answered) {
-          mastery = nextMastery(mastery, {
-            correct: a.isCorrect === true,
-            difficulty: a.difficulty,
-          });
-        }
-        const counts = {
-          answered: answered.length,
-          correct: answered.filter((a) => a.isCorrect).length,
-          uniqueSeen: answers.filter((a) => firstSeen.has(a.questionId)).length,
-        };
-        await tx.userTopicProgress.upsert({
-          where: { userId_topicId: { userId, topicId } },
-          create: { userId, topicId, ...counts, mastery, lastPracticedAt: now },
-          update: {
-            answered: { increment: counts.answered },
-            correct: { increment: counts.correct },
-            uniqueSeen: { increment: counts.uniqueSeen },
-            mastery,
-            lastPracticedAt: now,
-          },
-        });
-      }
-
-      const answeredCount = correct + wrong;
-      await tx.dailyUsage.upsert({
-        where: { userId_date: { userId, date: todayDate } },
-        create: {
-          userId,
-          date: todayDate,
-          questionsAnswered: answeredCount,
-          quizzesStarted: input.kind === "QUIZ" ? 1 : 0,
-          pointsEarned: points,
-        },
-        update: {
-          questionsAnswered: { increment: answeredCount },
-          quizzesStarted: { increment: input.kind === "QUIZ" ? 1 : 0 },
-          pointsEarned: { increment: points },
-        },
-      });
-
-      const stats = await tx.userStats.findUnique({ where: { userId } });
-      const streak =
-        answeredCount > 0
-          ? nextStreak(
-              {
-                current: stats?.currentStreak ?? 0,
-                longest: stats?.longestStreak ?? 0,
-                freezes: stats?.streakFreezes ?? 0,
-                lastActive: stats?.lastActiveDate ? istDate(stats.lastActiveDate) : null,
-              },
-              today,
-            )
-          : null;
-      const streakFields = streak
-        ? {
-            currentStreak: streak.current,
-            longestStreak: streak.longest,
-            streakFreezes: streak.freezes,
-            lastActiveDate: new Date(`${streak.lastActive}T00:00:00Z`),
-          }
-        : {};
-      await tx.userStats.upsert({
-        where: { userId },
-        create: {
-          userId,
-          totalAnswered: answeredCount,
-          totalCorrect: correct,
-          xp: points,
-          ...streakFields,
-        },
-        update: {
-          totalAnswered: { increment: answeredCount },
-          totalCorrect: { increment: correct },
-          xp: { increment: points },
-          ...streakFields,
-        },
-      });
+      await recordLearning(tx, { userId, kind: input.kind, graded, points, now });
 
       await tx.outboxEvent.create({
         data: {
@@ -398,4 +254,186 @@ async function summaryOf(
       goal: profile?.dailyGoalQuestions ?? 30,
     },
   };
+}
+
+export type Tx = Parameters<Parameters<Database["$transaction"]>[0]>[0];
+
+export interface GradedAnswer {
+  questionId: string;
+  selectedOption: number | null;
+  guessed: boolean;
+  isCorrect: boolean | null;
+  difficulty: Level;
+  topicId: string | null;
+  answeredAt: Date;
+}
+
+/**
+ * What an attempt teaches us about the student, inside the attempt's transaction: per-question
+ * memory and spaced repetition, topic progress, the day's usage and goal, streak and totals.
+ * Shared by practice, quizzes, revision and mock tests.
+ */
+export async function recordLearning(
+  tx: Tx,
+  input: {
+    userId: string;
+    kind: "PRACTICE" | "QUIZ" | "REVISION" | "TEST";
+    graded: GradedAnswer[];
+    points: number;
+    now: Date;
+  },
+): Promise<void> {
+  const { userId, kind, graded, points, now } = input;
+  const ids = graded.map((a) => a.questionId);
+  const correct = graded.filter((a) => a.isCorrect === true).length;
+  const wrong = graded.filter((a) => a.isCorrect === false).length;
+  const today = istDate(now);
+  const todayDate = new Date(`${today}T00:00:00Z`);
+
+  // Per-question memory and spaced repetition.
+  const states = await tx.userQuestionState.findMany({
+    where: { userId, questionId: { in: ids } },
+  });
+  const stateOf = new Map(states.map((s) => [s.questionId, s]));
+  const firstSeen = new Set<string>();
+  for (const a of graded) {
+    const state = stateOf.get(a.questionId);
+    if (!state) firstSeen.add(a.questionId);
+    const current = {
+      dueAt: state?.srsDueAt ?? null,
+      intervalDays: state?.srsIntervalDays ?? 0,
+      ease: state?.srsEase ?? 2.5,
+      repetitions: state?.srsRepetitions ?? 0,
+    };
+    const inRevision = kind === "REVISION" || current.dueAt !== null || current.repetitions > 0;
+    const srs = state?.mastered
+      ? current
+      : nextSrs(
+          current,
+          // A skip means "didn't know": it comes back like a wrong answer.
+          { correct: a.isCorrect === true, guessed: a.guessed, inRevision },
+          now,
+        );
+    const fields = {
+      lastCorrect: a.isCorrect,
+      lastGuessed: a.selectedOption !== null && a.guessed,
+      lastSeenAt: a.answeredAt,
+      srsDueAt: srs.dueAt,
+      srsIntervalDays: srs.intervalDays,
+      srsEase: srs.ease,
+      srsRepetitions: srs.repetitions,
+    };
+    await tx.userQuestionState.upsert({
+      where: { userId_questionId: { userId, questionId: a.questionId } },
+      create: {
+        userId,
+        questionId: a.questionId,
+        seenCount: 1,
+        correctCount: a.isCorrect === true ? 1 : 0,
+        wrongCount: a.isCorrect === false ? 1 : 0,
+        firstSeenAt: a.answeredAt,
+        ...fields,
+      },
+      update: {
+        seenCount: { increment: 1 },
+        correctCount: { increment: a.isCorrect === true ? 1 : 0 },
+        wrongCount: { increment: a.isCorrect === false ? 1 : 0 },
+        ...fields,
+      },
+    });
+  }
+
+  // Topic progress (answered questions only; a skip says nothing about mastery).
+  const byTopic = new Map<string, typeof graded>();
+  for (const a of graded) {
+    if (!a.topicId) continue;
+    byTopic.set(a.topicId, [...(byTopic.get(a.topicId) ?? []), a]);
+  }
+  const progress = await tx.userTopicProgress.findMany({
+    where: { userId, topicId: { in: [...byTopic.keys()] } },
+  });
+  const progressOf = new Map(progress.map((p) => [p.topicId, p]));
+  for (const [topicId, answers] of byTopic) {
+    const answered = answers.filter((a) => a.isCorrect !== null);
+    let mastery = progressOf.get(topicId)?.mastery ?? 0;
+    for (const a of answered) {
+      mastery = nextMastery(mastery, {
+        correct: a.isCorrect === true,
+        difficulty: a.difficulty,
+      });
+    }
+    const counts = {
+      answered: answered.length,
+      correct: answered.filter((a) => a.isCorrect).length,
+      uniqueSeen: answers.filter((a) => firstSeen.has(a.questionId)).length,
+    };
+    await tx.userTopicProgress.upsert({
+      where: { userId_topicId: { userId, topicId } },
+      create: { userId, topicId, ...counts, mastery, lastPracticedAt: now },
+      update: {
+        answered: { increment: counts.answered },
+        correct: { increment: counts.correct },
+        uniqueSeen: { increment: counts.uniqueSeen },
+        mastery,
+        lastPracticedAt: now,
+      },
+    });
+  }
+
+  const answeredCount = correct + wrong;
+  await tx.dailyUsage.upsert({
+    where: { userId_date: { userId, date: todayDate } },
+    create: {
+      userId,
+      date: todayDate,
+      questionsAnswered: answeredCount,
+      quizzesStarted: kind === "QUIZ" ? 1 : 0,
+      mocksStarted: kind === "TEST" ? 1 : 0,
+      pointsEarned: points,
+    },
+    update: {
+      questionsAnswered: { increment: answeredCount },
+      quizzesStarted: { increment: kind === "QUIZ" ? 1 : 0 },
+      mocksStarted: { increment: kind === "TEST" ? 1 : 0 },
+      pointsEarned: { increment: points },
+    },
+  });
+
+  const stats = await tx.userStats.findUnique({ where: { userId } });
+  const streak =
+    answeredCount > 0
+      ? nextStreak(
+          {
+            current: stats?.currentStreak ?? 0,
+            longest: stats?.longestStreak ?? 0,
+            freezes: stats?.streakFreezes ?? 0,
+            lastActive: stats?.lastActiveDate ? istDate(stats.lastActiveDate) : null,
+          },
+          today,
+        )
+      : null;
+  const streakFields = streak
+    ? {
+        currentStreak: streak.current,
+        longestStreak: streak.longest,
+        streakFreezes: streak.freezes,
+        lastActiveDate: new Date(`${streak.lastActive}T00:00:00Z`),
+      }
+    : {};
+  await tx.userStats.upsert({
+    where: { userId },
+    create: {
+      userId,
+      totalAnswered: answeredCount,
+      totalCorrect: correct,
+      xp: points,
+      ...streakFields,
+    },
+    update: {
+      totalAnswered: { increment: answeredCount },
+      totalCorrect: { increment: correct },
+      xp: { increment: points },
+      ...streakFields,
+    },
+  });
 }

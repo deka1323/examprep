@@ -4,7 +4,7 @@
 import { build } from "esbuild";
 
 await build({
-  entryPoints: ["src/server.ts", "src/seed.ts"],
+  entryPoints: ["src/server.ts", "src/seed.ts", "src/worker.ts"],
   outdir: "dist",
   bundle: true,
   platform: "node",

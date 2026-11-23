@@ -13,6 +13,10 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
   - "I guessed", bookmark, report a problem
   - Assamese / English / both, and A− / A+ text size
   - Previous / Next in thumb reach
+- **Mock tests (Tests tab):** open, upcoming and past tests for the main paper.
+  - The exam screen: a countdown held by the server (correct even with a wrong phone clock), section and marking, the question palette (answered, not answered, marked, not visited), mark for review, clear answer, and no feedback until the end.
+  - Answers are kept on the phone and checkpointed to the server; the test is submitted automatically when time runs out.
+  - The result screen: score, sections, rank, percentile and district rank once published, topics to practise next, and solutions after the window closes.
 - **Result:** right, wrong and skipped counts, points, streak and goal, revise mistakes, a review of every question reached.
 - **Me:** totals, revision (due today, mistakes, guesses, saved), settings (languages, reading size, theme incl. sepia, daily goal, exam), phone sign-in.
 - **Exam info:** dates, links and countdown for the paper's live recruitment cycles.
@@ -45,4 +49,4 @@ On a phone: a development build (`npx eas-cli build --profile development --plat
 ## Not yet
 
 - Play package name and app name are placeholders (`com.examprep.app`, "Examprep") until the brand is chosen.
-- Tests and Compete tabs arrive with mocks and live quizzes (Phase 3).
+- The Compete tab arrives with live quizzes and leaderboards (Phase 3).

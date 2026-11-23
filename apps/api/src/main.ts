@@ -44,7 +44,7 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
     },
     minSupportedBuild: cachedMinSupportedBuild(db),
     admin: createAdminRouter({ db, auth }),
-    student: createStudentRouter({ db, auth }),
+    student: createStudentRouter({ db, auth, redis }),
   });
 
   async function close() {

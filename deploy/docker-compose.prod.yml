@@ -144,6 +144,38 @@ services:
     networks: [backend, edge]
     logging: *logging
 
+  # Background jobs (BullMQ on Redis): mock-test windows, expiry, ranks and results. Same image as
+  # the API, another entry point. Only the database, Redis and logging: never the auth secret.
+  worker:
+    image: examprep/api:${INSTANCE:-live}
+    pull_policy: never
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    environment:
+      TZ: Asia/Kolkata
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      REDIS_URL: ${REDIS_URL:?set REDIS_URL in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    read_only: true
+    tmpfs:
+      - /tmp
+    <<: *hardening
+    stop_grace_period: 60s
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    cpu_shares: 512
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384m
+    networks: [backend]
+    logging: *logging
+
   # Content engine: serves the scheduled jobs (ENGINE_SCHEDULES=true only in production) and runs
   # them. Lowest CPU priority: it must never slow the API or the other projects on the server.
   engine:

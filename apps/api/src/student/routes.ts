@@ -2,18 +2,28 @@ import type { Database } from "@examprep/db";
 import { Hono } from "hono";
 
 import type { Auth } from "../auth.ts";
+import type { Redis } from "../redis.ts";
 import { registerCatalog } from "./catalog.ts";
 import type { StudentEnv } from "./context.ts";
 import { registerHome } from "./home.ts";
 import { registerPractice } from "./practice.ts";
 import { registerProfile } from "./profile.ts";
+import { registerTests } from "./tests.ts";
 
 /**
  * The app's API, mounted under /v1 behind the minimum-build gate. Every request carries a
  * student session (anonymous until the student verifies a phone number), sent by the app as a
  * bearer token.
  */
-export function createStudentRouter({ db, auth }: { db: Database; auth: Auth }) {
+export function createStudentRouter({
+  db,
+  auth,
+  redis,
+}: {
+  db: Database;
+  auth: Auth;
+  redis: Redis;
+}) {
   const app = new Hono<StudentEnv>();
 
   app.use(async (c, next) => {
@@ -33,5 +43,6 @@ export function createStudentRouter({ db, auth }: { db: Database; auth: Auth }) 
   registerCatalog(app, { db });
   registerPractice(app, { db });
   registerHome(app, { db });
+  registerTests(app, { db, redis });
   return app;
 }
