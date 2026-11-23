@@ -18,3 +18,8 @@ peerDependencyRules:
 # Remove once Prisma ships with a patched effect.
 overrides:
   effect: 3.22.1
+
+minimumReleaseAgeExclude:
+  - "@tanstack/query-core@5.108.3"
+  - "@tanstack/react-query@5.108.3"
+  - i18next@27.2.4

@@ -10,6 +10,8 @@ import type { Logger } from "./logger.ts";
 export interface AppDeps {
   logger: Logger;
   adminUrl: string;
+  /** Development only: the app's web preview, allowed cross-origin to /api/auth and /v1. */
+  devAppOrigin?: string;
   /** Handles /api/auth/* (Better Auth). */
   authHandler: (request: Request) => Promise<Response>;
   /** Liveness of each dependency, for /ready. */
@@ -73,10 +75,12 @@ export function createApp(deps: AppDeps) {
   app.use(
     "/api/auth/*",
     cors({
-      origin: deps.adminUrl,
+      origin: deps.devAppOrigin ? [deps.adminUrl, deps.devAppOrigin] : deps.adminUrl,
       credentials: true,
       allowMethods: ["GET", "POST", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization"],
+      allowHeaders: ["Content-Type", "Authorization", "X-App-Build"],
+      // The app reads its session token from this header (bearer sessions).
+      exposeHeaders: ["set-auth-token"],
       maxAge: 600,
     }),
   );
@@ -98,6 +102,16 @@ export function createApp(deps: AppDeps) {
 
   // ---- Versioned API for the app ----------------------------------------------------------
   const v1 = new Hono<{ Variables: Variables }>();
+  if (deps.devAppOrigin) {
+    v1.use(
+      cors({
+        origin: deps.devAppOrigin,
+        allowMethods: ["GET", "POST", "PUT", "OPTIONS"],
+        allowHeaders: ["Content-Type", "Authorization", "X-App-Build"],
+        maxAge: 600,
+      }),
+    );
+  }
 
   // Old Play installs linger for months; when an API change or security fix needs it, we raise
   // the minimum build (app_releases) and the app shows a "please update" screen on 426.

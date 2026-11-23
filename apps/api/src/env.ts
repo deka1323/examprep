@@ -25,9 +25,22 @@ const schema = z
      * production); "disabled" turns phone sign-in off until the WhatsApp/SMS provider is added.
      */
     OTP_DELIVERY: z.enum(["console", "disabled"]).default("console"),
+    /**
+     * Development only: the origin of the app's web preview (`expo start --web`), allowed to call
+     * /v1 and /api/auth from the browser. The Android app itself sends no Origin. Refused in
+     * production.
+     */
+    DEV_APP_ORIGIN: z.url().optional(),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== "production") return;
+    if (env.DEV_APP_ORIGIN) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["DEV_APP_ORIGIN"],
+        message: "the app web preview is for development only",
+      });
+    }
     if (env.OTP_DELIVERY === "console") {
       ctx.addIssue({
         code: "custom",

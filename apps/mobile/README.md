@@ -1,0 +1,43 @@
+# Android app
+
+Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustand, MMKV, secure storage for the session. Android only (Google Play); the web target exists only to preview screens during development.
+
+## What's built
+
+- **Onboarding in about a minute:** language → exam paper → district (when place data is loaded) → daily goal. No sign-up: the app starts an anonymous session on first launch.
+- **Home:** Continue (the set in progress survives a restart), daily quiz, today's goal, streak, revision due, exam countdown, tip of the day.
+- **Practice:** the main paper's syllabus by subject and topic with progress (not started, practising, needs work, strong) and question counts; whole paper, subject or topic; Smart (adaptive), Easy, Medium, Hard or Mixed; 5–30 questions.
+- **Question screen:**
+  - a large, readable stem and full-width option cards (≥ 56 dp)
+  - feedback with icon and colour, and the explanation
+  - "I guessed", bookmark, report a problem
+  - Assamese / English / both, and A− / A+ text size
+  - Previous / Next in thumb reach
+- **Result:** right, wrong and skipped counts, points, streak and goal, revise mistakes, a review of every question reached.
+- **Me:** totals, revision (due today, mistakes, guesses, saved), settings (languages, reading size, theme incl. sepia, daily goal, exam), phone sign-in.
+- **Exam info:** dates, links and countdown for the paper's live recruitment cycles.
+
+## How it holds up on a cheap phone with a bad connection
+
+- **Offline answers.** A finished set is saved on the phone before it is sent. Sets that could not be sent are retried on launch and whenever the app returns. The server keys each set by its id, so a retry never counts twice.
+- **No CSS runtime.** Styles come straight from `@examprep/ui-tokens` through a typed theme (`src/lib/theme.tsx`): the same colours, type scale and spacing as the admin panel and website, WCAG-checked.
+- **Fonts are bundled.** Noto Sans Bengali is used automatically for any Assamese text (ৰ, ৱ and conjuncts), Inter for Latin.
+- **Interface text.** Every string lives in `src/i18n/strings.ts` in both languages; a missing translation is a compile error. **The Assamese wording is a first draft and needs a native speaker's review before release.**
+
+## Running
+
+```bash
+pnpm services:up && pnpm db:deploy             # Postgres + Redis
+pnpm --filter @examprep/api dev                # API on :4000 (DEV_APP_ORIGIN allows the web preview)
+pnpm --filter @examprep/mobile web             # screen preview in a browser on :8081
+pnpm --filter @examprep/mobile typecheck
+pnpm --filter @examprep/mobile doctor          # expo-doctor
+```
+
+On a phone: a development build (`npx eas-cli build --profile development --platform android`, needs an Expo account) or Android Studio's emulator with `pnpm --filter @examprep/mobile android`. Set `EXPO_PUBLIC_API_URL` per build profile.
+
+## Not yet
+
+- Offline question packs (a local database of downloaded questions) and maths rendered as SVG by the server: next slice.
+- Play package name and app name are placeholders (`com.examprep.app`, "Examprep") until the brand is chosen.
+- Tests and Compete tabs arrive with mocks and live quizzes (Phase 3).

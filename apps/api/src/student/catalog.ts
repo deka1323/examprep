@@ -158,6 +158,7 @@ export function registerCatalog(app: StudentApp, { db }: StudentDeps) {
 
     return c.json({
       id: paper.id,
+      code: paper.code,
       nameEn: paper.nameEn,
       nameAs: paper.nameAs,
       exam: paper.exam,

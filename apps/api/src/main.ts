@@ -36,6 +36,7 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
   const app = createApp({
     logger,
     adminUrl: env.ADMIN_URL,
+    devAppOrigin: env.DEV_APP_ORIGIN,
     authHandler: (request) => auth.handler(request),
     checks: {
       database: () => db.$queryRaw`SELECT 1`,

@@ -50,7 +50,7 @@ export function createAuth({ env, db, redis, otp }: AuthDeps) {
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     basePath: "/api/auth",
-    trustedOrigins: [env.ADMIN_URL],
+    trustedOrigins: [env.ADMIN_URL, ...(env.DEV_APP_ORIGIN ? [env.DEV_APP_ORIGIN] : [])],
     database: prismaAdapter(db, { provider: "postgresql" }),
     secondaryStorage: authStorage(redis),
     session: {
