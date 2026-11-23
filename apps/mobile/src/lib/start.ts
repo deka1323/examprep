@@ -17,6 +17,7 @@ export function openSession(input: {
   topicId?: string | null;
   mode?: Mode;
   offline?: boolean;
+  challengeCode?: string;
 }) {
   useSession.getState().start({
     kind: input.kind,
@@ -28,6 +29,7 @@ export function openSession(input: {
     mode: input.mode ?? "MIXED",
     questions: input.questions,
     offline: input.offline ?? false,
+    challengeCode: input.challengeCode,
   });
   // Practised now: an offline pack should not offer these again.
   markUsed(

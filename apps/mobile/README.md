@@ -23,6 +23,9 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
   - the reveal: right answer, your points and rank, top players
   - the podium
   - Reconnecting resyncs with the server.
+- **Challenges and groups (Compete tab):**
+  - A challenge sends 10 questions from your exam: a code and a link to share, play once, a scoreboard after. The result screen links to it.
+  - Groups show this week's points among friends, with the invite code to share. Create, join and leave groups.
 - **Compete tab:** leaderboards for today, this week, this month and all time, in Assam or the student's district, block or village, for their exam or all exams, with their own place pinned and last period's top 3. Settings hold the name shown, whether to show it, and the place (district → block → panchayat → village).
 - **Result:** right, wrong and skipped counts, points, streak and goal, revise mistakes, a review of every question reached.
 - **Me:** totals, revision (due today, mistakes, guesses, saved), settings (languages, reading size, theme incl. sepia, daily goal, exam), phone sign-in.
@@ -46,7 +49,9 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
 ```bash
 pnpm services:up && pnpm db:deploy             # Postgres + Redis
 pnpm --filter @examprep/api dev                # API on :4000 (DEV_APP_ORIGIN allows the web preview)
-pnpm --filter @examprep/mobile web             # screen preview in a browser on :8081
+pnpm --filter @examprep/api realtime           # live quizzes on :4100
+pnpm --filter @examprep/api worker             # background jobs (tests, leaderboards)
+pnpm --filter @examprep/mobile web             # screen preview in a browser on :8091
 pnpm --filter @examprep/mobile typecheck
 pnpm --filter @examprep/mobile doctor          # expo-doctor
 ```
@@ -56,4 +61,3 @@ On a phone: a development build (`npx eas-cli build --profile development --plat
 ## Not yet
 
 - Play package name and app name are placeholders (`com.examprep.app`, "Examprep") until the brand is chosen.
-- Challenges and groups join the Compete tab next (Phase 3).

@@ -269,3 +269,57 @@ export interface PreviousBoard {
   rows: BoardRow[];
   me: { rank: number; points: number } | null;
 }
+
+export interface ChallengeView {
+  inviteCode: string;
+  quizId: string;
+  examPaperId: string | null;
+  creator: string;
+  isMine: boolean;
+  expiresAt: string;
+  open: boolean;
+  played: boolean;
+  questionCount: number;
+  board: Array<{
+    rank: number;
+    name: string;
+    isMe: boolean;
+    correct: number;
+    total: number;
+    durationMs: number | null;
+  }>;
+  questions: Question[] | null;
+}
+
+export interface ChallengeItem {
+  inviteCode: string;
+  creator: string;
+  isMine: boolean;
+  expiresAt: string;
+  open: boolean;
+  questionCount: number;
+  players: number;
+}
+
+export interface GroupItem {
+  id: string;
+  name: string;
+  role: "OWNER" | "ADMIN" | "MEMBER";
+  members: number;
+}
+
+export interface GroupView {
+  id: string;
+  name: string;
+  inviteCode: string;
+  role: "OWNER" | "ADMIN" | "MEMBER";
+  members: Array<{
+    rank: number;
+    userId: string;
+    name: string;
+    district: { nameEn: string; nameAs: string | null } | null;
+    role: string;
+    isMe: boolean;
+    weekPoints: number;
+  }>;
+}

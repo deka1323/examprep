@@ -45,7 +45,7 @@
   },
   "scripts": {
     "dev": "expo start",
-    "web": "expo start --web",
+    "web": "expo start --web --port 8091",
     "android": "expo start --android",
     "typecheck": "tsc --noEmit",
     "doctor": "expo-doctor"

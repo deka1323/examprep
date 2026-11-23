@@ -96,6 +96,15 @@ Same image, `node dist/realtime.js` (Socket.IO on its own port; Nginx sends `/so
 - **Saved at the end:** ranks and scores on `live_participants`, and each player's answers as a LIVE attempt, which feeds learning, streaks and leaderboards like practice. Lobbies nobody starts close after 30 minutes.
 - **Tests:** `src/live/live.int.test.ts` plays a whole game over real sockets.
 
+### Challenges and groups
+
+- **Challenges ("beat my score"):** `POST /v1/challenges` picks 5–20 questions as practice does and returns a 7-letter code, valid 3 days.
+  - `GET /v1/challenges/:code` shows who set it and the scoreboard (most right, then fastest; each player's first go counts, out of the whole set). It includes the questions only for someone who hasn't played and while it's open.
+  - Anyone can play, even a guest who opened a friend's link, as a normal quiz attempt (`POST /v1/attempts` with the quiz id). `GET /v1/challenges` lists the student's own and played ones.
+- **Groups** (signed-in students; up to 100 members, 20 groups each): create, join with an 8-letter code, `GET /v1/groups/:id` for members and this week's points among them.
+  - Inside a group members see each other's names unless someone hid themselves entirely.
+  - The owner can remove members. An owner who leaves hands the group to the longest-standing member, and an empty group is deleted.
+
 ### Maths
 
 Question text writes maths as `$…$` (inline) or `$$…$$` (its own line). When a question is approved or edited, `src/math.ts` turns each expression into SVG with MathJax 4 (stored in `question_translations.rendered_math`), so phones only draw it: no maths engine on a 2 GB device, sharp at every reading size, and it works offline.

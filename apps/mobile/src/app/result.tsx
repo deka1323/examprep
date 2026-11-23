@@ -121,6 +121,15 @@ export default function ResultScreen() {
           onPress={() => startRevision("mistakes", t("mistakes"))}
         />
       ) : null}
+      {session.challengeCode ? (
+        <Button
+          title={t("seeScoreboard")}
+          icon="podium-outline"
+          onPress={() =>
+            router.replace({ pathname: "/challenge", params: { code: session.challengeCode! } })
+          }
+        />
+      ) : null}
       <Button
         title={t("practiseMore")}
         variant="secondary"

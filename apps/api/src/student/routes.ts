@@ -10,6 +10,7 @@ import { registerLeaderboards } from "./leaderboards.ts";
 import { registerLive } from "./live.ts";
 import { registerPractice } from "./practice.ts";
 import { registerProfile } from "./profile.ts";
+import { registerSocial } from "./social.ts";
 import { registerTests } from "./tests.ts";
 
 /**
@@ -48,5 +49,6 @@ export function createStudentRouter({
   registerTests(app, { db, redis });
   registerLeaderboards(app, { db, redis });
   registerLive(app, { db, redis });
+  registerSocial(app, { db });
   return app;
 }

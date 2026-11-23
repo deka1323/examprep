@@ -2,14 +2,23 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
 
 import { Button, Card, Chip, Loading, Message, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
 import { api, ApiError, Offline } from "@/lib/api.ts";
 import { usePrimaryPaper } from "@/lib/paper.ts";
 import { useTheme } from "@/lib/theme.tsx";
-import type { Board, BoardPeriod, BoardRow, BoardScope, Me, PreviousBoard } from "@/lib/types.ts";
+import type {
+  Board,
+  BoardPeriod,
+  BoardRow,
+  BoardScope,
+  ChallengeItem,
+  GroupItem,
+  Me,
+  PreviousBoard,
+} from "@/lib/types.ts";
 
 const PERIODS: BoardPeriod[] = ["DAILY", "WEEKLY", "MONTHLY", "ALL_TIME"];
 const SCOPES: BoardScope[] = ["GLOBAL", "DISTRICT", "BLOCK", "VILLAGE"];
@@ -39,6 +48,38 @@ export default function CompeteScreen() {
     enabled: period !== "ALL_TIME",
   });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
+  const challenges = useQuery({
+    queryKey: ["challenges"],
+    queryFn: () => api<ChallengeItem[]>("/challenges"),
+  });
+  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api<GroupItem[]>("/groups") });
+  const [challengeCode, setChallengeCode] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [challengeProblem, setChallengeProblem] = useState<string | null>(null);
+
+  async function createChallenge() {
+    if (!paperId) {
+      setChallengeProblem(t("noPaper"));
+      return;
+    }
+    setCreating(true);
+    setChallengeProblem(null);
+    try {
+      const created = await api<{ inviteCode: string }>("/challenges", {
+        method: "POST",
+        body: { ...(paperId ? { examPaperId: paperId } : {}), questionCount: 10 },
+      });
+      router.push({ pathname: "/challenge", params: { code: created.inviteCode } });
+    } catch (error) {
+      setChallengeProblem(
+        error instanceof ApiError && error.code === "TOO_FEW_QUESTIONS"
+          ? t("liveTooFew")
+          : t("somethingWrong"),
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
   const myId = me.data?.id;
   const noPlace = board.error instanceof ApiError && board.error.code === "NO_PLACE";
 
@@ -100,21 +141,138 @@ export default function CompeteScreen() {
             </Text>
           </View>
         </Row>
+        <Button title={t("hostLive")} icon="people" onPress={() => router.push("/live-host")} />
+        <Button
+          title={t("joinLive")}
+          variant="secondary"
+          onPress={() => router.push("/live-join")}
+        />
+      </Card>
+      <Card>
         <Row>
-          <Button
-            title={t("hostLive")}
-            icon="people"
-            onPress={() => router.push("/live-host")}
-            style={{ flex: 1 }}
+          <Ionicons name="trophy-outline" size={24} color={c.accent} />
+          <View style={{ flex: 1 }}>
+            <Text variant="heading" weight="semibold">
+              {t("challengeTitle")}
+            </Text>
+            <Text variant="caption" color={c.textMuted}>
+              {t("challengeBody")}
+            </Text>
+          </View>
+        </Row>
+        <Button
+          title={t("challengeCreate")}
+          icon="add"
+          loading={creating}
+          onPress={createChallenge}
+        />
+        {challengeProblem ? (
+          <Text variant="caption" color={c.caution}>
+            {challengeProblem}
+          </Text>
+        ) : null}
+        <Row>
+          <TextInput
+            value={challengeCode}
+            onChangeText={(v) =>
+              setChallengeCode(
+                v
+                  .toUpperCase()
+                  .replace(/[^A-Z0-9]/g, "")
+                  .slice(0, 7),
+              )
+            }
+            autoCapitalize="characters"
+            placeholder={t("challengeCode")}
+            placeholderTextColor={c.textMuted}
+            accessibilityLabel={t("challengeCode")}
+            style={{
+              flex: 1,
+              minHeight: 48,
+              borderWidth: 1,
+              borderColor: c.border,
+              borderRadius: radius.md,
+              paddingHorizontal: space[3],
+              color: c.text,
+              backgroundColor: c.surface,
+              letterSpacing: 3,
+            }}
           />
           <Button
-            title={t("joinLive")}
+            title={t("openChallenge")}
             variant="secondary"
-            onPress={() => router.push("/live-join")}
-            style={{ flex: 1 }}
+            disabled={challengeCode.length !== 7}
+            onPress={() => router.push({ pathname: "/challenge", params: { code: challengeCode } })}
           />
         </Row>
+        {challenges.data?.length ? (
+          <View style={{ gap: space[1] }}>
+            <Text variant="label" weight="semibold" color={c.textMuted}>
+              {t("myChallenges")}
+            </Text>
+            {challenges.data.slice(0, 5).map((ch) => (
+              <Pressable
+                key={ch.inviteCode}
+                onPress={() =>
+                  router.push({ pathname: "/challenge", params: { code: ch.inviteCode } })
+                }
+                accessibilityRole="button"
+                style={{ minHeight: 44, justifyContent: "center" }}
+              >
+                <Row>
+                  <Text style={{ flex: 1 }}>{t("challengeFrom", { name: ch.creator })}</Text>
+                  <Text variant="caption" color={ch.open ? c.correct : c.textMuted}>
+                    {`${ch.players} · ${ch.inviteCode}`}
+                  </Text>
+                </Row>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
       </Card>
+
+      <Card>
+        <Row>
+          <Ionicons name="people-outline" size={24} color={c.accent} />
+          <View style={{ flex: 1 }}>
+            <Text variant="heading" weight="semibold">
+              {t("groupsTitle")}
+            </Text>
+            <Text variant="caption" color={c.textMuted}>
+              {t("groupsBody")}
+            </Text>
+          </View>
+        </Row>
+        {groups.data?.map((g) => (
+          <Pressable
+            key={g.id}
+            onPress={() => router.push({ pathname: "/group", params: { id: g.id } })}
+            accessibilityRole="button"
+            style={{ minHeight: 48, justifyContent: "center" }}
+          >
+            <Row>
+              <Text weight="medium" style={{ flex: 1 }}>
+                {g.name}
+              </Text>
+              <Text variant="caption" color={c.textMuted}>
+                {t("groupMembers", { n: g.members })}
+              </Text>
+              <Ionicons name="chevron-forward" size={18} color={c.textMuted} />
+            </Row>
+          </Pressable>
+        ))}
+        {groups.data?.length === 0 ? (
+          <Text variant="caption" color={c.textMuted}>
+            {t("noGroups")}
+          </Text>
+        ) : null}
+        <Button
+          title={`${t("groupCreate")} / ${t("groupJoin")}`}
+          variant="secondary"
+          onPress={() => router.push("/groups-new")}
+        />
+      </Card>
+
       <Text variant="heading" weight="semibold">
         {t("leaderboards")}
       </Text>

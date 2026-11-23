@@ -29,6 +29,8 @@ export interface Session {
   startedAt: string;
   /** Built from the questions saved on the phone because there was no connection. */
   offline?: boolean;
+  /** Played from a challenge: the result screen links to its scoreboard. */
+  challengeCode?: string;
 }
 
 const KEY = "session.current";
@@ -121,13 +123,17 @@ export const useSession = create<SessionStore>((set, get) => ({
 /** The attempt as the API takes it: every question seen, answered or skipped. */
 export function toAttempt(session: Session, language: "AS" | "EN") {
   const now = Date.now();
-  const seen = session.questions.slice(
-    0,
-    Math.max(
-      session.index + 1,
-      ...session.questions.map((q, i) => (session.answers[q.id]?.selected != null ? i + 1 : 0)),
-    ),
-  );
+  // A challenge is compared question for question, so every question counts (unseen ones as
+  // skipped); otherwise only the questions the student got to.
+  const seen = session.challengeCode
+    ? session.questions
+    : session.questions.slice(
+        0,
+        Math.max(
+          session.index + 1,
+          ...session.questions.map((q, i) => (session.answers[q.id]?.selected != null ? i + 1 : 0)),
+        ),
+      );
   return {
     clientAttemptId: session.clientAttemptId,
     kind: session.kind,
