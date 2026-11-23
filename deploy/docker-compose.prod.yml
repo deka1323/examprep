@@ -82,6 +82,30 @@ services:
     ports:
       - "127.0.0.1:${API_B_PORT:?set API_B_PORT in .env}:4000"
 
+  # Live quizzes (Socket.IO). Same image and settings as the API, another entry point. Game
+  # state lives in Redis, so a restart resumes running games; more instances need sticky
+  # sessions in Nginx (the Redis adapter already shares rooms between them).
+  realtime:
+    <<: *api
+    command: ["node", "dist/realtime.js"]
+    environment:
+      <<: *api-env
+      SERVICE_INSTANCE: realtime
+    ports:
+      - "127.0.0.1:${REALTIME_PORT:?set REALTIME_PORT in .env}:4000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
   # Admin panel (Next.js). Nginx on the admin domain serves it and forwards /api/auth and
   # /admin/v1 to the API replicas, so the admin talks only to its own origin.
   admin:

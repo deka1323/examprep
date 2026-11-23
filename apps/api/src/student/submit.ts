@@ -96,6 +96,8 @@ export async function submitAttempt(
   userId: string,
   input: AttemptInput,
   now = new Date(),
+  /** Server-side only: a finished live game, recorded as a LIVE attempt of its session. */
+  live?: { liveSessionId: string },
 ): Promise<AttemptSummary> {
   const existing = await db.attempt.findUnique({
     where: { userId_clientAttemptId: { userId, clientAttemptId: input.clientAttemptId } },
@@ -168,7 +170,8 @@ export async function submitAttempt(
       const attempt = await tx.attempt.create({
         data: {
           userId,
-          kind: input.kind,
+          kind: live ? "LIVE" : input.kind,
+          liveSessionId: live?.liveSessionId ?? null,
           status: "SUBMITTED",
           source: input.source,
           clientAttemptId: input.clientAttemptId,
@@ -207,7 +210,7 @@ export async function submitAttempt(
         })),
       });
 
-      await recordLearning(tx, { userId, kind: input.kind, graded, points, now });
+      await recordLearning(tx, { userId, kind: live ? "LIVE" : input.kind, graded, points, now });
 
       await tx.outboxEvent.create({
         data: {
@@ -216,7 +219,7 @@ export async function submitAttempt(
           payload: {
             attemptId: attempt.id,
             userId,
-            kind: input.kind,
+            kind: live ? "LIVE" : input.kind,
             examPaperId: input.examPaperId,
             points,
           },
@@ -277,7 +280,7 @@ export async function recordLearning(
   tx: Tx,
   input: {
     userId: string;
-    kind: "PRACTICE" | "QUIZ" | "REVISION" | "TEST";
+    kind: "PRACTICE" | "QUIZ" | "REVISION" | "TEST" | "LIVE";
     graded: GradedAnswer[];
     points: number;
     now: Date;

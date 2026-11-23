@@ -61,6 +61,19 @@ server {
     proxy_next_upstream error timeout http_502 http_503;
     proxy_next_upstream_tries 2;
 
+    # Live quizzes: WebSocket connections to the realtime service (long-lived, no retries).
+    location ^~ /socket.io/ {
+        limit_req zone=examprep_${INSTANCE}_api burst=60 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:${REALTIME_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        proxy_next_upstream off;
+    }
+
     location ^~ /api/auth/ {
         limit_req zone=examprep_${INSTANCE}_auth burst=20 nodelay;
         limit_req_status 429;

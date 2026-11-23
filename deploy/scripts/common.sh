@@ -91,6 +91,9 @@ roll_out() {
     compose up -d --no-deps --wait --wait-timeout 120 "$replica" || return 1
     wait_for_ready "$(replica_port "$replica")" 30 || return 1
   done
+  log "Restarting realtime"
+  compose up -d --no-deps --wait --wait-timeout 120 realtime || return 1
+  wait_for_url "http://127.0.0.1:$(env_value REALTIME_PORT)/health" 30 || return 1
   log "Restarting worker"
   compose up -d --no-deps worker || return 1
   wait_running worker || return 1

@@ -27,7 +27,8 @@ ENV_FILE="/srv/$APP_DIR_NAME/.env"
 [[ -f "$ENV_FILE" ]] || { echo "$ENV_FILE missing: create it first"; exit 1; }
 env_value() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2-; }
 PORT_A="$(env_value API_A_PORT)"; PORT_B="$(env_value API_B_PORT)"; ADMIN_PORT="$(env_value ADMIN_PORT)"
-[[ -n "$PORT_A" && -n "$PORT_B" && -n "$ADMIN_PORT" ]] || { echo "API_A_PORT / API_B_PORT / ADMIN_PORT missing in $ENV_FILE"; exit 1; }
+REALTIME_PORT="$(env_value REALTIME_PORT)"
+[[ -n "$PORT_A" && -n "$PORT_B" && -n "$ADMIN_PORT" && -n "$REALTIME_PORT" ]] || { echo "API_A_PORT / API_B_PORT / ADMIN_PORT / REALTIME_PORT missing in $ENV_FILE"; exit 1; }
 if [[ "$ROLE" == "admin" && ! -f "/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf" ]]; then
   echo "set up the $INSTANCE api site first (the admin site uses its upstream)"; exit 1
 fi
@@ -53,10 +54,10 @@ if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
 fi
 
 echo "==> Nginx site"
-export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT APP_DIR_NAME
+export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT REALTIME_PORT APP_DIR_NAME
 # Literal names on purpose: envsubst replaces only these, leaving Nginx's own $variables alone.
 # shellcheck disable=SC2016
-VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${APP_DIR_NAME}'
+VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${REALTIME_PORT} ${APP_DIR_NAME}'
 # http-level pieces (upstream, rate-limit zones) belong to the instance's api site.
 HTTP_CONF=""
 if [[ "$ROLE" == "api" ]]; then

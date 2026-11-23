@@ -15,7 +15,7 @@ const PERIODS: BoardPeriod[] = ["DAILY", "WEEKLY", "MONTHLY", "ALL_TIME"];
 const SCOPES: BoardScope[] = ["GLOBAL", "DISTRICT", "BLOCK", "VILLAGE"];
 const MEDAL = ["#C9A227", "#9AA3AE", "#B07A4A"];
 
-/** Leaderboards now; live quizzes and challenges join this tab next. */
+/** Live quizzes with friends, and leaderboards. */
 export default function CompeteScreen() {
   const { c, space, radius } = useTheme();
   const { t, pick } = useT();
@@ -88,6 +88,33 @@ export default function CompeteScreen() {
       <Text variant="title" weight="bold" style={{ marginTop: space[2] }}>
         {t("competeTitle")}
       </Text>
+      <Card>
+        <Row>
+          <Ionicons name="flash" size={24} color={c.accent} />
+          <View style={{ flex: 1 }}>
+            <Text variant="heading" weight="semibold">
+              {t("liveTitle")}
+            </Text>
+            <Text variant="caption" color={c.textMuted}>
+              {t("liveBody")}
+            </Text>
+          </View>
+        </Row>
+        <Row>
+          <Button
+            title={t("hostLive")}
+            icon="people"
+            onPress={() => router.push("/live-host")}
+            style={{ flex: 1 }}
+          />
+          <Button
+            title={t("joinLive")}
+            variant="secondary"
+            onPress={() => router.push("/live-join")}
+            style={{ flex: 1 }}
+          />
+        </Row>
+      </Card>
       <Text variant="heading" weight="semibold">
         {t("leaderboards")}
       </Text>

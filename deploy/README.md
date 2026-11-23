@@ -24,6 +24,8 @@ Internet ──▶ Cloudflare (proxied) ──443──▶ Nginx (host, shared, 
           admin         Next.js admin panel, non-root, read-only filesystem, loopback only
           prefect       Prefect server (schedules, run history); dashboard on loopback only
           engine        content engine: serves and runs the scheduled jobs; lowest CPU priority
+          realtime      live quizzes (Socket.IO, same image as the API); /socket.io/ via Nginx
+          worker        background jobs (BullMQ): outbox relay, tests, leaderboards
           browser       headless Chromium (playwright run-server) for JavaScript-only sources;
                         alone on its own network with the engine: no route to the data services
           pgbouncer     connection pooler (transaction mode)

@@ -167,6 +167,7 @@ jobs:
           ADMIN_PORT=3092
           API_A_PORT=3093
           API_B_PORT=3094
+          REALTIME_PORT=3095
           PREFECT_PORT=3096
           BETTER_AUTH_URL=https://api.example.test
           ADMIN_URL=https://admin.example.test
@@ -193,6 +194,7 @@ jobs:
           curl -fsS http://127.0.0.1:3093/ready && curl -fsS http://127.0.0.1:3094/ready
           curl -fsS -o /dev/null http://127.0.0.1:3092/sign-in
           curl -fsS http://127.0.0.1:3096/api/health
+          curl -fsS http://127.0.0.1:3095/health
           # The background worker is up and has registered its scheduled jobs.
           for _ in $(seq 1 20); do
             docker compose -p examprep_ci -f "$APP_DIR/docker-compose.yml" logs worker | grep -q "worker started" && break

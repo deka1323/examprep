@@ -81,6 +81,21 @@ Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mob
 - **Rebuild:** Postgres (`attempts.points`) is the source of truth. `rebuildPeriod` rebuilds any period's boards from it under temporary keys and swaps them in, e.g. after losing Redis.
 - `GET /leaderboards?scope&period&paperId&subjectId` returns the top 50, the student's own place and how many are on the board. A local board without a place set answers 422 `NO_PLACE`.
 
+### Live quizzes (realtime service)
+
+Same image, `node dist/realtime.js` (Socket.IO on its own port; Nginx sends `/socket.io/` there with WebSocket upgrade). Players connect with their session token (`auth.token`).
+
+- **Hosting:** `POST /v1/live` picks the questions (as practice does), creates the quiz and a game with a 6-letter code. `GET /v1/live/:code` previews it.
+- **Socket events:**
+  - from the app: `live:join {code}`, `live:start`, `live:answer {index, option}`, `live:sync`
+  - from the server: `live:players`, `live:countdown`, `live:question` (no key), `live:progress`, `live:reveal` (key, counts, leaders), `live:you` (to each player), `live:podium`, `live:final`, `live:cancelled`
+- **The server runs the game** (`src/live/engine.ts`):
+  - state and deadlines live in Redis (`live:due`); every instance looks for due games and a lock lets only one move each, so the Redis adapter plus sticky sessions scale it out, and a restart resumes running games
+  - one answer per player per question, accepted until the deadline plus 750 ms; the question ends early once everyone has answered
+  - scoring: 500 for a right answer, plus up to 500 for speed
+- **Saved at the end:** ranks and scores on `live_participants`, and each player's answers as a LIVE attempt, which feeds learning, streaks and leaderboards like practice. Lobbies nobody starts close after 30 minutes.
+- **Tests:** `src/live/live.int.test.ts` plays a whole game over real sockets.
+
 ### Maths
 
 Question text writes maths as `$…$` (inline) or `$$…$$` (its own line). When a question is approved or edited, `src/math.ts` turns each expression into SVG with MathJax 4 (stored in `question_translations.rendered_math`), so phones only draw it: no maths engine on a 2 GB device, sharp at every reading size, and it works offline.

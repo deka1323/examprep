@@ -63,7 +63,7 @@ if activate_release "$TAG"; then
   log "Deployed $TAG: healthy"
 else
   log "New release failed its health check"
-  compose logs --tail 80 api-a api-b worker admin browser engine || true
+  compose logs --tail 80 api-a api-b realtime worker admin browser engine || true
   if [[ -n "$PREVIOUS" ]]; then
     log "Rolling back to $PREVIOUS"
     activate_release "$PREVIOUS" && log "Rolled back to $PREVIOUS"
