@@ -99,6 +99,9 @@ model QuestionTranslation {
   /// Short "why the others are wrong" notes, one per option (null where nothing to add).
   optionRationales    Json?     @map("option_rationales")
   isMachineTranslated Boolean   @default(false) @map("is_machine_translated")
+  /// The text's maths ($…$, $$…$$) pre-rendered to SVG, keyed "I:<tex>" / "D:<tex>"
+  /// (apps/api/src/math.ts). Null: no maths; {}: maths that could not be rendered.
+  renderedMath        Json?     @map("rendered_math")
   reviewedAt          DateTime? @map("reviewed_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { renderTexts, type RenderedMathMap } from "../math.ts";
 import type { Database } from "@examprep/db";
 import { questionDraftPayloadSchema, type QuestionDraftPayload } from "@examprep/shared";
 
@@ -20,7 +21,28 @@ export function contentHash(payload: QuestionDraftPayload): string {
 }
 
 /** Question translations to store, from a contract payload (Assamese marked machine-written). */
-export function translationRows(payload: QuestionDraftPayload, reviewedAt: Date) {
+/** Maths in each language's text, rendered to SVG (before the transaction: it takes time). */
+export async function payloadMath(payload: QuestionDraftPayload) {
+  const out: Partial<Record<"as" | "en", RenderedMathMap | null>> = {};
+  for (const [lang, t] of Object.entries(payload.translations) as Array<
+    ["as" | "en", (typeof payload.translations)["en"] | undefined]
+  >) {
+    if (!t) continue;
+    out[lang] = await renderTexts([
+      t.stem,
+      ...t.options,
+      t.explanation,
+      ...(t.optionRationales ?? []),
+    ]);
+  }
+  return out;
+}
+
+export function translationRows(
+  payload: QuestionDraftPayload,
+  reviewedAt: Date,
+  math: Awaited<ReturnType<typeof payloadMath>> = {},
+) {
   return Object.entries(payload.translations).flatMap(([lang, t]) =>
     t
       ? [
@@ -32,6 +54,7 @@ export function translationRows(payload: QuestionDraftPayload, reviewedAt: Date)
             optionRationales: t.optionRationales ?? undefined,
             isMachineTranslated: lang === "as",
             reviewedAt,
+            renderedMath: (math[lang as "as" | "en"] ?? undefined) as object | undefined,
           },
         ]
       : [],
@@ -106,7 +129,7 @@ export async function promoteDraft(
     throw new PromoteError("DUPLICATE", `same question already exists (Q#${duplicate.number})`);
 
   const now = new Date();
-  const translations = translationRows(payload, now);
+  const translations = translationRows(payload, now, await payloadMath(payload));
 
   return db.$transaction(async (tx) => {
     const question = await tx.question.create({

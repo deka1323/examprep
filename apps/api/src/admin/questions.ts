@@ -5,7 +5,7 @@ import { z } from "zod";
 import { audit } from "./audit.ts";
 import type { AdminApp, AdminDeps } from "./context.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
-import { contentHash, topicIds, translationRows } from "./promote.ts";
+import { contentHash, payloadMath, topicIds, translationRows } from "./promote.ts";
 
 const questionInclude = {
   translations: true,
@@ -89,6 +89,7 @@ export async function republishQuestion(
     corrected = parsed.data;
   }
   const now = new Date();
+  const math = corrected ? await payloadMath(corrected) : {};
 
   return db.$transaction(async (tx) => {
     if (corrected) {
@@ -134,7 +135,7 @@ export async function republishQuestion(
           sourceUrl: corrected.sourceUrl ?? null,
           contentHash: hash,
           version: { increment: 1 },
-          translations: { create: translationRows(corrected, now) },
+          translations: { create: translationRows(corrected, now, math) },
           topics: {
             create: corrected.topicPaths.map((path, index) => ({
               topicId: byPath.get(path)!,

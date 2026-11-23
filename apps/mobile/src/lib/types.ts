@@ -5,12 +5,19 @@ export type Level = "EASY" | "MEDIUM" | "HARD";
 export type Mode = Level | "MIXED" | "ADAPTIVE";
 export type ReadingTheme = "SYSTEM" | "LIGHT" | "DARK" | "SEPIA";
 
+/** Maths pre-rendered by the server, keyed "I:<tex>" (inline) / "D:<tex>" (display). */
+export type MathMap = Record<
+  string,
+  { svg: string; widthEx: number; heightEx: number; verticalAlignEx: number }
+>;
+
 export interface QuestionText {
   stem: string;
   options: string[];
   explanation: string | null;
   optionRationales: Array<string | null> | null;
   isMachineTranslated: boolean;
+  math: MathMap | null;
 }
 
 export interface Question {

@@ -30,6 +30,7 @@ Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mob
 | `GET /papers/:id/exam-info`       | Live recruitment cycles: dates, links, and the countdown to the exam                          |
 | `GET /home`                       | Everything the home screen shows, in one round trip                                           |
 | `POST /practice`                  | A practice set for a paper, subject or topic, in a difficulty mode                            |
+| `POST /packs`                     | An offline pack: up to 400 unseen questions for a paper, with its syllabus map                |
 | `GET /daily-quiz?paperId=`        | Today's daily quiz and whether it is done                                                     |
 | `POST /attempts`                  | Submit an attempt (practice, quiz or revision); idempotent by `clientAttemptId`               |
 | `GET /revision`, `POST /revision` | Counts and sets: due reviews, mistakes, guesses, bookmarks                                    |
@@ -47,6 +48,14 @@ Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mob
   - the day's usage and goal, **points** (difficulty-weighted, 500 a day max for ranking), **streak** (IST days, freezes cover missed days)
   - an `attempt.submitted` outbox event for workers (leaderboards, badges)
 - **Phone clocks are not trusted:** times more than 30 days old or in the future become the server's time.
+
+### Maths
+
+Question text writes maths as `$…$` (inline) or `$$…$$` (its own line). When a question is approved or edited, `src/math.ts` turns each expression into SVG with MathJax 4 (stored in `question_translations.rendered_math`), so phones only draw it: no maths engine on a 2 GB device, sharp at every reading size, and it works offline.
+
+- The SVGs use `currentColor`, so they follow the app's theme.
+- The font parts that school and exam maths need are bundled into the API image. An expression needing anything else, or with a TeX error, is shown as typed.
+- Questions approved before rendering existed get their SVGs the first time they are served.
 
 The rules are pure functions in `src/student/learning.ts` with unit tests; the flows are covered by `src/student/student.int.test.ts` against real Postgres and Redis.
 

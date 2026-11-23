@@ -10,12 +10,9 @@ import {
   NotoSansBengali_600SemiBold,
   NotoSansBengali_700Bold,
 } from "@expo-google-fonts/noto-sans-bengali";
-import {
-  QueryClient,
-  QueryClientProvider,
-  focusManager,
-  onlineManager,
-} from "@tanstack/react-query";
+import { QueryClient, focusManager, onlineManager } from "@tanstack/react-query";
+import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -26,16 +23,33 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ensureSession, Offline } from "@/lib/api.ts";
+import { storage } from "@/lib/storage.ts";
 import { flushOutbox } from "@/lib/outbox.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Screens keep their last data on the phone, so home, practice and progress still show when
+// there is no connection (and open instantly on the next launch).
+const persister = createSyncStoragePersister({
+  storage: {
+    getItem: (key) => storage.getString(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => {
+      storage.remove(key);
+    },
+  },
+  key: "query-cache",
+  throttleTime: 2000,
+});
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 60_000,
-      gcTime: 24 * 60 * 60 * 1000,
+      gcTime: 7 * DAY_MS,
       // No retries for "no connection": screens show their offline state at once.
       retry: (count, error) => !(error instanceof Offline) && count < 2,
     },
@@ -81,7 +95,10 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <QueryClientProvider client={queryClient}>
+        <PersistQueryClientProvider
+          client={queryClient}
+          persistOptions={{ persister, maxAge: 7 * DAY_MS }}
+        >
           <StatusBar style={theme.name === "dark" ? "light" : "dark"} />
           <Stack
             screenOptions={{
@@ -97,7 +114,7 @@ export default function RootLayout() {
             <Stack.Screen name="session" options={{ gestureEnabled: false }} />
             <Stack.Screen name="result" options={{ gestureEnabled: false }} />
           </Stack>
-        </QueryClientProvider>
+        </PersistQueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

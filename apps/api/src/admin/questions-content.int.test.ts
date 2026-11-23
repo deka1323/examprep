@@ -135,6 +135,19 @@ describe("question embeddings", () => {
     expect(await embeddingModel(edited)).toBeNull(); // left for the embed-questions job
   });
 
+  it("renders the maths of an approved question to SVG", async () => {
+    const withMath = payload("What is $\\frac{1}{4}$ of 200?", ["25", "50", "75", "100"]);
+    const id = await approve(await embeddedDraft(withMath));
+    const en = await runtime.db.questionTranslation.findFirstOrThrow({
+      where: { questionId: id, language: "EN" },
+    });
+    expect(Object.keys(en.renderedMath as object)).toEqual(["I:\\frac{1}{4}"]);
+    const as = await runtime.db.questionTranslation.findFirstOrThrow({
+      where: { questionId: id, language: "AS" },
+    });
+    expect(as.renderedMath).toBeNull(); // no maths in that text
+  });
+
   it("editing a question's text drops its stale embedding", async () => {
     const id = await approve(await embeddedDraft());
     await suspendWithReports(id, 1);

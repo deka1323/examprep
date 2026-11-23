@@ -1,20 +1,27 @@
 import { readingScale } from "@examprep/ui-tokens";
 import { router } from "expo-router";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { Button, Card, Chip, IconButton, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
+import { readPack, refreshPack, remaining } from "@/lib/pack.ts";
+import { usePrimaryPaper } from "@/lib/paper.ts";
 import { clampScale, useSettings } from "@/lib/settings.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { ReadingTheme } from "@/lib/types.ts";
 
 const THEMES: ReadingTheme[] = ["SYSTEM", "LIGHT", "DARK", "SEPIA"];
 const GOALS = [10, 20, 30, 50, 100];
+const PACK_SIZES = [50, 150, 300];
 
 export default function SettingsScreen() {
   const { c, space } = useTheme();
   const { t } = useT();
   const s = useSettings();
+  const paperId = usePrimaryPaper();
+  const [saved, setSaved] = useState(() => (paperId ? remaining(readPack(paperId)) : 0));
+  const [updating, setUpdating] = useState(false);
 
   const section = (title: string, body: React.ReactNode) => (
     <Card>
@@ -118,6 +125,39 @@ export default function SettingsScreen() {
             />
           ))}
         </Row>,
+      )}
+      {section(
+        t("offlineQuestions"),
+        <View style={{ gap: space[2] }}>
+          <Text>{t("offlineAvailable", { n: saved })}</Text>
+          <Text variant="caption" color={c.textMuted}>
+            {t("packSize")}
+          </Text>
+          <Row>
+            {PACK_SIZES.map((n) => (
+              <Chip
+                key={n}
+                label={String(n)}
+                selected={s.packSize === n}
+                onPress={() => s.update({ packSize: n })}
+              />
+            ))}
+          </Row>
+          {paperId ? (
+            <Button
+              title={t("updateNow")}
+              variant="secondary"
+              icon="cloud-download-outline"
+              loading={updating}
+              onPress={async () => {
+                setUpdating(true);
+                const pack = await refreshPack(paperId, s.packSize, true);
+                setSaved(remaining(pack));
+                setUpdating(false);
+              }}
+            />
+          ) : null}
+        </View>,
       )}
       {section(
         t("myExam"),

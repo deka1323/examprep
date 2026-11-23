@@ -1,5 +1,7 @@
 import type { Database } from "@examprep/db";
 
+import { renderTexts, type RenderedMathMap } from "../math.ts";
+
 /** A question as the app shows it: both languages, the key and explanations (practice gives
  * feedback straight away and must work offline), the topic chip, and the student's bookmark. */
 export interface AppQuestion {
@@ -21,6 +23,8 @@ export interface AppQuestion {
         explanation: string | null;
         optionRationales: Array<string | null> | null;
         isMachineTranslated: boolean;
+        /** Maths in the text as SVG, keyed "I:<tex>" (inline) / "D:<tex>" (display). */
+        math: RenderedMathMap | null;
       }
     >
   >;
@@ -43,6 +47,10 @@ export async function loadQuestions(
       userStates: { where: { userId }, select: { isBookmarked: true, note: true } },
     },
   });
+  await fillMissingMath(
+    db,
+    rows.flatMap((row) => row.translations),
+  );
   const byId = new Map(rows.map((row) => [row.id, row]));
   return ids.flatMap((id) => {
     const q = byId.get(id);
@@ -56,6 +64,7 @@ export async function loadQuestions(
         explanation: t.explanation,
         optionRationales: (t.optionRationales as Array<string | null> | null) ?? null,
         isMachineTranslated: t.isMachineTranslated,
+        math: (t.renderedMath as RenderedMathMap | null) ?? null,
       };
     }
     return [
@@ -77,4 +86,33 @@ export async function loadQuestions(
       },
     ];
   });
+}
+
+/**
+ * Questions approved before maths rendering existed (or edited outside the admin API) get their
+ * SVGs the first time they are served, and keep them.
+ */
+async function fillMissingMath(
+  db: Database,
+  translations: Array<{
+    questionId: string;
+    language: "AS" | "EN";
+    stem: string;
+    options: unknown;
+    explanation: string | null;
+    renderedMath: unknown;
+  }>,
+) {
+  for (const t of translations) {
+    if (t.renderedMath !== null) continue;
+    const texts = [t.stem, ...(t.options as string[]), t.explanation];
+    if (!texts.some((text) => text?.includes("$"))) continue;
+    const math = await renderTexts(texts);
+    if (!math) continue;
+    t.renderedMath = math;
+    await db.questionTranslation.update({
+      where: { questionId_language: { questionId: t.questionId, language: t.language } },
+      data: { renderedMath: math as object },
+    });
+  }
 }

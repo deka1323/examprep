@@ -1,13 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Button, Card, Loading, Message, ProgressBar, Row, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
+import { refreshPack } from "@/lib/pack.ts";
+import { useSettings } from "@/lib/settings.ts";
 import { useSession } from "@/lib/session.ts";
 import { startDailyQuiz, startRevision } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -21,6 +23,12 @@ export default function HomeScreen() {
   const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
   const [starting, setStarting] = useState(false);
   const data = home.data;
+  const packSize = useSettings((s) => s.packSize);
+
+  // Keep questions on the phone for when there is no connection (quietly, when it runs low).
+  useEffect(() => {
+    if (data?.paper) refreshPack(data.paper.id, packSize).catch(() => undefined);
+  }, [data?.paper, packSize]);
 
   const answered = current
     ? Object.values(current.answers).filter((a) => a.selected !== null).length

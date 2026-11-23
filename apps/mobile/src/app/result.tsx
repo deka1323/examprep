@@ -7,6 +7,7 @@ import { Pressable, View } from "react-native";
 import { QuestionView, textsFor } from "@/components/question-view.tsx";
 import { Button, Card, ProgressBar, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
+import { plainText } from "@/lib/plain-text.ts";
 import { useResult } from "@/lib/result.ts";
 import { useSettings } from "@/lib/settings.ts";
 import { startRevision } from "@/lib/start.ts";
@@ -152,7 +153,7 @@ export default function ResultScreen() {
               <Row style={{ alignItems: "flex-start" }}>
                 <Ionicons name={icon[status]} size={20} color={color} />
                 <Text numberOfLines={expanded ? undefined : 2} style={{ flex: 1 }}>
-                  {`${index + 1}. ${textsFor(q, settings.questionLanguage, false)[0]?.stem ?? ""}`}
+                  {`${index + 1}. ${plainText(textsFor(q, settings.questionLanguage, false)[0]?.stem ?? "")}`}
                 </Text>
               </Row>
             </Pressable>

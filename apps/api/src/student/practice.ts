@@ -67,6 +67,55 @@ export function registerPractice(app: StudentApp, { db }: StudentDeps) {
     }
   });
 
+  /**
+   * An offline pack: questions for practice without a connection, chosen like online practice
+   * (never-seen first, weighted by the syllabus), with the syllabus map the app needs to offer
+   * practice by subject and topic offline. Bounded in size: cheap phones and costly data.
+   */
+  app.post("/packs", async (c) => {
+    const body = await readBody(
+      c,
+      z
+        .object({ examPaperId: z.uuid(), size: z.number().int().min(20).max(400).default(150) })
+        .strict(),
+    );
+    if (!body.ok) return body.response;
+    const userId = c.get("student").id;
+    const syllabus = await db.syllabus.findFirst({
+      where: { examPaperId: body.data.examPaperId, status: "PUBLISHED" },
+      include: {
+        subjects: { include: { topics: { include: { topic: { select: { path: true } } } } } },
+      },
+    });
+    if (!syllabus)
+      return c.json(
+        { error: "INVALID_SCOPE", message: "this paper has no published syllabus yet" },
+        422,
+      );
+    const scope = await resolveScope(db, { examPaperId: body.data.examPaperId });
+    const picked = await pickQuestions(db, {
+      userId,
+      scope,
+      levels: ["EASY", "MEDIUM", "HARD"],
+      count: body.data.size,
+    });
+    return c.json({
+      examPaperId: body.data.examPaperId,
+      generatedAt: new Date().toISOString(),
+      unseen: picked.unseen,
+      topics: syllabus.subjects.flatMap((s) =>
+        s.topics.map((t) => ({
+          subjectId: s.subjectId,
+          topicId: t.topicId,
+          path: t.topic.path,
+          includeDescendants: t.includeDescendants,
+          maxDifficulty: t.maxDifficulty,
+        })),
+      ),
+      questions: await loadQuestions(db, picked.ids, userId),
+    });
+  });
+
   app.get("/daily-quiz", async (c) => {
     const paperId = z.uuid().safeParse(c.req.query("paperId"));
     if (!paperId.success)

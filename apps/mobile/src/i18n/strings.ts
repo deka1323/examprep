@@ -74,6 +74,13 @@ export const en = {
   noQuestions: "No questions here yet. Try another topic.",
   allSeen: "You've seen every question here: these are the ones from longest ago.",
   syllabusNotReady: "The syllabus for this exam is being prepared.",
+  offlineSet: "No connection: practising with questions saved on your phone.",
+  offlineEmpty:
+    "No connection, and no saved questions for this yet. Connect once to download some.",
+  offlineQuestions: "Offline questions",
+  offlineAvailable: "{n} questions saved on this phone",
+  packSize: "How many to keep",
+  updateNow: "Update now",
 
   // Question screen
   questionOf: "{n} of {total}",
@@ -234,6 +241,12 @@ export const as: Record<Key, string> = {
   noQuestions: "ইয়াত এতিয়াও প্ৰশ্ন নাই। আন এটা বিষয় চেষ্টা কৰক।",
   allSeen: "ইয়াৰ সকলো প্ৰশ্ন আপুনি চাইছে: এইবোৰ বহুদিন আগতে চোৱা প্ৰশ্ন।",
   syllabusNotReady: "এই পৰীক্ষাৰ পাঠ্যক্ৰম প্ৰস্তুত কৰা হৈছে।",
+  offlineSet: "সংযোগ নাই: ফোনত ৰখা প্ৰশ্নৰে অনুশীলন কৰা হৈছে।",
+  offlineEmpty: "সংযোগ নাই, আৰু ইয়াৰ বাবে ৰখা প্ৰশ্নও নাই। কিছু ডাউনলোড কৰিবলৈ এবাৰ সংযোগ কৰক।",
+  offlineQuestions: "অফলাইন প্ৰশ্ন",
+  offlineAvailable: "এই ফোনত {n}টা প্ৰশ্ন ৰখা আছে",
+  packSize: "কিমানটা ৰাখিব",
+  updateNow: "এতিয়াই আপডেট কৰক",
 
   questionOf: "{total}টাৰ {n} নং",
   guessed: "মই অনুমান কৰিছিলোঁ",

@@ -20,6 +20,12 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
 ## How it holds up on a cheap phone with a bad connection
 
 - **Offline answers.** A finished set is saved on the phone before it is sent. Sets that could not be sent are retried on launch and whenever the app returns. The server keys each set by its id, so a retry never counts twice.
+- **Offline practice.** A pack of not-yet-seen questions for the student's paper is kept on the phone and refreshed quietly when it runs low or is a week old. Its size is the student's choice in Settings: 50, 150 (default) or 300 questions.
+  - With no connection, practice by paper, subject or topic draws from the pack (a note says so).
+  - Questions practised online or offline are marked so the pack doesn't repeat them.
+  - Screens keep their last data (cached on the phone for a week), so home and practice open without a connection.
+  - The pack is stored in MMKV: a few hundred questions, well under a megabyte, read whole. A local database (op-sqlite) becomes worthwhile only if whole question banks are downloaded.
+- **Maths** arrives as SVG drawn by the server and is shown inline (on the text baseline, following the reading size and theme colour) or as its own line, scrolling sideways when wide. One-line previews show it as plain text (¾ → 3/4).
 - **No CSS runtime.** Styles come straight from `@examprep/ui-tokens` through a typed theme (`src/lib/theme.tsx`): the same colours, type scale and spacing as the admin panel and website, WCAG-checked.
 - **Fonts are bundled.** Noto Sans Bengali is used automatically for any Assamese text (ৰ, ৱ and conjuncts), Inter for Latin.
 - **Interface text.** Every string lives in `src/i18n/strings.ts` in both languages; a missing translation is a compile error. **The Assamese wording is a first draft and needs a native speaker's review before release.**
@@ -38,6 +44,5 @@ On a phone: a development build (`npx eas-cli build --profile development --plat
 
 ## Not yet
 
-- Offline question packs (a local database of downloaded questions) and maths rendered as SVG by the server: next slice.
 - Play package name and app name are placeholders (`com.examprep.app`, "Examprep") until the brand is chosen.
 - Tests and Compete tabs arrive with mocks and live quizzes (Phase 3).

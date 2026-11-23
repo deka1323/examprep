@@ -368,6 +368,78 @@ describe("practice", () => {
   });
 });
 
+describe("offline packs", () => {
+  it("packs unseen questions with the syllabus map, and leaves out what was already done", async () => {
+    const token = await anonymous();
+    type Pack = {
+      questions: Array<{ id: string; correctOption: number; translations: { as: unknown } }>;
+      topics: Array<{ subjectId: string; path: string }>;
+    };
+    const first = await json<Pack>(
+      "POST",
+      "/v1/packs",
+      { examPaperId: ids.paper, size: 20 },
+      token,
+    );
+    expect(first.questions).toHaveLength(12);
+    expect(first.topics).toEqual([
+      expect.objectContaining({ subjectId: ids.maths, path: "maths/percentage" }),
+    ]);
+    expect(first.questions[0]!.translations.as).toBeTruthy();
+
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt({ source: "OFFLINE_SYNC" }, answers(first.questions.slice(0, 4), ["right"])),
+      token,
+    );
+    const done = new Set(first.questions.slice(0, 4).map((q) => q.id));
+    const next = await json<Pack & { unseen: number }>(
+      "POST",
+      "/v1/packs",
+      { examPaperId: ids.paper, size: 20 },
+      token,
+    );
+    expect(next.unseen).toBe(8); // the 4 answered ones only top the pack up
+    expect(next.questions.filter((q) => !done.has(q.id))).toHaveLength(8);
+  });
+});
+
+describe("maths", () => {
+  it("serves maths as SVG, rendering it once for questions that predate rendering", async () => {
+    const token = await anonymous();
+    const q = await runtime.db.question.create({
+      data: {
+        origin: "MANUAL",
+        status: "PUBLISHED",
+        difficulty: "EASY",
+        correctOption: 0,
+        contentHash: "math-question",
+        translations: {
+          create: [
+            { language: "EN", stem: "If $x^2 = 49$, what is $x$?", options: ["7", "6", "5", "4"] },
+          ],
+        },
+        topics: { create: { topicId: ids.pct! } },
+      },
+    });
+    const set = await json<{
+      questions: Array<{
+        id: string;
+        translations: { en: { math: Record<string, { svg: string }> } };
+      }>;
+    }>("POST", "/v1/practice", { topicId: ids.pct, count: 50 }, token);
+    const served = set.questions.find((x) => x.id === q.id)!;
+    expect(Object.keys(served.translations.en.math)).toEqual(["I:x^2 = 49", "I:x"]);
+    expect(served.translations.en.math["I:x"]!.svg).toMatch(/^<svg/);
+    const stored = await runtime.db.questionTranslation.findFirstOrThrow({
+      where: { questionId: q.id },
+    });
+    expect(stored.renderedMath).not.toBeNull();
+    await runtime.db.question.delete({ where: { id: q.id } });
+  });
+});
+
 describe("daily quiz and home", () => {
   it("serves today's quiz, accepts only its questions, and shows it done on home", async () => {
     const now = Date.now();

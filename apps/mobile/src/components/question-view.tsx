@@ -61,6 +61,7 @@ export function QuestionView({
             variant="questionStem"
             weight="medium"
             color={index > 0 ? c.textMuted : undefined}
+            math={text.math}
           />
         ))}
       </View>
@@ -146,14 +147,13 @@ export function QuestionView({
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 {texts.map((text, which) => (
-                  <Text
+                  <RichText
                     key={which}
+                    text={text.options[index] ?? ""}
                     variant="option"
-                    reading
                     color={which > 0 ? c.textMuted : undefined}
-                  >
-                    {text.options[index] ?? ""}
-                  </Text>
+                    math={text.math}
+                  />
                 ))}
               </View>
             </Pressable>
@@ -178,7 +178,7 @@ export function QuestionView({
               {t("explanation")}
             </Text>
           </Row>
-          <RichText text={main.explanation} variant="explanation" />
+          <RichText text={main.explanation} variant="explanation" math={main.math} />
           {selected !== null &&
           selected !== question.correctOption &&
           main.optionRationales?.[selected] ? (

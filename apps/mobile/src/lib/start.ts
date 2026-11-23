@@ -1,6 +1,8 @@
 import { router } from "expo-router";
 
 import { api } from "./api.ts";
+import { markUsed } from "./pack.ts";
+import { useSettings } from "./settings.ts";
 import { useSession, type SessionKind } from "./session.ts";
 import type { Mode, Question } from "./types.ts";
 
@@ -14,6 +16,7 @@ export function openSession(input: {
   subjectId?: string | null;
   topicId?: string | null;
   mode?: Mode;
+  offline?: boolean;
 }) {
   useSession.getState().start({
     kind: input.kind,
@@ -24,7 +27,13 @@ export function openSession(input: {
     topicId: input.topicId ?? null,
     mode: input.mode ?? "MIXED",
     questions: input.questions,
+    offline: input.offline ?? false,
   });
+  // Practised now: an offline pack should not offer these again.
+  markUsed(
+    input.examPaperId ?? useSettings.getState().primaryPaperId,
+    input.questions.map((q) => q.id),
+  );
   router.push("/session");
 }
 

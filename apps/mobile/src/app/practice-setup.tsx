@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { Button, Chip, Message, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
+import { offlineSet } from "@/lib/pack.ts";
 import { openSession } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { Mode, Question } from "@/lib/types.ts";
@@ -55,7 +56,33 @@ export default function PracticeSetup() {
         mode,
       });
     } catch (error) {
-      setProblem(error instanceof Offline ? t("offline") : t("somethingWrong"));
+      if (!(error instanceof Offline)) {
+        setProblem(t("somethingWrong"));
+        return;
+      }
+      // No connection: practise from the questions saved on the phone.
+      const questions = offlineSet({
+        paperId: params.paperId,
+        subjectId: params.subjectId,
+        topicId: params.topicId,
+        mode,
+        count,
+      });
+      if (questions.length === 0) {
+        setProblem(t("offlineEmpty"));
+        return;
+      }
+      router.back();
+      openSession({
+        kind: "PRACTICE",
+        title: params.title,
+        questions,
+        examPaperId: params.paperId,
+        subjectId: params.subjectId ?? null,
+        topicId: params.topicId ?? null,
+        mode,
+        offline: true,
+      });
     } finally {
       setLoading(false);
     }

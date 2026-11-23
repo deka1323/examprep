@@ -16,6 +16,8 @@ export interface Settings {
   dailyGoal: number;
   primaryPaperId: string | null;
   onboarded: boolean;
+  /** Questions kept on the phone for offline practice (smaller for low data). */
+  packSize: number;
 }
 
 const KEY = "settings";
@@ -28,6 +30,7 @@ const defaults: Settings = {
   dailyGoal: 30,
   primaryPaperId: null,
   onboarded: false,
+  packSize: 150,
 };
 
 interface SettingsStore extends Settings {

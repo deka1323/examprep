@@ -27,6 +27,8 @@ export interface Session {
   index: number;
   answers: Record<string, Answer>;
   startedAt: string;
+  /** Built from the questions saved on the phone because there was no connection. */
+  offline?: boolean;
 }
 
 const KEY = "session.current";

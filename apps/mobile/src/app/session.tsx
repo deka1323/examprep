@@ -152,6 +152,11 @@ export default function SessionScreen() {
         </Row>
         <View style={{ paddingHorizontal: space[2] }}>
           <ProgressBar value={(session.index + 1) / session.questions.length} />
+          {session.offline && session.index === 0 ? (
+            <Text variant="caption" color={c.caution} style={{ marginTop: space[1] }}>
+              {t("offlineSet")}
+            </Text>
+          ) : null}
         </View>
       </View>
 
