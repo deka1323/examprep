@@ -43,6 +43,7 @@ export interface Profile {
   readingFontScale: number;
   readingTheme: ReadingTheme;
   dailyGoalQuestions: number;
+  leaderboardVisibility: "PUBLIC" | "GROUPS_ONLY" | "HIDDEN";
 }
 
 export interface Me {
@@ -241,4 +242,30 @@ export interface TestResultView {
   rank: { rank: number; of: number; percentile: number; districtRank: number | null } | null;
   weakTopics: Array<{ id: string; nameEn: string; nameAs: string | null }>;
   solutions: Array<Question & { selectedOption: number | null; isCorrect: boolean | null }> | null;
+}
+
+export type BoardScope = "GLOBAL" | "DISTRICT" | "BLOCK" | "VILLAGE";
+export type BoardPeriod = "DAILY" | "WEEKLY" | "MONTHLY" | "ALL_TIME";
+
+export interface BoardRow {
+  rank: number;
+  userId: string;
+  name: string;
+  district: { nameEn: string; nameAs: string | null } | null;
+  points: number;
+}
+
+export interface Board {
+  scope: BoardScope;
+  place: { nameEn: string; nameAs: string | null } | null;
+  period: BoardPeriod;
+  eligible: boolean;
+  rows: BoardRow[];
+  me: { rank: number; points: number } | null;
+  total: number;
+}
+
+export interface PreviousBoard {
+  rows: BoardRow[];
+  me: { rank: number; points: number } | null;
 }

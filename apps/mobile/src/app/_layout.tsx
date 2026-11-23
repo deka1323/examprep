@@ -22,7 +22,7 @@ import { AppState, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { ensureSession, Offline } from "@/lib/api.ts";
+import { ApiError, ensureSession, Offline } from "@/lib/api.ts";
 import { storage } from "@/lib/storage.ts";
 import { flushOutbox } from "@/lib/outbox.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -50,8 +50,12 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 60_000,
       gcTime: 7 * DAY_MS,
-      // No retries for "no connection": screens show their offline state at once.
-      retry: (count, error) => !(error instanceof Offline) && count < 2,
+      // No retries for "no connection" (screens show their offline state at once) or for
+      // answers the server means (4xx: not found, not allowed, choose your place…).
+      retry: (count, error) =>
+        !(error instanceof Offline) &&
+        !(error instanceof ApiError && error.status < 500) &&
+        count < 2,
     },
   },
 });

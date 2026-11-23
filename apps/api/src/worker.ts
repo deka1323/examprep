@@ -7,6 +7,8 @@ import { z } from "zod";
 
 import { createLogger } from "./logger.ts";
 import { createRedis } from "./redis.ts";
+import { handleEvent, snapshotFinishedPeriods } from "./worker/jobs.ts";
+import { pruneOutbox, relayOutbox } from "./worker/outbox.ts";
 import { tickTests } from "./worker/tests-tick.ts";
 
 /**
@@ -30,25 +32,61 @@ const redis = createRedis(env.REDIS_URL);
 // BullMQ needs its own connection that never gives up on a command.
 const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null });
 
-const QUEUE = "maintenance";
-const queue = new Queue(QUEUE, { connection });
-await queue.upsertJobScheduler("tests-tick", { every: 60_000 }, { name: "tests:tick" });
+const deps = { db, redis, logger };
 
-const worker = new Worker(
-  QUEUE,
+// Scheduled maintenance, one at a time.
+const maintenance = new Queue("maintenance", { connection });
+await maintenance.upsertJobScheduler("tests-tick", { every: 60_000 }, { name: "tests:tick" });
+await maintenance.upsertJobScheduler("outbox-relay", { every: 5_000 }, { name: "outbox:relay" });
+await maintenance.upsertJobScheduler(
+  "outbox-prune",
+  { pattern: "40 3 * * *", tz: "Asia/Kolkata" },
+  { name: "outbox:prune" },
+);
+await maintenance.upsertJobScheduler(
+  "leaderboards-snapshot",
+  { pattern: "5 0 * * *", tz: "Asia/Kolkata" },
+  { name: "leaderboards:snapshot" },
+);
+
+// Outbox events, handed over by the relay; several at a time, retried with back-off.
+const events = new Queue("events", { connection });
+
+const maintenanceWorker = new Worker(
+  "maintenance",
   async (job) => {
-    if (job.name === "tests:tick") return tickTests({ db, redis, logger });
-    throw new Error(`unknown job ${job.name}`);
+    switch (job.name) {
+      case "tests:tick":
+        return tickTests(deps);
+      case "outbox:relay":
+        return { relayed: await relayOutbox(db, events) };
+      case "outbox:prune":
+        return { pruned: await pruneOutbox(db) };
+      case "leaderboards:snapshot":
+        return snapshotFinishedPeriods(deps);
+      default:
+        throw new Error(`unknown job ${job.name}`);
+    }
   },
   { connection, concurrency: 1 },
 );
-worker.on("failed", (job, error) => logger.error({ err: error, job: job?.name }, "job failed"));
-logger.info({ queue: QUEUE }, "worker started");
+const eventsWorker = new Worker(
+  "events",
+  async (job) => handleEvent(deps, job.name, (job.data.payload ?? {}) as Record<string, unknown>),
+  { connection, concurrency: 4 },
+);
+for (const w of [maintenanceWorker, eventsWorker]) {
+  w.on("failed", (job, error) =>
+    logger.error({ err: error, job: job?.name, queue: w.name }, "job failed"),
+  );
+}
+logger.info({ queues: ["maintenance", "events"] }, "worker started");
 
 async function shutdown(signal: string) {
   logger.info({ signal }, "worker stopping");
-  await worker.close(); // lets the running job finish
-  await queue.close();
+  // Lets the running jobs finish.
+  await Promise.all([maintenanceWorker.close(), eventsWorker.close()]);
+  await Promise.all([maintenance.close(), events.close()]);
   await Promise.allSettled([db.$disconnect(), redis.quit(), connection.quit()]);
   process.exit(0);
 }

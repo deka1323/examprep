@@ -6,6 +6,7 @@ import type { Redis } from "../redis.ts";
 import { registerCatalog } from "./catalog.ts";
 import type { StudentEnv } from "./context.ts";
 import { registerHome } from "./home.ts";
+import { registerLeaderboards } from "./leaderboards.ts";
 import { registerPractice } from "./practice.ts";
 import { registerProfile } from "./profile.ts";
 import { registerTests } from "./tests.ts";
@@ -44,5 +45,6 @@ export function createStudentRouter({
   registerPractice(app, { db });
   registerHome(app, { db });
   registerTests(app, { db, redis });
+  registerLeaderboards(app, { db, redis });
   return app;
 }

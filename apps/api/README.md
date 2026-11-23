@@ -68,6 +68,19 @@ Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mob
   - at the results time they are ranked again and published, with an outbox event
 - Every step is idempotent, and only one of "submit" and "expire" can win.
 
+### Leaderboards and the outbox
+
+- **The outbox:** writes that others react to (an attempt submitted, a test finished, results published…) insert an `outbox_events` row in the same transaction. The worker's relay hands them to BullMQ every 5 seconds (job id = event id) and marks them published; published events are deleted after a week.
+- **Live boards** are Redis sorted sets (`src/worker/leaderboards.ts`), one per area × exam × period:
+  - areas: all of Assam, the student's district, block, village
+  - exams: all exams, one paper, one paper + subject (points split by the subjects of the correct answers)
+  - periods: today, this week, this month, all time (IST)
+- **Counting:** each finished attempt is added once to every board it belongs to; a repeated event is recognised and skipped.
+- **Who appears:** signed-in students only (guests can look), never hidden ones. "Groups only" students show as "Aspirant" outside their groups; every student sees their own name.
+- **Snapshots:** at 00:05 IST the periods that just ended are frozen into `leaderboard_snapshots` (top 100 per board): the day, the week on Mondays, the month on the 1st. `GET /leaderboards/previous` serves them.
+- **Rebuild:** Postgres (`attempts.points`) is the source of truth. `rebuildPeriod` rebuilds any period's boards from it under temporary keys and swaps them in, e.g. after losing Redis.
+- `GET /leaderboards?scope&period&paperId&subjectId` returns the top 50, the student's own place and how many are on the board. A local board without a place set answers 422 `NO_PLACE`.
+
 ### Maths
 
 Question text writes maths as `$…$` (inline) or `$$…$$` (its own line). When a question is approved or edited, `src/math.ts` turns each expression into SVG with MathJax 4 (stored in `question_translations.rendered_math`), so phones only draw it: no maths engine on a 2 GB device, sharp at every reading size, and it works offline.

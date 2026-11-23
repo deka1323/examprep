@@ -1,15 +1,18 @@
 import { readingScale } from "@examprep/ui-tokens";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 
 import { Button, Card, Chip, IconButton, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
+import { useQuery } from "@tanstack/react-query";
+
+import { api } from "@/lib/api.ts";
 import { readPack, refreshPack, remaining } from "@/lib/pack.ts";
 import { usePrimaryPaper } from "@/lib/paper.ts";
 import { clampScale, useSettings } from "@/lib/settings.ts";
 import { useTheme } from "@/lib/theme.tsx";
-import type { ReadingTheme } from "@/lib/types.ts";
+import type { Me, ReadingTheme } from "@/lib/types.ts";
 
 const THEMES: ReadingTheme[] = ["SYSTEM", "LIGHT", "DARK", "SEPIA"];
 const GOALS = [10, 20, 30, 50, 100];
@@ -19,6 +22,7 @@ export default function SettingsScreen() {
   const { c, space } = useTheme();
   const { t } = useT();
   const s = useSettings();
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
   const paperId = usePrimaryPaper();
   const [saved, setSaved] = useState(() => (paperId ? remaining(readPack(paperId)) : 0));
   const [updating, setUpdating] = useState(false);
@@ -125,6 +129,62 @@ export default function SettingsScreen() {
             />
           ))}
         </Row>,
+      )}
+      {section(
+        t("placeTitle"),
+        <Button
+          title={t("change")}
+          variant="secondary"
+          icon="location-outline"
+          onPress={() => router.push("/place")}
+        />,
+      )}
+      {section(
+        t("boardName"),
+        <View style={{ gap: space[2] }}>
+          <TextInput
+            defaultValue={me.data?.profile?.displayName ?? ""}
+            maxLength={40}
+            accessibilityLabel={t("boardName")}
+            onEndEditing={(e) => {
+              const name = e.nativeEvent.text.trim();
+              if (name)
+                api("/me/profile", { method: "PUT", body: { displayName: name } })
+                  .then(() => me.refetch())
+                  .catch(() => undefined);
+            }}
+            style={{
+              minHeight: 48,
+              borderWidth: 1,
+              borderColor: c.border,
+              borderRadius: 12,
+              paddingHorizontal: space[3],
+              color: c.text,
+              backgroundColor: c.surface,
+              fontSize: 16,
+            }}
+          />
+          <Text variant="caption" color={c.textMuted}>
+            {t("boardVisibility")}
+          </Text>
+          <Row style={{ flexWrap: "wrap" }}>
+            {(["PUBLIC", "GROUPS_ONLY", "HIDDEN"] as const).map((v) => (
+              <Chip
+                key={v}
+                label={t(`visibility${v}` as Key)}
+                selected={
+                  (me.data?.profile as { leaderboardVisibility?: string } | null | undefined)
+                    ?.leaderboardVisibility === v
+                }
+                onPress={() =>
+                  api("/me/profile", { method: "PUT", body: { leaderboardVisibility: v } })
+                    .then(() => me.refetch())
+                    .catch(() => undefined)
+                }
+              />
+            ))}
+          </Row>
+        </View>,
       )}
       {section(
         t("offlineQuestions"),

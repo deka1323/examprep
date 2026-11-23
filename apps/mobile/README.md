@@ -17,6 +17,7 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
   - The exam screen: a countdown held by the server (correct even with a wrong phone clock), section and marking, the question palette (answered, not answered, marked, not visited), mark for review, clear answer, and no feedback until the end.
   - Answers are kept on the phone and checkpointed to the server; the test is submitted automatically when time runs out.
   - The result screen: score, sections, rank, percentile and district rank once published, topics to practise next, and solutions after the window closes.
+- **Compete tab:** leaderboards for today, this week, this month and all time, in Assam or the student's district, block or village, for their exam or all exams, with their own place pinned and last period's top 3. Settings hold the name shown, whether to show it, and the place (district → block → panchayat → village).
 - **Result:** right, wrong and skipped counts, points, streak and goal, revise mistakes, a review of every question reached.
 - **Me:** totals, revision (due today, mistakes, guesses, saved), settings (languages, reading size, theme incl. sepia, daily goal, exam), phone sign-in.
 - **Exam info:** dates, links and countdown for the paper's live recruitment cycles.
@@ -49,4 +50,4 @@ On a phone: a development build (`npx eas-cli build --profile development --plat
 ## Not yet
 
 - Play package name and app name are placeholders (`com.examprep.app`, "Examprep") until the brand is chosen.
-- The Compete tab arrives with live quizzes and leaderboards (Phase 3).
+- Live quizzes, challenges and groups join the Compete tab next (Phase 3).
