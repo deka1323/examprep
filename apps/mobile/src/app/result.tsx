@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { QuestionView, textsFor } from "@/components/question-view.tsx";
+import { ShareButton } from "@/components/share-card.tsx";
 import { Button, Card, ProgressBar, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { plainText } from "@/lib/plain-text.ts";
@@ -127,6 +128,31 @@ export default function ResultScreen() {
           icon="podium-outline"
           onPress={() =>
             router.replace({ pathname: "/challenge", params: { code: session.challengeCode! } })
+          }
+        />
+      ) : null}
+      {(summary?.correct ?? right) > 0 ? (
+        <ShareButton
+          data={
+            session.challengeCode
+              ? {
+                  kind: "challenge",
+                  correct: summary?.correct ?? right,
+                  total: session.questions.length,
+                  code: session.challengeCode,
+                }
+              : {
+                  kind: "practice",
+                  title: session.title,
+                  correct: summary?.correct ?? right,
+                  total: reached,
+                  streak: summary?.streak,
+                }
+          }
+          message={
+            session.challengeCode
+              ? t("challengeShareText", { code: session.challengeCode })
+              : undefined
           }
         />
       ) : null}

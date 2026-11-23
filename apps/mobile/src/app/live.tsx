@@ -5,6 +5,7 @@ import { ScrollView, Share, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { QuestionView } from "@/components/question-view.tsx";
+import { ShareButton } from "@/components/share-card.tsx";
 import { Button, Card, Loading, Message, ProgressBar, Row, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
 import { liveSocket, send, type LivePhase, type LiveSnapshot } from "@/lib/live.ts";
@@ -324,6 +325,7 @@ export default function LiveScreen() {
             <Text weight="semibold" style={{ textAlign: "center" }}>
               {t("liveYouFinished", final)}
             </Text>
+            <ShareButton data={{ kind: "live", ...final }} />
           </Card>
         ) : null}
         <Card>

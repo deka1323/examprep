@@ -26,6 +26,9 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
 - **Challenges and groups (Compete tab):**
   - A challenge sends 10 questions from your exam: a code and a link to share, play once, a scoreboard after. The result screen links to it.
   - Groups show this week's points among friends, with the invite code to share. Create, join and leave groups.
+- **Share cards:** a Share button on practice and quiz results, mock-test results, the live podium and challenges; tapping the streak on home shares that too. A sheet shows the card, then the system share menu sends it as a 1080 × 1350 picture (4:5, shown uncropped on WhatsApp status and Instagram) in the app language. On the web preview it uses the browser's share menu or downloads the picture.
+  - **Drawn on the phone, not the server** (`src/components/share-card.tsx`, captured with react-native-view-shot): Android's own text shaping gets Assamese right, while server-side SVG renderers (resvg) broke conjuncts and dropped spaces after vowel signs. It also costs the server nothing and works offline.
+  - Cards keep the brand's light colours whatever theme the app is in, since they are seen outside it.
 - **Compete tab:** leaderboards for today, this week, this month and all time, in Assam or the student's district, block or village, for their exam or all exams, with their own place pinned and last period's top 3. Settings hold the name shown, whether to show it, and the place (district → block → panchayat → village).
 - **Result:** right, wrong and skipped counts, points, streak and goal, revise mistakes, a review of every question reached.
 - **Me:** totals, revision (due today, mistakes, guesses, saved), settings (languages, reading size, theme incl. sepia, daily goal, exam), phone sign-in.

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { ShareSheet } from "@/components/share-card.tsx";
 import { Button, Card, Loading, Message, ProgressBar, Row, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
@@ -22,6 +23,7 @@ export default function HomeScreen() {
   const current = useSession((s) => s.current);
   const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
   const [starting, setStarting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const data = home.data;
   const packSize = useSettings((s) => s.packSize);
 
@@ -131,14 +133,28 @@ export default function HomeScreen() {
                   color={data.today.answered >= data.today.goal ? c.correct : undefined}
                 />
               </Card>
-              <Card style={{ flex: 1 }}>
-                <Ionicons
-                  name="flame"
-                  size={22}
-                  color={data.streak.current > 0 ? c.caution : c.textMuted}
-                />
+              <Card
+                style={{ flex: 1 }}
+                onPress={data.streak.current >= 2 ? () => setSharing(true) : undefined}
+                accessibilityLabel={`${t("streakDays", { n: data.streak.current })}, ${t("share")}`}
+              >
+                <Row style={{ justifyContent: "space-between" }}>
+                  <Ionicons
+                    name="flame"
+                    size={22}
+                    color={data.streak.current > 0 ? c.caution : c.textMuted}
+                  />
+                  {data.streak.current >= 2 ? (
+                    <Ionicons name="share-social-outline" size={18} color={c.textMuted} />
+                  ) : null}
+                </Row>
                 <Text weight="semibold">{t("streakDays", { n: data.streak.current })}</Text>
               </Card>
+              <ShareSheet
+                visible={sharing}
+                onClose={() => setSharing(false)}
+                data={{ kind: "streak", days: data.streak.current }}
+              />
             </Row>
 
             {data.revisionDue > 0 ? (

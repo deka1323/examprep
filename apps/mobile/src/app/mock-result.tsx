@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { QuestionView, textsFor } from "@/components/question-view.tsx";
+import { ShareButton } from "@/components/share-card.tsx";
 import {
   Button,
   Card,
@@ -101,6 +102,15 @@ export default function MockResult() {
               </Text>
             )}
           </Card>
+          <ShareButton
+            data={{
+              kind: "test",
+              title: lang === "as" && data.test.titleAs ? data.test.titleAs : data.test.titleEn,
+              score: data.score,
+              total: data.test.totalMarks,
+              rank: data.rank,
+            }}
+          />
 
           {data.sections.length ? (
             <Card>

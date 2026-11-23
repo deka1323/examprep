@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { Share, View } from "react-native";
 
+import { ShareButton } from "@/components/share-card.tsx";
 import { Button, Card, IconButton, Loading, Message, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, ApiError } from "@/lib/api.ts";
@@ -24,6 +25,7 @@ export default function ChallengeScreen() {
     staleTime: 0,
   });
   const data = challenge.data;
+  const mine = data?.board.find((row) => row.isMe);
   const notFound = challenge.error instanceof ApiError && challenge.error.status === 404;
 
   return (
@@ -72,7 +74,18 @@ export default function ChallengeScreen() {
             ) : data.played ? (
               <Text color={c.textMuted}>{t("challengePlayed")}</Text>
             ) : null}
-            {data.open ? (
+            {data.open && mine ? (
+              <ShareButton
+                title={t("challengeShare")}
+                data={{
+                  kind: "challenge",
+                  correct: mine.correct,
+                  total: mine.total,
+                  code: data.inviteCode,
+                }}
+                message={t("challengeShareText", { code: data.inviteCode })}
+              />
+            ) : data.open ? (
               <Button
                 title={t("challengeShare")}
                 variant="secondary"
