@@ -1,7 +1,10 @@
 import { createDatabase } from "@examprep/db";
+import type { JWTVerifyGetKey } from "jose";
 
 import { createAdminRouter } from "./admin/routes.ts";
 import { createApp } from "./app.ts";
+import { playFromEnv, type PlayApi } from "./billing/play.ts";
+import { createRtdnRouter } from "./billing/rtdn.ts";
 import { createStudentRouter } from "./student/routes.ts";
 import { consoleOtpSender, createAuth, disabledOtpSender, type OtpSender } from "./auth.ts";
 import type { Env } from "./env.ts";
@@ -12,6 +15,10 @@ import { createRedis } from "./redis.ts";
 export interface RuntimeOverrides {
   /** Integration tests capture OTP codes instead of logging them. */
   otp?: OtpSender;
+  /** Integration tests stand in for Google Play. */
+  play?: PlayApi;
+  /** Integration tests sign Play notifications with their own key. */
+  rtdnKeys?: JWTVerifyGetKey;
 }
 
 /** Wires the real dependencies together. Used by the server and by integration tests. */
@@ -33,6 +40,16 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
       (env.OTP_DELIVERY === "disabled" ? disabledOtpSender : consoleOtpSender(logger)),
   });
 
+  const play = overrides.play ?? playFromEnv(env);
+  const rtdn =
+    env.PLAY_PACKAGE_NAME && env.PLAY_RTDN_AUDIENCE && env.PLAY_RTDN_SERVICE_ACCOUNT
+      ? {
+          packageName: env.PLAY_PACKAGE_NAME,
+          audience: env.PLAY_RTDN_AUDIENCE,
+          serviceAccount: env.PLAY_RTDN_SERVICE_ACCOUNT,
+        }
+      : null;
+
   const app = createApp({
     logger,
     adminUrl: env.ADMIN_URL,
@@ -43,15 +60,16 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
       redis: () => redis.ping(),
     },
     minSupportedBuild: cachedMinSupportedBuild(db),
-    admin: createAdminRouter({ db, auth }),
-    student: createStudentRouter({ db, auth, redis }),
+    admin: createAdminRouter({ db, auth, redis }),
+    student: createStudentRouter({ db, auth, redis, play, logger }),
+    billing: createRtdnRouter({ db, redis, play, logger, config: rtdn, keys: overrides.rtdnKeys }),
   });
 
   async function close() {
     await Promise.allSettled([db.$disconnect(), redis.quit()]);
   }
 
-  return { env, logger, db, redis, auth, app, close };
+  return { env, logger, db, redis, auth, play, app, close };
 }
 
 export type Runtime = ReturnType<typeof createRuntime>;

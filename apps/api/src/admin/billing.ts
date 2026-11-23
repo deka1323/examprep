@@ -1,0 +1,446 @@
+import type { Prisma } from "@examprep/db";
+import { z } from "zod";
+
+import { DEFAULT_TIERS, forgetAccess, forgetTiers, tierConfig } from "../billing/access.ts";
+import type { Redis } from "../redis.ts";
+import { audit } from "./audit.ts";
+import type { AdminApp, AdminDeps } from "./context.ts";
+import { isUniqueViolation, readBody } from "./http.ts";
+
+const uuid = z.uuid();
+const when = z.iso.datetime({ offset: true });
+
+/** What the paywall lists under a plan, in both languages. */
+const features = z
+  .array(
+    z
+      .object({ en: z.string().trim().min(1).max(120), as: z.string().trim().max(120).nullable() })
+      .strict(),
+  )
+  .max(12);
+
+const planFields = {
+  code: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joined by hyphens"),
+  nameEn: z.string().trim().min(2).max(80),
+  nameAs: z.string().trim().min(1).max(80).nullable(),
+  tier: z.enum(["BASIC", "PRO"]),
+  scope: z.enum(["SINGLE_EXAM", "ALL_EXAMS"]),
+  billing: z.enum(["SUBSCRIPTION", "EXAM_PASS"]),
+  playProductId: z.string().regex(/^[a-z0-9][a-z0-9._]{0,98}$/, "a Play product id"),
+  playBasePlanId: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "a Play base plan id")
+    .nullable(),
+  examPaperId: uuid.nullable(),
+  displayPricePaise: z.number().int().min(0).max(10_000_000),
+  features,
+  isActive: z.boolean(),
+  sortOrder: z.number().int().min(0).max(1000),
+};
+const planCreate = z
+  .object({
+    ...planFields,
+    nameAs: planFields.nameAs.default(null),
+    playBasePlanId: planFields.playBasePlanId.default(null),
+    examPaperId: planFields.examPaperId.default(null),
+    features: features.default([]),
+    isActive: z.boolean().default(false),
+    sortOrder: planFields.sortOrder.default(0),
+  })
+  .strict();
+const planPatch = z.object(planFields).partial().strict();
+
+/** Subscriptions are sold through a base plan; exam passes are one-time products without one. */
+function planProblem(plan: {
+  billing: string;
+  playBasePlanId: string | null;
+  scope: string;
+  examPaperId: string | null;
+}) {
+  if (plan.billing === "SUBSCRIPTION" && !plan.playBasePlanId)
+    return "a subscription needs its Play base plan id";
+  if (plan.billing === "EXAM_PASS" && plan.playBasePlanId)
+    return "an exam pass is a one-time product: no base plan";
+  if (plan.scope === "ALL_EXAMS" && plan.examPaperId)
+    return "an all-exams plan can't be tied to one paper";
+  return null;
+}
+
+const offerFields = {
+  playOfferId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "a Play offer id"),
+  kind: z.enum(["INTRO", "FREE_TRIAL", "DISCOUNT", "SEASONAL", "CREATOR", "WIN_BACK"]),
+  labelEn: z.string().trim().min(2).max(80),
+  labelAs: z.string().trim().min(1).max(80).nullable(),
+  discountPct: z.number().int().min(1).max(100).nullable(),
+  freeDays: z.number().int().min(1).max(365).nullable(),
+  isAutoApplied: z.boolean(),
+  validFrom: when.nullable(),
+  validUntil: when.nullable(),
+  isActive: z.boolean(),
+};
+const offerCreate = z
+  .object({
+    ...offerFields,
+    labelAs: offerFields.labelAs.default(null),
+    discountPct: offerFields.discountPct.default(null),
+    freeDays: offerFields.freeDays.default(null),
+    isAutoApplied: z.boolean().default(false),
+    validFrom: offerFields.validFrom.default(null),
+    validUntil: offerFields.validUntil.default(null),
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+const offerPatch = z.object(offerFields).partial().strict();
+
+const dates = <T extends { validFrom?: string | null; validUntil?: string | null }>(body: T) => ({
+  ...body,
+  ...(body.validFrom !== undefined
+    ? { validFrom: body.validFrom ? new Date(body.validFrom) : null }
+    : {}),
+  ...(body.validUntil !== undefined
+    ? { validUntil: body.validUntil ? new Date(body.validUntil) : null }
+    : {}),
+});
+
+/** Plans, offers, tier limits, and each student's purchases and access. */
+export function registerBilling(app: AdminApp, { db, redis }: AdminDeps & { redis: Redis }) {
+  // ---- Plans ----------------------------------------------------------------------------------
+  app.get("/plans", async (c) =>
+    c.json(
+      await db.plan.findMany({
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        include: {
+          examPaper: { select: { id: true, nameEn: true } },
+          offers: { orderBy: { playOfferId: "asc" } },
+          _count: { select: { purchases: true } },
+        },
+      }),
+    ),
+  );
+
+  app.post("/plans", async (c) => {
+    const body = await readBody(c, planCreate);
+    if (!body.ok) return body.response;
+    const problem = planProblem(body.data);
+    if (problem) return c.json({ error: "VALIDATION", message: problem }, 400);
+    const staff = c.get("staff");
+    try {
+      const plan = await db.$transaction(async (tx) => {
+        const created = await tx.plan.create({
+          data: { ...body.data, features: body.data.features as Prisma.InputJsonValue },
+        });
+        await audit(tx, {
+          actorId: staff.id,
+          action: "plan.create",
+          entity: "plan",
+          entityId: created.id,
+          after: created,
+        });
+        return created;
+      });
+      return c.json(plan, 201);
+    } catch (error) {
+      if (isUniqueViolation(error))
+        return c.json({ error: "DUPLICATE", message: "code or Play product already used" }, 409);
+      throw error;
+    }
+  });
+
+  app.patch("/plans/:id", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const body = await readBody(c, planPatch);
+    if (!body.ok) return body.response;
+    const before = await db.plan.findUnique({
+      where: { id: id.data },
+      include: { _count: { select: { purchases: true } } },
+    });
+    if (!before) return c.json({ error: "NOT_FOUND" }, 404);
+    const next = { ...before, ...body.data };
+    const problem = planProblem(next);
+    if (problem) return c.json({ error: "VALIDATION", message: problem }, 400);
+    // Once sold, what a plan *is* stays fixed: past purchases must keep meaning the same thing.
+    const fixed = ["tier", "scope", "billing", "playProductId", "playBasePlanId", "examPaperId"];
+    if (
+      before._count.purchases > 0 &&
+      fixed.some(
+        (key) =>
+          key in body.data &&
+          body.data[key as keyof typeof body.data] !== before[key as keyof typeof before],
+      )
+    )
+      return c.json(
+        {
+          error: "LOCKED",
+          message: "this plan has purchases: create a new plan instead of changing what it sells",
+        },
+        409,
+      );
+    const staff = c.get("staff");
+    try {
+      const plan = await db.$transaction(async (tx) => {
+        const updated = await tx.plan.update({
+          where: { id: id.data },
+          data: {
+            ...body.data,
+            ...(body.data.features
+              ? { features: body.data.features as Prisma.InputJsonValue }
+              : {}),
+          },
+        });
+        await audit(tx, {
+          actorId: staff.id,
+          action: "plan.update",
+          entity: "plan",
+          entityId: id.data,
+          before,
+          after: updated,
+        });
+        return updated;
+      });
+      return c.json(plan);
+    } catch (error) {
+      if (isUniqueViolation(error))
+        return c.json({ error: "DUPLICATE", message: "code or Play product already used" }, 409);
+      throw error;
+    }
+  });
+
+  // ---- Offers (created in Play Console first; this tells the app when to show them) ----------
+  app.post("/plans/:id/offers", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const body = await readBody(c, offerCreate);
+    if (!body.ok) return body.response;
+    const plan = await db.plan.findUnique({ where: { id: id.data }, select: { billing: true } });
+    if (!plan) return c.json({ error: "NOT_FOUND" }, 404);
+    if (plan.billing !== "SUBSCRIPTION")
+      return c.json(
+        { error: "VALIDATION", message: "Play offers exist only on subscriptions" },
+        400,
+      );
+    const staff = c.get("staff");
+    try {
+      const offer = await db.$transaction(async (tx) => {
+        const created = await tx.playOffer.create({
+          data: { ...dates(body.data), planId: id.data },
+        });
+        await audit(tx, {
+          actorId: staff.id,
+          action: "offer.create",
+          entity: "play_offer",
+          entityId: created.id,
+          after: created,
+        });
+        return created;
+      });
+      return c.json(offer, 201);
+    } catch (error) {
+      if (isUniqueViolation(error))
+        return c.json({ error: "DUPLICATE", message: "this plan already has that offer" }, 409);
+      throw error;
+    }
+  });
+
+  app.patch("/offers/:id", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const body = await readBody(c, offerPatch);
+    if (!body.ok) return body.response;
+    const before = await db.playOffer.findUnique({ where: { id: id.data } });
+    if (!before) return c.json({ error: "NOT_FOUND" }, 404);
+    const staff = c.get("staff");
+    const offer = await db.$transaction(async (tx) => {
+      const updated = await tx.playOffer.update({ where: { id: id.data }, data: dates(body.data) });
+      await audit(tx, {
+        actorId: staff.id,
+        action: "offer.update",
+        entity: "play_offer",
+        entityId: id.data,
+        before,
+        after: updated,
+      });
+      return updated;
+    });
+    return c.json(offer);
+  });
+
+  // ---- Tier limits (remote config) ----------------------------------------------------------
+  app.get("/tiers", async (c) => {
+    const row = await db.appConfig.findUnique({ where: { key: "tiers" } });
+    const parsed = tierConfig.safeParse(row?.value);
+    return c.json({
+      value: parsed.success ? parsed.data : DEFAULT_TIERS,
+      isDefault: !parsed.success,
+      defaults: DEFAULT_TIERS,
+    });
+  });
+
+  app.put("/tiers", async (c) => {
+    const body = await readBody(c, tierConfig);
+    if (!body.ok) return body.response;
+    const staff = c.get("staff");
+    await db.$transaction(async (tx) => {
+      const before = await tx.appConfig.findUnique({ where: { key: "tiers" } });
+      const value = body.data as Prisma.InputJsonValue;
+      await tx.appConfig.upsert({
+        where: { key: "tiers" },
+        create: {
+          key: "tiers",
+          value,
+          description: "What each plan tier may do",
+          updatedById: staff.id,
+        },
+        update: { value, version: { increment: 1 }, updatedById: staff.id },
+      });
+      await audit(tx, {
+        actorId: staff.id,
+        action: "config.update",
+        entity: "app_config",
+        entityId: "tiers",
+        before: before?.value,
+        after: body.data,
+      });
+    });
+    await forgetTiers(redis);
+    return c.json(body.data);
+  });
+
+  // ---- A student's plan ------------------------------------------------------------------------
+  /** Find a student by phone number (or user id) to see their purchases and access. */
+  app.get("/students", async (c) => {
+    const q = (c.req.query("q") ?? "").trim();
+    if (q.length < 4) return c.json([]);
+    const byId = uuid.safeParse(q).success;
+    const digits = q.replace(/\D/g, "");
+    const users = await db.user.findMany({
+      where: {
+        kind: "STUDENT",
+        OR: [
+          ...(byId ? [{ id: q }] : []),
+          ...(digits.length >= 4 ? [{ phoneNumber: { contains: digits } }] : []),
+        ],
+      },
+      take: 20,
+      select: {
+        id: true,
+        phoneNumber: true,
+        createdAt: true,
+        profile: { select: { displayName: true } },
+      },
+    });
+    return c.json(users);
+  });
+
+  app.get("/students/:id/billing", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const [user, purchases, entitlements] = await Promise.all([
+      db.user.findFirst({
+        where: { id: id.data, kind: "STUDENT" },
+        select: { id: true, phoneNumber: true, profile: { select: { displayName: true } } },
+      }),
+      db.purchase.findMany({
+        where: { userId: id.data },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          state: true,
+          orderId: true,
+          autoRenewing: true,
+          acknowledged: true,
+          pricePaise: true,
+          startsAt: true,
+          expiresAt: true,
+          createdAt: true,
+          plan: { select: { code: true, nameEn: true } },
+          examPaper: { select: { nameEn: true } },
+        },
+      }),
+      db.entitlement.findMany({
+        where: { userId: id.data },
+        orderBy: { endsAt: "desc" },
+        include: { examPaper: { select: { nameEn: true } } },
+      }),
+    ]);
+    if (!user) return c.json({ error: "NOT_FOUND" }, 404);
+    return c.json({ user, purchases, entitlements });
+  });
+
+  /** Staff grants: support goodwill, a payment problem, a giveaway winner. Always with a reason. */
+  app.post("/students/:id/entitlements", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const body = await readBody(
+      c,
+      z
+        .object({
+          tier: z.enum(["BASIC", "PRO"]),
+          examPaperId: uuid.nullable().default(null),
+          days: z.number().int().min(1).max(400),
+          note: z.string().trim().min(3).max(300),
+        })
+        .strict(),
+    );
+    if (!body.ok) return body.response;
+    const user = await db.user.count({ where: { id: id.data, kind: "STUDENT" } });
+    if (!user) return c.json({ error: "NOT_FOUND" }, 404);
+    const staff = c.get("staff");
+    const now = new Date();
+    const grant = await db.$transaction(async (tx) => {
+      const created = await tx.entitlement.create({
+        data: {
+          userId: id.data,
+          tier: body.data.tier,
+          examPaperId: body.data.examPaperId,
+          source: "STAFF_GRANT",
+          startsAt: now,
+          endsAt: new Date(now.getTime() + body.data.days * 86_400_000),
+          note: body.data.note,
+        },
+      });
+      await audit(tx, {
+        actorId: staff.id,
+        action: "entitlement.grant",
+        entity: "entitlement",
+        entityId: created.id,
+        after: created,
+      });
+      return created;
+    });
+    await forgetAccess(redis, id.data);
+    return c.json(grant, 201);
+  });
+
+  /** Ends a grant now. Paid access is ended by refunding in Play (the notification does the rest). */
+  app.post("/entitlements/:id/revoke", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const before = await db.entitlement.findUnique({ where: { id: id.data } });
+    if (!before) return c.json({ error: "NOT_FOUND" }, 404);
+    if (before.source === "PURCHASE")
+      return c.json(
+        { error: "LOCKED", message: "refund the purchase in Play Console to end paid access" },
+        409,
+      );
+    const staff = c.get("staff");
+    const now = new Date();
+    const updated = await db.$transaction(async (tx) => {
+      const row = await tx.entitlement.update({
+        where: { id: id.data },
+        data: { revokedAt: now, endsAt: before.endsAt > now ? now : before.endsAt },
+      });
+      await audit(tx, {
+        actorId: staff.id,
+        action: "entitlement.revoke",
+        entity: "entitlement",
+        entityId: id.data,
+        before,
+        after: row,
+      });
+      return row;
+    });
+    await forgetAccess(redis, before.userId);
+    return c.json(updated);
+  });
+}

@@ -184,6 +184,18 @@ Optional: `VPS_USER` (default `examprep_deploy`), `VPS_SSH_PORT` (default 22).
 
 Push to `dev`: qa deploys and seeds itself. Then merge `dev` into `main` and run Deploy for production. Sign in at `https://admin.<domain>` with `SEED_ADMIN_EMAIL` and change the password.
 
+### 8. Google Play billing (when the Play account exists)
+
+Until these are set, the app shows the plans but no buy button, and the API answers purchases with 503.
+
+1. **Products in Play Console:** create each subscription (with its base plans and any offers) and each one-time exam pass. Then add them in the admin's _Plans_ page with the same ids, and switch them on.
+2. **Service account for the API:** in Google Cloud, create a service account with a JSON key and enable the _Google Play Android Developer API_. In Play Console → _Users and permissions_, invite its email with _View financial data_ and _Manage orders and subscriptions_. Put the key in `.env` as `PLAY_SERVICE_ACCOUNT_JSON` (`base64 -w0 key.json`), and the package name as `PLAY_PACKAGE_NAME`.
+3. **Real-time developer notifications:**
+   - Create a Pub/Sub topic and grant `google-play-developer-notifications@system.gserviceaccount.com` _Pub/Sub Publisher_ on it.
+   - Add a **push** subscription to `https://api.<domain>/billing/play/rtdn` with authentication on, signed as a service account of yours, with that URL as the audience.
+   - Set `PLAY_RTDN_AUDIENCE` (the URL) and `PLAY_RTDN_SERVICE_ACCOUNT` (that account's email), then enter the topic in Play Console → _Monetization setup_ and send a test notification.
+4. Redeploy. The worker starts its daily 04:10 IST reconcile once the Play settings are present.
+
 ## Everyday operations
 
 All on the server as `examprep_deploy`, inside the instance's directory:
@@ -224,6 +236,4 @@ These come with their phases:
 
 - WAL-G continuous archiving (point-in-time recovery)
 - the public website
-- realtime
-- workers
 - OpenTelemetry export

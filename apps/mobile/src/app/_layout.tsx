@@ -23,6 +23,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError, ensureSession, Offline } from "@/lib/api.ts";
+import { startBilling } from "@/lib/billing.ts";
 import { storage } from "@/lib/storage.ts";
 import { flushOutbox } from "@/lib/outbox.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -88,6 +89,8 @@ export default function RootLayout() {
       .then(() => flushOutbox())
       .catch(() => undefined)
       .finally(() => setSessionReady(true));
+    // Play purchases: listen for checkouts and send any that were never reported.
+    startBilling(queryClient).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -117,6 +120,10 @@ export default function RootLayout() {
             />
             <Stack.Screen name="session" options={{ gestureEnabled: false }} />
             <Stack.Screen name="result" options={{ gestureEnabled: false }} />
+            <Stack.Screen
+              name="plans"
+              options={{ presentation: "modal", animation: "slide_from_bottom" }}
+            />
           </Stack>
         </PersistQueryClientProvider>
       </SafeAreaProvider>

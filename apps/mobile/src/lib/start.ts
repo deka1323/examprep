@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 
-import { api } from "./api.ts";
+import { api, PaymentRequired } from "./api.ts";
 import { markUsed } from "./pack.ts";
 import { useSettings } from "./settings.ts";
 import { useSession, type SessionKind } from "./session.ts";
@@ -54,10 +54,17 @@ export async function startRevision(
   source: "due" | "mistakes" | "guesses" | "bookmarks",
   title: string,
 ) {
-  const set = await api<{ questions: Question[] }>("/revision", {
-    method: "POST",
-    body: { source, count: 10 },
-  });
+  let set: { questions: Question[] };
+  try {
+    set = await api<{ questions: Question[] }>("/revision", {
+      method: "POST",
+      body: { source, count: 10 },
+    });
+  } catch (error) {
+    // Today's free questions are used up: the paywall has opened instead.
+    if (error instanceof PaymentRequired) return true;
+    throw error;
+  }
   if (set.questions.length === 0) return false;
   openSession({ kind: "REVISION", title, questions: set.questions });
   return true;

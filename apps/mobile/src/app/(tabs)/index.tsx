@@ -132,6 +132,17 @@ export default function HomeScreen() {
                   value={data.today.answered / Math.max(1, data.today.goal)}
                   color={data.today.answered >= data.today.goal ? c.correct : undefined}
                 />
+                {data.plan.remaining !== null ? (
+                  <Text
+                    variant="caption"
+                    color={data.plan.remaining > 0 ? c.textMuted : c.caution}
+                    onPress={() => router.push("/plans")}
+                  >
+                    {data.plan.remaining > 0
+                      ? t("freeLeft", { n: data.plan.remaining })
+                      : t("freeLeftNone")}
+                  </Text>
+                ) : null}
               </Card>
               <Card
                 style={{ flex: 1 }}

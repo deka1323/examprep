@@ -105,6 +105,40 @@ Same image, `node dist/realtime.js` (Socket.IO on its own port; Nginx sends `/so
   - Inside a group members see each other's names unless someone hid themselves entirely.
   - The owner can remove members. An owner who leaves hands the group to the longest-standing member, and an empty group is deleted.
 
+### Plans and Google Play billing
+
+Free, Basic and Pro. What each tier gets is remote config (`app_config` key `tiers`, edited in the admin's _Plans_ page, applied within a minute). Defaults:
+
+| Tier  | Practice questions a day | Paid mock tests | Ads |
+| ----- | ------------------------ | --------------- | --- |
+| Free  | 60                       | no              | yes |
+| Basic | unlimited                | no              | no  |
+| Pro   | unlimited                | yes             | no  |
+
+A plan covers all exams or the student's main exam. It is sold as a Play subscription (base plan, optional offers) or a one-time **exam pass**, which lasts until a week after the paper's last announced exam date (a year if none is announced, never less than 30 days).
+
+| Endpoint                  | Purpose                                                                                            |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `GET /plans`              | The paywall: plans on sale with seasonal offers, the tiers compared, the student's plan, `canBuy`  |
+| `GET /me/plan`            | The student's tier and limits (for a paper with `?paperId=`) and the grants behind them            |
+| `POST /purchases`         | Report a Play purchase (after checkout or on restore): verified with Play, granted, acknowledged   |
+| `POST /billing/play/rtdn` | Play's real-time notifications via Pub/Sub push (outside `/v1`; signed Google OIDC token required) |
+
+- **Play is the truth for payments; `entitlements` is the truth for access.**
+  - The app never decides access: it sends the purchase token and the server asks the Play Developer API (`src/billing/play.ts`, a service account).
+  - `src/billing/sync.ts` brings the purchase and its entitlement up to date. Repeats are harmless, so the app, Play's notifications and the reconcile can all call it in any order.
+- **Who owns a purchase:** the app sets the student's id as Play's `obfuscatedAccountId` at checkout. A token can only be claimed by that account, and only once. Buying needs a verified phone, so a plan survives a new phone.
+- **States:**
+  - Active, in grace and canceled-but-not-lapsed subscriptions give access until the paid period ends.
+  - On hold, paused and expired ones give none.
+  - Refunds and chargebacks (voided purchases) revoke access at once.
+  - An upgrade or downgrade ends the old purchase.
+- **Acknowledgement:** Play refunds purchases left unacknowledged for 3 days. The server acknowledges after granting, and the worker's daily reconcile (04:10 IST) retries any that failed. It also re-checks renewals and lapses due within a day, and pending purchases.
+- **Limits:** `/practice` and `/revision` answer **402** `DAILY_LIMIT` when the free day's questions are used up, and paid tests answer 402 `LOCKED`. The app opens the paywall on any 402. Offline packs are not limited by the server; the app counts offline answers itself. Starting the daily quiz is always free.
+- **Access is cached** per student in Redis (5 minutes, or until the first grant ends) and cleared on every change.
+- **Staff** manage plans, offers, tier limits and grants (always with a reason, audited) in the admin. Paid access ends only by refunding in Play Console.
+- **Setup** (service account, Pub/Sub push, env): [deploy/README.md](../../deploy/README.md#8-google-play-billing-when-the-play-account-exists).
+
 ### Maths
 
 Question text writes maths as `$…$` (inline) or `$$…$$` (its own line). When a question is approved or edited, `src/math.ts` turns each expression into SVG with MathJax 4 (stored in `question_translations.rendered_math`), so phones only draw it: no maths engine on a 2 GB device, sharp at every reading size, and it works offline.

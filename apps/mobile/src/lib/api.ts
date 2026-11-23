@@ -14,6 +14,15 @@ export class ApiError extends Error {
 /** Thrown when the API says this build is too old (HTTP 426). */
 export class UpgradeRequired extends ApiError {}
 
+/** Thrown when the student's plan doesn't cover it (HTTP 402): the paywall opens. */
+export class PaymentRequired extends ApiError {}
+
+let paymentRequired: ((code: string) => void) | null = null;
+/** Registers what happens on a 402 (the billing module opens the paywall). */
+export function onPaymentRequired(handler: (code: string) => void) {
+  paymentRequired = handler;
+}
+
 /** Thrown when there is no connection: callers keep working offline where they can. */
 export class Offline extends Error {}
 
@@ -71,6 +80,14 @@ async function request(
   if (response.status === 426) throw new UpgradeRequired(426, "UPGRADE_REQUIRED", "please update");
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+    if (response.status === 402) {
+      paymentRequired?.(body.error ?? "PAYMENT_REQUIRED");
+      throw new PaymentRequired(
+        402,
+        body.error ?? "PAYMENT_REQUIRED",
+        body.message ?? "needs a plan",
+      );
+    }
     throw new ApiError(
       response.status,
       body.error ?? "ERROR",

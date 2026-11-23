@@ -122,6 +122,7 @@ export interface Home {
   streak: { current: number; freezes: number };
   revisionDue: number;
   tip: { id: string; kind: string; title: string | null; body: string } | null;
+  plan: { tier: Tier; ads: boolean; dailyLimit: number | null; remaining: number | null };
 }
 
 export interface RevisionCounts {
@@ -322,4 +323,50 @@ export interface GroupView {
     isMe: boolean;
     weekPoints: number;
   }>;
+}
+
+export type Tier = "FREE" | "BASIC" | "PRO";
+
+export interface TierLimits {
+  dailyQuestions: number | null;
+  paidTests: boolean;
+  ads: boolean;
+}
+
+export interface PlanView {
+  id: string;
+  code: string;
+  nameEn: string;
+  nameAs: string | null;
+  tier: Exclude<Tier, "FREE">;
+  scope: "SINGLE_EXAM" | "ALL_EXAMS";
+  billing: "SUBSCRIPTION" | "EXAM_PASS";
+  playProductId: string;
+  playBasePlanId: string | null;
+  examPaperId: string | null;
+  displayPricePaise: number;
+  features: Array<{ en: string; as: string | null }>;
+  offers: Array<{
+    playOfferId: string;
+    kind: string;
+    labelEn: string;
+    labelAs: string | null;
+    discountPct: number | null;
+    freeDays: number | null;
+    validUntil: string | null;
+  }>;
+}
+
+export interface PlanSummary {
+  tier: Tier;
+  limits: TierLimits;
+  grants: Array<{ tier: Exclude<Tier, "FREE">; paperId: string | null; endsAt: string }>;
+}
+
+export interface PlansView {
+  plans: PlanView[];
+  tiers: Record<Tier, TierLimits>;
+  current: PlanSummary;
+  canBuy: boolean;
+  accountId: string;
 }

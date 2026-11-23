@@ -2,6 +2,8 @@ import type { Database } from "@examprep/db";
 import { z } from "zod";
 
 import { readBody } from "../admin/http.ts";
+import { practiceAllowance } from "../billing/access.ts";
+import type { Redis } from "../redis.ts";
 import type { StudentApp, StudentDeps } from "./context.ts";
 import { istDate } from "./learning.ts";
 import { loadQuestions } from "./questions.ts";
@@ -45,16 +47,38 @@ export async function revisionCounts(db: Database, userId: string, now: Date) {
   return { due, mistakes, guesses, bookmarks };
 }
 
-export function registerPractice(app: StudentApp, { db }: StudentDeps) {
+/** 402 when the free tier's daily questions are used up; otherwise how many may be served. */
+async function allowance(
+  db: StudentDeps["db"],
+  redis: Redis,
+  userId: string,
+  paperId: string | null,
+  wanted: number,
+) {
+  const a = await practiceAllowance(db, redis, userId, paperId);
+  if (a.remaining === null) return { count: wanted };
+  if (a.remaining <= 0) return { blocked: { error: "DAILY_LIMIT", limit: a.limit, used: a.used } };
+  return { count: Math.min(wanted, a.remaining) };
+}
+
+export function registerPractice(app: StudentApp, { db, redis }: StudentDeps & { redis: Redis }) {
   /** A practice set: never-seen questions first, weighted by the syllabus. */
   app.post("/practice", async (c) => {
     const body = await readBody(c, practiceBody);
     if (!body.ok) return body.response;
     const userId = c.get("student").id;
+    const allowed = await allowance(
+      db,
+      redis,
+      userId,
+      body.data.examPaperId ?? null,
+      body.data.count,
+    );
+    if (allowed.blocked) return c.json(allowed.blocked, 402);
     try {
       const scope = await resolveScope(db, body.data);
       const levels = await levelsFor(db, body.data.mode, userId, scope);
-      const picked = await pickQuestions(db, { userId, scope, levels, count: body.data.count });
+      const picked = await pickQuestions(db, { userId, scope, levels, count: allowed.count });
       return c.json({
         questions: await loadQuestions(db, picked.ids, userId),
         unseen: picked.unseen,
@@ -174,6 +198,8 @@ export function registerPractice(app: StudentApp, { db }: StudentDeps) {
     );
     if (!body.ok) return body.response;
     const userId = c.get("student").id;
+    const allowed = await allowance(db, redis, userId, null, body.data.count);
+    if (allowed.blocked) return c.json(allowed.blocked, 402);
     const live = {
       status: "PUBLISHED" as const,
       OR: [{ validUntil: null }, { validUntil: { gt: new Date() } }],
@@ -193,7 +219,7 @@ export function registerPractice(app: StudentApp, { db }: StudentDeps) {
     const states = await db.userQuestionState.findMany({
       where: { ...where, question: live },
       orderBy,
-      take: body.data.count,
+      take: allowed.count,
       select: { questionId: true },
     });
     return c.json({

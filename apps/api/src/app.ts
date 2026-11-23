@@ -21,6 +21,9 @@ export interface AppDeps {
   /** Staff-only admin API, mounted at /admin/v1 (absent in unit tests that don't need it). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   admin?: Hono<any>;
+  /** Server-to-server billing callbacks (Play notifications), mounted at /billing. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
+  billing?: Hono<any>;
   /** The app's API (students), mounted under /v1 behind the minimum-build gate. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   student?: Hono<any>;
@@ -99,6 +102,8 @@ export function createApp(deps: AppDeps) {
     );
     app.route("/admin/v1", deps.admin);
   }
+
+  if (deps.billing) app.route("/billing", deps.billing);
 
   // ---- Versioned API for the app ----------------------------------------------------------
   const v1 = new Hono<{ Variables: Variables }>();

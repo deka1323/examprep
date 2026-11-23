@@ -42,6 +42,10 @@ x-api: &api
     BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL in .env}
     ADMIN_URL: ${ADMIN_URL:?set ADMIN_URL in .env}
     OTP_DELIVERY: ${OTP_DELIVERY:-disabled}
+    PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-}
+    PLAY_SERVICE_ACCOUNT_JSON: ${PLAY_SERVICE_ACCOUNT_JSON:-}
+    PLAY_RTDN_AUDIENCE: ${PLAY_RTDN_AUDIENCE:-}
+    PLAY_RTDN_SERVICE_ACCOUNT: ${PLAY_RTDN_SERVICE_ACCOUNT:-}
     LOG_LEVEL: ${LOG_LEVEL:-info}
     SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
     SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
@@ -181,6 +185,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       REDIS_URL: ${REDIS_URL:?set REDIS_URL in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # The daily purchase reconcile asks Play directly.
+      PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-}
+      PLAY_SERVICE_ACCOUNT_JSON: ${PLAY_SERVICE_ACCOUNT_JSON:-}
     read_only: true
     tmpfs:
       - /tmp

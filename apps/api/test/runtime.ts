@@ -1,8 +1,10 @@
 import { readEnv } from "../src/env.ts";
-import { createRuntime, type Runtime } from "../src/main.ts";
+import { createRuntime, type Runtime, type RuntimeOverrides } from "../src/main.ts";
 
 /** A runtime wired to the integration-test database and Redis, with OTP codes captured. */
-export function createTestRuntime() {
+export function createTestRuntime(
+  extra: { env?: Record<string, string>; overrides?: Omit<RuntimeOverrides, "otp"> } = {},
+) {
   const sentCodes = new Map<string, string>();
   const runtime = createRuntime(
     readEnv({
@@ -13,8 +15,12 @@ export function createTestRuntime() {
       BETTER_AUTH_SECRET: "integration-test-secret-integration-test",
       BETTER_AUTH_URL: "http://localhost:4000",
       ADMIN_URL: "http://localhost:3000",
+      ...extra.env,
     }),
-    { otp: { send: async (phone, code) => void sentCodes.set(phone, code) } },
+    {
+      ...extra.overrides,
+      otp: { send: async (phone, code) => void sentCodes.set(phone, code) },
+    },
   );
   return { runtime, sentCodes };
 }

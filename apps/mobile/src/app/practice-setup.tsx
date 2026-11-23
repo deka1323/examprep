@@ -4,7 +4,7 @@ import { View } from "react-native";
 
 import { Button, Chip, Message, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
-import { api, Offline } from "@/lib/api.ts";
+import { api, Offline, PaymentRequired } from "@/lib/api.ts";
 import { offlineSet } from "@/lib/pack.ts";
 import { openSession } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -56,6 +56,8 @@ export default function PracticeSetup() {
         mode,
       });
     } catch (error) {
+      // Today's free questions are used up: the paywall has opened.
+      if (error instanceof PaymentRequired) return;
       if (!(error instanceof Offline)) {
         setProblem(t("somethingWrong"));
         return;

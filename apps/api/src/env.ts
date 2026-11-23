@@ -1,6 +1,10 @@
 import { loadEnv } from "@examprep/shared";
 import { z } from "zod";
 
+/** Optional settings: an empty value (as Compose passes `${X:-}`) means unset. */
+const optional = <S extends z.ZodType>(inner: S) =>
+  z.preprocess((value) => (value === "" ? undefined : value), inner.optional());
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -31,6 +35,16 @@ const schema = z
      * production.
      */
     DEV_APP_ORIGIN: z.url().optional(),
+    /**
+     * Google Play billing. Without these, purchases answer 503 BILLING_UNAVAILABLE and the app
+     * shows plans without a buy button. The service account needs "View financial data" and
+     * "Manage orders and subscriptions" in Play Console; its JSON key may be base64-encoded.
+     */
+    PLAY_PACKAGE_NAME: optional(z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/)),
+    PLAY_SERVICE_ACCOUNT_JSON: optional(z.string().min(1)),
+    /** Real-time developer notifications: the Pub/Sub push audience and signing account. */
+    PLAY_RTDN_AUDIENCE: optional(z.string().min(1)),
+    PLAY_RTDN_SERVICE_ACCOUNT: optional(z.email()),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== "production") return;

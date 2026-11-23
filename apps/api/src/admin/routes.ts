@@ -3,7 +3,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import type { Auth } from "../auth.ts";
+import type { Redis } from "../redis.ts";
 import { audit } from "./audit.ts";
+import { registerBilling } from "./billing.ts";
 import { registerContent } from "./content.ts";
 import type { AdminEnv } from "./context.ts";
 import { registerFacts } from "./facts.ts";
@@ -19,6 +21,7 @@ import { registerTests } from "./tests.ts";
 interface AdminDeps {
   db: Database;
   auth: Auth;
+  redis: Redis;
 }
 
 const uuid = z.uuid();
@@ -30,7 +33,7 @@ const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joine
  * session (cookie from /api/auth sign-in); every change is written to the audit log in the same
  * transaction.
  */
-export function createAdminRouter({ db, auth }: AdminDeps) {
+export function createAdminRouter({ db, auth, redis }: AdminDeps) {
   const app = new Hono<AdminEnv>();
 
   app.use(async (c, next) => {
@@ -488,6 +491,7 @@ export function createAdminRouter({ db, auth }: AdminDeps) {
   registerContent(app, { db });
   registerSyllabus(app, { db });
   registerTests(app, { db });
+  registerBilling(app, { db, redis });
   registerPyq(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------

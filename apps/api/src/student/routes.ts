@@ -2,7 +2,10 @@ import type { Database } from "@examprep/db";
 import { Hono } from "hono";
 
 import type { Auth } from "../auth.ts";
+import type { PlayApi } from "../billing/play.ts";
+import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
+import { registerBilling } from "./billing.ts";
 import { registerCatalog } from "./catalog.ts";
 import type { StudentEnv } from "./context.ts";
 import { registerHome } from "./home.ts";
@@ -22,10 +25,14 @@ export function createStudentRouter({
   db,
   auth,
   redis,
+  play,
+  logger,
 }: {
   db: Database;
   auth: Auth;
   redis: Redis;
+  play: PlayApi;
+  logger: Logger;
 }) {
   const app = new Hono<StudentEnv>();
 
@@ -44,11 +51,12 @@ export function createStudentRouter({
 
   registerProfile(app, { db });
   registerCatalog(app, { db });
-  registerPractice(app, { db });
-  registerHome(app, { db });
+  registerPractice(app, { db, redis });
+  registerHome(app, { db, redis });
   registerTests(app, { db, redis });
   registerLeaderboards(app, { db, redis });
   registerLive(app, { db, redis });
   registerSocial(app, { db });
+  registerBilling(app, { db, redis, play, logger });
   return app;
 }

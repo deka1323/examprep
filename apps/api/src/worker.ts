@@ -5,6 +5,8 @@ import { Redis as IORedis } from "ioredis";
 import { loadEnv } from "@examprep/shared";
 import { z } from "zod";
 
+import { playFromEnv } from "./billing/play.ts";
+import { reconcilePurchases } from "./billing/sync.ts";
 import { createLogger } from "./logger.ts";
 import { createRedis } from "./redis.ts";
 import { handleEvent, snapshotFinishedPeriods } from "./worker/jobs.ts";
@@ -23,6 +25,15 @@ const env = loadEnv(
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    // Empty (as Compose passes an unset value) means unset.
+    PLAY_PACKAGE_NAME: z
+      .string()
+      .transform((v) => v || undefined)
+      .optional(),
+    PLAY_SERVICE_ACCOUNT_JSON: z
+      .string()
+      .transform((v) => v || undefined)
+      .optional(),
   }),
   process.env,
 );
@@ -33,6 +44,8 @@ const redis = createRedis(env.REDIS_URL);
 const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null });
 
 const deps = { db, redis, logger };
+const play = playFromEnv(env);
+const billingEnabled = Boolean(env.PLAY_PACKAGE_NAME && env.PLAY_SERVICE_ACCOUNT_JSON);
 
 // Scheduled maintenance, one at a time.
 const maintenance = new Queue("maintenance", { connection });
@@ -49,6 +62,17 @@ await maintenance.upsertJobScheduler(
   { name: "leaderboards:snapshot" },
 );
 
+// Safety net for missed Play notifications: renewals, lapses, pending and unacknowledged purchases.
+if (billingEnabled) {
+  await maintenance.upsertJobScheduler(
+    "billing-reconcile",
+    { pattern: "10 4 * * *", tz: "Asia/Kolkata" },
+    { name: "billing:reconcile" },
+  );
+} else {
+  await maintenance.removeJobScheduler("billing-reconcile");
+}
+
 // Outbox events, handed over by the relay; several at a time, retried with back-off.
 const events = new Queue("events", { connection });
 
@@ -64,6 +88,8 @@ const maintenanceWorker = new Worker(
         return { pruned: await pruneOutbox(db) };
       case "leaderboards:snapshot":
         return snapshotFinishedPeriods(deps);
+      case "billing:reconcile":
+        return reconcilePurchases({ ...deps, play });
       default:
         throw new Error(`unknown job ${job.name}`);
     }

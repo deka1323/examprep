@@ -83,7 +83,11 @@ export default function TestsScreen() {
           {test.isFree ? (
             <Chip label={t("free")} tone="good" />
           ) : test.locked ? (
-            <Chip label={t("locked")} tone="warn" />
+            <Chip
+              label={`${t("locked")} · ${t("upgrade")}`}
+              tone="warn"
+              onPress={() => router.push({ pathname: "/plans", params: { reason: "LOCKED" } })}
+            />
           ) : null}
         </Row>
         {live && !test.locked && (!mine || mine.status === "IN_PROGRESS") ? (

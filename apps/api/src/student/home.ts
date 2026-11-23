@@ -1,10 +1,12 @@
+import { accessOf } from "../billing/access.ts";
+import type { Redis } from "../redis.ts";
 import type { StudentApp, StudentDeps } from "./context.ts";
 import { examInfo } from "./catalog.ts";
 import { istDate } from "./learning.ts";
 import { revisionCounts, todaysDailyQuiz } from "./practice.ts";
 
 /** Everything the home screen shows, in one request (slow networks: one round trip). */
-export function registerHome(app: StudentApp, { db }: StudentDeps) {
+export function registerHome(app: StudentApp, { db, redis }: StudentDeps & { redis: Redis }) {
   app.get("/home", async (c) => {
     const { id: userId } = c.get("student");
     const now = new Date();
@@ -29,6 +31,7 @@ export function registerHome(app: StudentApp, { db }: StudentDeps) {
       revisionCounts(db, userId, now),
     ]);
     const paper = primary?.examPaper ?? null;
+    const access = await accessOf(db, redis, userId, paper?.id ?? null, now);
     const [quiz, cycles] = paper
       ? await Promise.all([
           todaysDailyQuiz(db, paper.id, now),
@@ -62,6 +65,16 @@ export function registerHome(app: StudentApp, { db }: StudentDeps) {
       today: { answered: usage?.questionsAnswered ?? 0, goal: profile?.dailyGoalQuestions ?? 30 },
       streak: { current: stats?.currentStreak ?? 0, freezes: stats?.streakFreezes ?? 0 },
       revisionDue: revision.due,
+      // The plan for the main paper, and the free tier's questions left today (null = no limit).
+      plan: {
+        tier: access.tier,
+        ads: access.limits.ads,
+        dailyLimit: access.limits.dailyQuestions,
+        remaining:
+          access.limits.dailyQuestions === null
+            ? null
+            : Math.max(0, access.limits.dailyQuestions - (usage?.questionsAnswered ?? 0)),
+      },
       tip: tips.length ? tips[dayNumber % tips.length] : null,
     });
   });

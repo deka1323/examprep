@@ -20,4 +20,15 @@ describe("readEnv", () => {
       /OTP_DELIVERY[\s\S]*BETTER_AUTH_URL/,
     );
   });
+
+  it("treats empty Play settings as unset and checks set ones", () => {
+    const env = readEnv({ ...base, PLAY_PACKAGE_NAME: "", PLAY_SERVICE_ACCOUNT_JSON: "" });
+    expect(env.PLAY_PACKAGE_NAME).toBeUndefined();
+    expect(readEnv({ ...base, PLAY_PACKAGE_NAME: "com.examprep.app" }).PLAY_PACKAGE_NAME).toBe(
+      "com.examprep.app",
+    );
+    expect(() => readEnv({ ...base, PLAY_PACKAGE_NAME: "not a package" })).toThrow(
+      /PLAY_PACKAGE_NAME/,
+    );
+  });
 });

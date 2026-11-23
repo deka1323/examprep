@@ -12,6 +12,7 @@ import {
   type SectionScore,
   type TestAnswer,
 } from "../tests/scoring.ts";
+import { accessOf } from "../billing/access.ts";
 import type { StudentApp } from "./context.ts";
 import { loadQuestions, type AppQuestion } from "./questions.ts";
 
@@ -56,25 +57,17 @@ function withoutKey(q: AppQuestion) {
   return { ...q, correctOption: null, translations };
 }
 
-/** Paid tests need an active plan for the paper (or all papers); free ones only an account. */
+/** Paid tests need a tier that includes them, for the paper (or all papers); free ones only an account. */
 async function hasAccess(
   db: Database,
+  redis: Redis,
   userId: string,
   test: { isFree: boolean; examPaperId: string },
   now: Date,
 ) {
   if (test.isFree) return true;
-  const entitlement = await db.entitlement.findFirst({
-    where: {
-      userId,
-      revokedAt: null,
-      startsAt: { lte: now },
-      endsAt: { gt: now },
-      OR: [{ examPaperId: null }, { examPaperId: test.examPaperId }],
-    },
-    select: { id: true },
-  });
-  return Boolean(entitlement);
+  const { limits } = await accessOf(db, redis, userId, test.examPaperId, now);
+  return limits.paidTests;
 }
 
 export function registerTests(app: StudentApp, { db, redis }: { db: Database; redis: Redis }) {
@@ -94,7 +87,7 @@ export function registerTests(app: StudentApp, { db, redis }: { db: Database; re
         attempts: { where: { userId }, select: { id: true, status: true, score: true } },
       },
     });
-    const access = await Promise.all(tests.map((t) => hasAccess(db, userId, t, now)));
+    const access = await Promise.all(tests.map((t) => hasAccess(db, redis, userId, t, now)));
     return c.json(
       tests.map((t, i) => ({
         id: t.id,
@@ -151,7 +144,7 @@ export function registerTests(app: StudentApp, { db, redis }: { db: Database; re
     if (!test || phaseOf(test, now) === null) return c.json({ error: "NOT_FOUND" }, 404);
     if (phaseOf(test, now) !== "live")
       return c.json({ error: "NOT_OPEN", message: "this test is not open now" }, 409);
-    if (!(await hasAccess(db, student.id, test, now)))
+    if (!(await hasAccess(db, redis, student.id, test, now)))
       return c.json({ error: "LOCKED", message: "this test needs a plan" }, 402);
 
     let attempt = await db.attempt.findFirst({ where: { userId: student.id, testId: test.id } });

@@ -9,7 +9,7 @@ import { useT, type Key } from "@/i18n/index.ts";
 import { api } from "@/lib/api.ts";
 import { startRevision } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
-import type { Me, RevisionCounts } from "@/lib/types.ts";
+import type { Home, Me, RevisionCounts } from "@/lib/types.ts";
 
 const SOURCES: Array<{
   source: keyof RevisionCounts;
@@ -30,6 +30,8 @@ export default function MeScreen() {
     queryKey: ["revision"],
     queryFn: () => api<RevisionCounts>("/revision"),
   });
+  // The plan comes with home (already cached on the phone).
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
   const [empty, setEmpty] = useState(false);
   const stats = me.data?.stats;
 
@@ -102,6 +104,18 @@ export default function MeScreen() {
       })}
       {empty ? <Message title={t("nothingToRevise")} /> : null}
 
+      <Card onPress={() => router.push("/plans")} accessibilityLabel={t("myPlan")}>
+        <Row>
+          <Ionicons name="star-outline" size={22} color={c.accent} />
+          <Text weight="medium" style={{ flex: 1 }}>
+            {t("myPlan")}
+          </Text>
+          <Text weight="semibold" color={c.textMuted}>
+            {t(`tier${home.data?.plan.tier ?? "FREE"}` as Key)}
+          </Text>
+          <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
+        </Row>
+      </Card>
       <Card onPress={() => router.push("/settings")}>
         <Row>
           <Ionicons name="settings-outline" size={22} color={c.accent} />

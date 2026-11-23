@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BookOpenCheck,
   CalendarClock,
+  CreditCard,
   ClipboardCheck,
   Cpu,
   GraduationCap,
@@ -18,6 +19,7 @@ import {
   Network,
   Radar,
   Target,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -44,6 +46,8 @@ const nav = [
   { href: "/targets", label: "Generation targets", Icon: Target },
   { href: "/sources", label: "Sources", Icon: Radar },
   { href: "/runs", label: "Engine runs", Icon: Cpu },
+  { href: "/plans", label: "Plans", Icon: CreditCard },
+  { href: "/students", label: "Students", Icon: Users },
 ] as const;
 
 /** Staff-only frame: checks the session, then shows the navigation and the page. */
