@@ -13,6 +13,7 @@ dependencies = [
   "psycopg[binary]==3.3.9",
   "pydantic==2.14.4",
   "pydantic-settings==2.16.3",
+  "pypdf==5.4.0",
   "selectolax==1.0.2",
   "tenacity==9.2.1",
 ]

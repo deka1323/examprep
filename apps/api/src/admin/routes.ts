@@ -15,6 +15,7 @@ import { promoteDraft, PromoteError } from "./promote.ts";
 import { registerProposals } from "./proposals.ts";
 import { registerPyq } from "./pyq.ts";
 import { registerQuestions } from "./questions.ts";
+import { registerReferences } from "./references.ts";
 import { registerSources } from "./sources.ts";
 import { registerSyllabus } from "./syllabus.ts";
 import { registerTests } from "./tests.ts";
@@ -495,6 +496,7 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
   registerBilling(app, { db, redis });
   registerCoupons(app, { db });
   registerPyq(app, { db });
+  registerReferences(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------
   app.get("/pipeline-runs", async (c) => {

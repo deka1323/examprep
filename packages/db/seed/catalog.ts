@@ -1,6 +1,7 @@
 // Exam catalog seed: recruitment bodies, exams and papers, subjects and the first two levels of
 // the shared topic tree. Idempotent (upserts by code / path): re-running updates names and adds
 // what is missing; it never deletes anything and never re-activates what an admin switched off.
+// Topics listed in `retiredTopics` are switched off.
 //
 // Every exam starts INACTIVE: which exams go live, and in what order, is decided in the admin
 // panel once the content engine has built their question banks (docs/PLAN.md §1).
@@ -28,6 +29,9 @@ const bodies = [
   {
     code: "SLRC",
     nameEn: "State Level Recruitment Commission, Assam (ADRE)",
+    // The commissions for Class III and Class IV posts publish through ASSEB Division-I (the
+    // former SEBA): slrcg3.sebaonline.org and slrcg4.sebaonline.org (docs/research).
+    websiteUrl: "https://site.sebaonline.org",
   },
   {
     code: "SLPRB",
@@ -46,7 +50,7 @@ const exams: ExamSeed[] = [
     nameEn: "ADRE Grade III",
     shortNameEn: "Grade III",
     papers: [
-      { code: "HSLC", nameEn: "HSLC level", qualificationLevel: "HSLC" },
+      { code: "HSLC", nameEn: "HSLC level (driver posts)", qualificationLevel: "HSLC" },
       { code: "HS", nameEn: "HS level", qualificationLevel: "HS" },
       { code: "GRADUATE", nameEn: "Graduate level", qualificationLevel: "GRADUATE" },
     ],
@@ -158,6 +162,21 @@ const subjects: SubjectSeed[] = [
     ],
   },
   {
+    // ADRE marks Social Studies apart from General Knowledge (docs/research/tier-1-sources.md):
+    // school-level history, geography, polity and economics of India and the world. Assam's own
+    // history, geography and polity stay under GK, as the Constable syllabus names them.
+    code: "SOCIAL_STUDIES",
+    nameEn: "Social Studies",
+    icon: "map",
+    explanationRequired: false,
+    topics: [
+      ["history", "History (India and the world)"],
+      ["geography", "Geography (India and the world)"],
+      ["polity", "Polity and civics"],
+      ["economics", "Economics"],
+    ],
+  },
+  {
     code: "CURRENT_AFFAIRS",
     nameEn: "Current Affairs",
     nameAs: "সাম্প্ৰতিক পৰিঘটনা",
@@ -262,6 +281,30 @@ const subjects: SubjectSeed[] = [
       ["internet", "Internet and e-mail"],
     ],
   },
+  {
+    // ADRE Grade III, HSLC level (driver posts): 20 of 150 questions.
+    code: "ROAD_TRANSPORT",
+    nameEn: "Road Transport",
+    icon: "truck",
+    explanationRequired: false,
+    topics: [
+      ["traffic-rules-signs", "Traffic rules and road signs"],
+      ["licences-documents", "Motor Vehicles Act, licences and documents"],
+      ["vehicle-maintenance", "Vehicle parts and maintenance"],
+      ["road-safety-first-aid", "Road safety and first aid"],
+    ],
+  },
+];
+
+/**
+ * Topics replaced by others: switched off (never deleted, since questions and syllabi may point
+ * at them). India's history, geography, polity and economy moved to Social Studies.
+ */
+const retiredTopics = [
+  "gk/indian-history",
+  "gk/indian-geography",
+  "gk/indian-polity",
+  "gk/indian-economy",
 ];
 
 const db = createDatabase({ url: process.env.DATABASE_URL ?? "", applicationName: "seed-catalog" });
@@ -322,6 +365,7 @@ try {
         nameEn: subject.nameEn,
         icon: subject.icon,
         explanationRequired: subject.explanationRequired,
+        sortOrder: index,
       },
     });
     const prefix = subject.code.toLowerCase().replaceAll("_", "-");
@@ -334,6 +378,11 @@ try {
       });
     }
   }
+
+  await db.topic.updateMany({
+    where: { path: { in: retiredTopics }, isActive: true },
+    data: { isActive: false },
+  });
 
   const counts = {
     bodies: await db.recruitmentBody.count(),

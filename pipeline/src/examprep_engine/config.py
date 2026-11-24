@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     encouragement_cron: str = "30 5 * * 0"
     daily_quizzes_cron: str = "0 5 * * *"
     import_pyqs_cron: str = "*/30 * * * *"
+    import_references_cron: str = "15,45 * * * *"
     embed_questions_cron: str = "20 * * * *"
     schedule_timezone: str = "Asia/Kolkata"
 

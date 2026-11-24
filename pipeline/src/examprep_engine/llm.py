@@ -65,7 +65,8 @@ class ClaudeLLM:
     - Adaptive thinking (the default on the configured model) with an explicit effort.
     - Server-side refusal fallback (`fallbacks: "default"`): a safety decline is retried on an
       appropriate model inside the same call; only a refusal of the whole chain raises.
-    - The system prompt is cached: it is identical across every call of a run.
+    - The system prompt is cached: it is identical across every call of a run. Documents are
+      cached too, so the batches that read one paper pay for it once.
     - Every call's token usage goes to `on_usage` for cost tracking and budgets.
     """
 
@@ -88,6 +89,10 @@ class ClaudeLLM:
         content: list[dict[str, Any]] = []
         documents = document if isinstance(document, list) else [document] if document else []
         content.extend(_document_block(item) for item in documents)
+        if content:
+            # Cache the documents with the system prompt: a paper is read in several batches,
+            # each with the same documents and only a different request after them.
+            content[-1]["cache_control"] = {"type": "ephemeral"}
         content.append({"type": "text", "text": user})
         response: Any = self._client.beta.messages.parse(
             model=self._model,

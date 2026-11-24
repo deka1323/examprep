@@ -29,6 +29,7 @@ from .generation import (
     similarity_checks,
 )
 from .llm import LLM, Document
+from .papers import batch_documents, page_count
 from .prompts import PYQ_OUTLINE_SYSTEM, PYQ_SYSTEM, pyq_user_prompt
 from .storage import Storage, document_key
 
@@ -39,6 +40,8 @@ BATCH = 25
 class PaperOutline(BaseModel):
     total_questions: int
     languages: list[str]
+    #: The page each question starts on, in order; lets each batch read only its pages.
+    question_pages: list[int] | None = None
 
 
 class PyqQuestion(BaseModel):
@@ -149,17 +152,29 @@ def import_pyqs(
                 document=documents,
             ).output
             summary["found"] = outline.total_questions
+            pages = page_count(paper)
             generation_stats = GenerationStats()
             for first in range(1, outline.total_questions + 1, BATCH):
                 last = min(first + BATCH - 1, outline.total_questions)
+                batch_docs, page_note = batch_documents(
+                    paper, documents[1:], outline.question_pages, pages, first, last
+                )
                 spend.ensure_room()
                 batch = llm.parse(
                     purpose="pyq_transcribe",
                     system=PYQ_SYSTEM,
-                    user=pyq_user_prompt(first, last, topics, bool(item.answer_key_url)),
+                    user=" ".join(
+                        filter(
+                            None,
+                            [
+                                pyq_user_prompt(first, last, topics, bool(item.answer_key_url)),
+                                page_note,
+                            ],
+                        )
+                    ),
                     output_type=PyqBatch,
                     effort=settings.check_effort,
-                    document=documents,
+                    document=batch_docs,
                 ).output
                 candidates: list[Candidate] = []
                 for q in batch.questions:

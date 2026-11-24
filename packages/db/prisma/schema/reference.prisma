@@ -1,0 +1,108 @@
+// The reference library: real questions gathered from previous-year papers, coaching material,
+// practice sites, textbooks and teachers. They are never served to students. They show the
+// content engine how each exam actually asks its questions (format, phrasing, how wrong options
+// are built), in each language as written, so generated questions read like the real paper.
+
+/// Where a collection of reference questions came from.
+enum ReferenceSourceKind {
+  OFFICIAL_PAPER
+  COACHING
+  PRACTICE_SITE
+  TEXTBOOK
+  TEACHER
+  OTHER
+}
+
+/// What we may do with a collection's questions. Every kind may guide generation; none is ever
+/// served from this library (official papers reach students through the PYQ import instead).
+enum ReferenceRights {
+  /// A government exam paper.
+  OFFICIAL
+  /// Written for us, with the rights assigned (e.g. by a contracted teacher).
+  OWNED
+  /// Used under a licence or written permission; the terms go in the collection's notes.
+  LICENSED
+  /// Public material we have no rights to: a private style reference only, never copied.
+  STYLE_ONLY
+}
+
+enum ReferenceImportStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+/// One import into the library: a paper or page at a URL, or text pasted by staff (a teacher's
+/// questions, a practice set). The content engine transcribes and classifies its questions.
+model ReferenceCollection {
+  id               String                @id @default(uuid(7)) @db.Uuid
+  name             String
+  kind             ReferenceSourceKind
+  rights           ReferenceRights
+  /// The paper these questions were set for or written towards, when known.
+  examPaperId      String?               @map("exam_paper_id") @db.Uuid
+  examPaper        ExamPaper?            @relation(fields: [examPaperId], references: [id])
+  year             Int?                  @db.SmallInt
+  /// Exactly one of url (a PDF or web page) and text (pasted) is set; enforced in SQL.
+  url              String?
+  text             String?
+  /// An official answer key or a solutions PDF, when there is one.
+  answerKeyUrl     String?               @map("answer_key_url")
+  /// Attribution, licence terms, who wrote it.
+  notes            String?
+  status           ReferenceImportStatus @default(PENDING)
+  error            String?
+  questionsFound   Int?                  @map("questions_found")
+  questionsAdded   Int?                  @map("questions_added")
+  sourceDocumentId String?               @map("source_document_id") @db.Uuid
+  sourceDocument   SourceDocument?       @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  createdById      String?               @map("created_by_id") @db.Uuid
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt       DateTime?             @map("finished_at") @db.Timestamptz(3)
+
+  questions ReferenceQuestion[]
+
+  @@index([status, createdAt])
+  @@map("reference_collections")
+}
+
+/// One real question, transcribed as written and classified. A question printed in both
+/// languages keeps both; one printed in a single language is never translated.
+model ReferenceQuestion {
+  id             String                       @id @default(uuid(7)) @db.Uuid
+  collectionId   String                       @map("collection_id") @db.Uuid
+  collection     ReferenceCollection          @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  examPaperId    String?                      @map("exam_paper_id") @db.Uuid
+  examPaper      ExamPaper?                   @relation(fields: [examPaperId], references: [id])
+  year           Int?                         @db.SmallInt
+  /// Null when no topic in the tree fits; shown as unclassified in the admin.
+  topicId        String?                      @map("topic_id") @db.Uuid
+  topic          Topic?                       @relation(fields: [topicId], references: [id])
+  format         QuestionFormat
+  difficulty     Difficulty?
+  /// Number as printed in the source.
+  number         Int?
+  /// At least one language is present; enforced in SQL.
+  stemEn         String?                      @map("stem_en")
+  optionsEn      Json?                        @map("options_en")
+  stemAs         String?                      @map("stem_as")
+  optionsAs      Json?                        @map("options_as")
+  /// Only when the source or its key gives it; never worked out for the library.
+  correctOption  Int?                         @map("correct_option") @db.SmallInt
+  /// The question's frame in a few English words, e.g. "which statements are correct".
+  pattern        String?
+  /// Same normalisation as questions.content_hash, over the English (or else Assamese) text,
+  /// so the same question imported twice is kept once.
+  contentHash    String                       @unique @map("content_hash")
+  /// Staff can leave out a badly transcribed or unsuitable question.
+  isExcluded     Boolean                      @default(false) @map("is_excluded")
+  embedding      Unsupported("vector(1024)")?
+  embeddingModel String?                      @map("embedding_model")
+  createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([examPaperId, topicId, format])
+  @@index([collectionId])
+  @@index([topicId])
+  @@map("reference_questions")
+}

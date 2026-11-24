@@ -386,3 +386,43 @@ def test_facts_are_stored_unverified_and_deduplicated(conn, engine_conn, tmp_pat
     assert rows == [(fact, None, "https://textbook.example/ch1")]
     # Generation only ever uses verified facts.
     assert db.verified_facts(engine_conn, topic_id) == []
+
+
+def test_a_long_textbook_is_read_thirty_pages_at_a_time(conn, engine_conn, tmp_path):
+    from .test_paper_batches import pages_in, pdf
+
+    subject_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO subjects (id, code, name_en) VALUES (%s, 'GK', 'General Knowledge')",
+        (subject_id,),
+    )
+    conn.execute(
+        "INSERT INTO topics (id, subject_id, slug, name_en, path, depth) VALUES (%s, %s, 'assam-history', 'History of Assam', 'gk/assam-history', 1)",
+        (str(uuid.uuid4()), subject_id),
+    )
+    conn.commit()
+    source_id = add_source(conn, kind="TEXTBOOK", url="https://textbook.example/")
+    book = pdf(75).data
+    storage, _ = store_document(
+        conn, tmp_path, source_id, url="https://textbook.example/history.pdf", kind="PDF", body=book
+    )
+    facts = [
+        FactExtraction(
+            facts=[
+                ExtractedFact(
+                    statement=f"Fact number {n} about the history of Assam, from part {n}.",
+                    topic_path="gk/assam-history",
+                    recheck_after_months=None,
+                )
+            ]
+        )
+        for n in range(3)
+    ]
+    llm = llm_with({"extract_facts": facts})
+
+    stats = extract_facts(
+        engine_conn, llm, storage, Settings(database_url="postgresql://x/y_test"), limit=10
+    )
+
+    assert [pages_in(call["document"]) for call in llm.calls] == [30, 30, 15]
+    assert stats.documents_read == 1 and stats.facts_added == 3

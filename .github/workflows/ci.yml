@@ -202,7 +202,7 @@ jobs:
           done
           docker compose -p examprep_ci -f "$APP_DIR/docker-compose.yml" logs worker | grep -q "worker started"
           # The engine registered all its jobs with Prefect (schedules inactive outside live).
-          expected="calibrate-questions current-affairs daily-quizzes embed-questions fill-gaps generate-for-target import-pyqs watch-sources write-encouragement"
+          expected="calibrate-questions current-affairs daily-quizzes embed-questions fill-gaps generate-for-target import-pyqs import-references watch-sources write-encouragement"
           for _ in $(seq 1 20); do
             names="$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' \
               http://127.0.0.1:3096/api/flows/filter | jq -r '[.[].name] | sort | join(" ")')"

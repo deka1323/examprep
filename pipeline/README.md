@@ -65,6 +65,30 @@ Documents are content treated as data: the prompts tell the model never to follo
   - Questions that need a figure are skipped. Every question goes through the same checks as generated ones, plus the answer key: an official key passes, a key worked out by the model counts against confidence.
   - Drafts are marked PYQ with the year and wait in the review queue like any other.
   - Approved PYQs on a topic are shown to the generator as style examples (match the style, never copy).
+- **Long, multilingual papers.** Official Assam papers run to 70+ pages: every question is printed in English, Assamese, Bengali, Bodo and Hindi, and the Indian-language text is set in old non-Unicode fonts whose extracted text is garbage.
+  - Both transcribers (previous-year papers and the reference library) take only the English and Assamese versions, and read Assamese from the page image, telling it apart from Bengali (ৰ, ৱ).
+  - The outline step also returns the page each question starts on; each batch of 25 then gets only its pages (`papers.py`). If that page map is missing or doesn't add up, the batch gets the whole paper.
+  - Documents are prompt-cached along with the system prompt, so a paper read whole in several batches is paid for once.
+- **Long textbooks.** Fact extraction reads a PDF longer than 40 pages 30 pages at a time, so a whole textbook is read closely and stays within the per-request page limit.
+
+## Reference library: how each exam really asks
+
+Real questions that show the question writer how each exam asks, in each language as examiners write it. They are **never served to students**, so they skip the draft checks.
+
+- **Adding sources.** In the admin's _Reference library_, add a collection: a PDF or web page by link, or questions pasted as text (a teacher's set, a practice sheet). Each records where it came from (official paper, teacher, coaching centre, practice site, textbook) and what we may do with it:
+  - **Official**: a government exam paper.
+  - **Ours**: written for us, with the rights assigned.
+  - **Licensed**: used with permission; the terms go in the notes.
+  - **Style only**: public material we have no rights to; a private style reference, never copied.
+- **Importing (`import-references`, every 30 minutes).** Claude counts the questions, then transcribes them 25 at a time **exactly as written**:
+  - English and Assamese as printed; **a question in one language is never translated**, because the Assamese phrasing is the point.
+  - Numbered statements, lists and pairs stay in the stem, line by line.
+  - The answer only when the source or its key gives it; nothing is solved.
+  - Each question is classified: topic (or none), format (single choice, statement-based, assertion–reason, match the following), difficulty, and its **pattern** in a few English words ("which statements are correct", "odd one out").
+  - Questions that need a figure are skipped. The same question imported twice is kept once (same content hash as the bank). Each is embedded for retrieval; the hourly `embed-questions` job fills any gaps.
+  - Out of budget mid-collection: the collection goes back to pending and resumes next run.
+- **In the admin.** Browse and filter the questions side by side in both languages, leave out bad transcriptions, and see **coverage** per paper × subject × format, with how many have Assamese.
+- **Next:** style profiles per paper and subject, built from the library and approved like a syllabus; generation targets by format; and the question writer given matching real examples (with options, in both languages) instead of the current five English PYQ stems.
 
 ## Near-duplicates and browser fetching
 
@@ -89,7 +113,8 @@ Documents are content treated as data: the prompts tell the model never to follo
 | `write-encouragement` | Sunday 05:30          | New tips, motivation and reminders for review                                               |
 | `daily-quizzes`       | 05:00                 | Today's 10-question quiz for every active paper                                             |
 | `import-pyqs`         | every 30 minutes      | Previous-year papers added in the admin → PYQ drafts                                        |
-| `embed-questions`     | hourly (:20)          | Embeddings for questions that have none (no Claude calls)                                   |
+| `import-references`   | :15 and :45           | Reference-library collections → transcribed, classified reference questions                 |
+| `embed-questions`     | hourly (:20)          | Embeddings for questions and reference questions that have none (no Claude calls)           |
 | `generate-for-target` | by hand               | Questions for one target                                                                    |
 
 In production the engine container serves these as Prefect deployments. Schedules are active only with `ENGINE_SCHEDULES=true` (live); everything can be started by hand from the Prefect dashboard.
@@ -128,6 +153,10 @@ uv run examprep-engine current-affairs
 
 ```bash
 uv run examprep-engine write-encouragement
+```
+
+```bash
+uv run examprep-engine import-references
 ```
 
 ## Development

@@ -35,11 +35,16 @@ export function PaperPicker({
   onChange,
   name,
   className,
+  required = true,
+  emptyLabel = "Choose a paper…",
 }: {
   value?: string;
   onChange?: (id: string) => void;
   name?: string;
   className?: string;
+  /** When false, the empty choice is a real answer (e.g. "any paper"). */
+  required?: boolean;
+  emptyLabel?: string;
 }) {
   const exams = useQuery({ queryKey: ["exams"], queryFn: () => api<Exam[]>("/exams") });
   return (
@@ -49,9 +54,9 @@ export function PaperPicker({
         name={name}
         value={value}
         onChange={onChange ? (event) => onChange(event.target.value) : undefined}
-        required
+        required={required}
       >
-        <option value="">Choose a paper…</option>
+        <option value="">{emptyLabel}</option>
         {exams.data?.map((exam) => (
           <optgroup key={exam.id} label={exam.nameEn}>
             {exam.papers.map((paper) => (

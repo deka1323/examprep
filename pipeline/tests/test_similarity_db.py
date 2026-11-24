@@ -185,7 +185,11 @@ def test_the_embed_job_fills_gaps_and_follows_model_changes(conn, engine_conn):
         "skipped": "no embedding provider configured"
     }
     assert embed_questions(engine_conn, FakeEmbedder(), 100)["embedded"] == 1
-    assert embed_questions(engine_conn, FakeEmbedder(), 100) == {"embedded": 0}
+    assert embed_questions(engine_conn, FakeEmbedder(), 100) == {
+        "embedded": 0,
+        "referencesEmbedded": 0,
+        "model": "fake-embed-1",
+    }
 
     newer = FakeEmbedder("fake-embed-2")
     assert embed_questions(engine_conn, newer, 100)["embedded"] == 1

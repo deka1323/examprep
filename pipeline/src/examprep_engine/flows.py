@@ -21,6 +21,7 @@ from .llm import LLM
 from .monitor import monitor_sources
 from .notices import extract_notices
 from .pyq import import_pyqs
+from .reference import import_references
 from .runs import run_recorded
 
 
@@ -192,6 +193,27 @@ def import_pyqs_flow(trigger: str = "schedule") -> str:
         ).as_json()
 
     return run_recorded(settings, "import-pyqs", trigger, {}, work)
+
+
+@flow(name="import-references", log_prints=True)
+def import_references_flow(trigger: str = "schedule") -> str:
+    """Imports collections queued in the Reference library (no model calls when nothing waits)."""
+    settings = get_settings()
+    storage = make_storage(settings)
+
+    def work(conn: Any, llm: LLM, run_id: str, spend: Spend) -> dict[str, Any]:
+        return import_references(
+            conn,
+            llm,
+            Fetcher(),
+            storage,
+            settings,
+            run_id=run_id,
+            spend=spend,
+            embedder=make_embedder(settings),
+        ).as_json()
+
+    return run_recorded(settings, "import-references", trigger, {}, work)
 
 
 @flow(name="embed-questions", log_prints=True)

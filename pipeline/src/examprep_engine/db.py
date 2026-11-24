@@ -666,15 +666,16 @@ def insert_unlinked_document(
     content_hash: str,
     storage_key: str,
     title: str | None,
+    job: str = "pyq-import",
 ) -> str:
     """A document fetched for a specific job (not from a watched source), already processed."""
     document_id = uuid7()
     conn.execute(
         """INSERT INTO source_documents (id, url, kind, content_hash, storage_key, title, run_id,
                                          extracted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, '{"job": "pyq-import"}')
+           VALUES (%s, %s, %s, %s, %s, %s, %s, jsonb_build_object('job', %s::text))
            ON CONFLICT (url, content_hash) DO NOTHING""",
-        (document_id, url, kind, content_hash, storage_key, title, run_id),
+        (document_id, url, kind, content_hash, storage_key, title, run_id, job),
     )
     row = conn.execute(
         "SELECT id::text FROM source_documents WHERE url = %s AND content_hash = %s",
@@ -682,6 +683,106 @@ def insert_unlinked_document(
     ).fetchone()
     assert row is not None
     return str(row["id"])
+
+
+# ---- Reference library ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReferenceCollection:
+    id: str
+    name: str
+    kind: str
+    rights: str
+    exam_paper_id: str | None
+    paper_name: str | None
+    year: int | None
+    url: str | None
+    text: str | None
+    answer_key_url: str | None
+
+
+def pending_reference_collections(
+    conn: psycopg.Connection[dict[str, Any]], limit: int
+) -> list[ReferenceCollection]:
+    rows = conn.execute(
+        """SELECT c.id::text, c.name, c.kind::text, c.rights::text,
+                  c.exam_paper_id::text, e.name_en || ' / ' || p.name_en AS paper_name,
+                  c.year, c.url, c.text, c.answer_key_url
+             FROM reference_collections c
+             LEFT JOIN exam_papers p ON p.id = c.exam_paper_id
+             LEFT JOIN exams e ON e.id = p.exam_id
+            WHERE c.status = 'PENDING' ORDER BY c.created_at LIMIT %s""",
+        (limit,),
+    ).fetchall()
+    return [ReferenceCollection(**row) for row in rows]
+
+
+def set_reference_status(
+    conn: psycopg.Connection[dict[str, Any]],
+    collection_id: str,
+    status: str,
+    *,
+    error: str | None = None,
+    found: int | None = None,
+    added: int | None = None,
+    document_id: str | None = None,
+) -> None:
+    conn.execute(
+        """UPDATE reference_collections SET status = %s::"ReferenceImportStatus", error = %s,
+                  questions_found = coalesce(%s, questions_found),
+                  questions_added = coalesce(%s, questions_added),
+                  source_document_id = coalesce(%s::uuid, source_document_id),
+                  finished_at = CASE WHEN %s IN ('DONE', 'FAILED') THEN now() ELSE finished_at END
+            WHERE id = %s""",
+        (status, error, found, added, document_id, status, collection_id),
+    )
+    conn.commit()
+
+
+def insert_reference_question(
+    conn: psycopg.Connection[dict[str, Any]], row: dict[str, Any]
+) -> str | None:
+    """Adds one reference question; None when the same question is already in the library."""
+    inserted = conn.execute(
+        """INSERT INTO reference_questions
+                  (id, collection_id, exam_paper_id, year, topic_id, format, difficulty, number,
+                   stem_en, options_en, stem_as, options_as, correct_option, pattern, content_hash)
+           SELECT %(id)s, %(collection_id)s, %(exam_paper_id)s, %(year)s,
+                  (SELECT id FROM topics WHERE path = %(topic_path)s),
+                  %(format)s::"QuestionFormat", %(difficulty)s::"Difficulty", %(number)s,
+                  %(stem_en)s, %(options_en)s, %(stem_as)s, %(options_as)s, %(correct_option)s,
+                  %(pattern)s, %(content_hash)s
+           ON CONFLICT (content_hash) DO NOTHING
+           RETURNING id::text""",
+        {**row, "id": uuid7()},
+    ).fetchone()
+    return None if inserted is None else str(inserted["id"])
+
+
+def references_missing_embeddings(
+    conn: psycopg.Connection[dict[str, Any]], model: str, limit: int
+) -> list[dict[str, Any]]:
+    """Reference questions with no embedding from `model`, oldest first."""
+    return conn.execute(
+        """SELECT id::text AS id, coalesce(stem_en, stem_as) AS stem,
+                  CASE WHEN stem_en IS NOT NULL THEN options_en ELSE options_as END AS options
+             FROM reference_questions
+            WHERE embedding IS NULL OR embedding_model IS DISTINCT FROM %s
+            ORDER BY created_at
+            LIMIT %s""",
+        (model, limit),
+    ).fetchall()
+
+
+def save_reference_embedding(
+    conn: psycopg.Connection[dict[str, Any]], reference_id: str, model: str, vector: list[float]
+) -> None:
+    conn.execute(
+        """UPDATE reference_questions SET embedding = %s::vector, embedding_model = %s
+            WHERE id = %s""",
+        (to_vector(vector), model, reference_id),
+    )
 
 
 # ---- Daily quizzes -----------------------------------------------------------------------------

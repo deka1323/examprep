@@ -12,6 +12,7 @@ from .flows import (
     fill_gaps_flow,
     generate_for_target_flow,
     import_pyqs_flow,
+    import_references_flow,
     watch_sources_flow,
 )
 
@@ -37,6 +38,7 @@ def main() -> None:
     commands.add_parser("write-encouragement", help="new tips, motivation and reminders")
     commands.add_parser("daily-quizzes", help="today's daily quiz for every active paper")
     commands.add_parser("import-pyqs", help="import queued previous-year papers")
+    commands.add_parser("import-references", help="import queued reference-library collections")
     commands.add_parser("embed-questions", help="embeddings for questions that have none")
 
     args = parser.parse_args()
@@ -56,6 +58,8 @@ def main() -> None:
         run_id = daily_quizzes_flow(trigger="cli")
     elif args.command == "embed-questions":
         run_id = embed_questions_flow(trigger="cli")
+    elif args.command == "import-references":
+        run_id = import_references_flow(trigger="cli")
     else:
         run_id = import_pyqs_flow(trigger="cli")
     print(f"run {run_id} finished")

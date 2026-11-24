@@ -25,6 +25,7 @@ from .flows import (
     fill_gaps_flow,
     generate_for_target_flow,
     import_pyqs_flow,
+    import_references_flow,
     watch_sources_flow,
 )
 
@@ -75,6 +76,7 @@ def main() -> None:
                 (encouragement_flow, settings.encouragement_cron),
                 (daily_quizzes_flow, settings.daily_quizzes_cron),
                 (import_pyqs_flow, settings.import_pyqs_cron),
+                (import_references_flow, settings.import_references_cron),
                 (embed_questions_flow, settings.embed_questions_cron),
             )
         ],

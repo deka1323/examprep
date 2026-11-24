@@ -364,3 +364,60 @@ export interface PyqImport {
   finishedAt: string | null;
   examPaper: { code: string; nameEn: string; exam: { code: string; nameEn: string } };
 }
+
+export type ReferenceSourceKind =
+  "OFFICIAL_PAPER" | "COACHING" | "PRACTICE_SITE" | "TEXTBOOK" | "TEACHER" | "OTHER";
+export type ReferenceRights = "OFFICIAL" | "OWNED" | "LICENSED" | "STYLE_ONLY";
+export type QuestionFormatName =
+  "SINGLE_CHOICE" | "STATEMENT_BASED" | "ASSERTION_REASON" | "MATCH_THE_FOLLOWING" | "FIGURE_BASED";
+
+export interface ReferenceCollection {
+  id: string;
+  name: string;
+  kind: ReferenceSourceKind;
+  rights: ReferenceRights;
+  examPaperId: string | null;
+  year: number | null;
+  url: string | null;
+  answerKeyUrl: string | null;
+  notes: string | null;
+  status: "PENDING" | "PROCESSING" | "DONE" | "FAILED";
+  error: string | null;
+  questionsFound: number | null;
+  questionsAdded: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+  examPaper: { code: string; nameEn: string; exam: { code: string; nameEn: string } } | null;
+}
+
+export interface ReferenceQuestion {
+  id: string;
+  collectionId: string;
+  examPaperId: string | null;
+  year: number | null;
+  format: QuestionFormatName;
+  difficulty: "EASY" | "MEDIUM" | "HARD" | null;
+  number: number | null;
+  stemEn: string | null;
+  optionsEn: string[] | null;
+  stemAs: string | null;
+  optionsAs: string[] | null;
+  correctOption: number | null;
+  pattern: string | null;
+  isExcluded: boolean;
+  createdAt: string;
+  topic: { path: string; nameEn: string } | null;
+  collection: { name: string; kind: ReferenceSourceKind; rights: ReferenceRights };
+  examPaper: { code: string; exam: { code: string } } | null;
+}
+
+export interface ReferenceCoverageRow {
+  examPaperId: string | null;
+  paper: string | null;
+  subject: string | null;
+  format: QuestionFormatName;
+  total: number;
+  assamese: number;
+  english: number;
+  unclassified: number;
+}

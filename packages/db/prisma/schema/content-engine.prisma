@@ -53,11 +53,12 @@ model SourceDocument {
   runId       String?      @map("run_id") @db.Uuid
   run         PipelineRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
 
-  examEvents ExamEvent[]
-  syllabi    Syllabus[]
-  proposals  ChangeProposal[]
-  facts      FactEntry[]
-  pyqImports PyqImport[]
+  examEvents           ExamEvent[]
+  syllabi              Syllabus[]
+  proposals            ChangeProposal[]
+  facts                FactEntry[]
+  pyqImports           PyqImport[]
+  referenceCollections ReferenceCollection[]
 
   @@unique([url, contentHash])
   @@index([sourceId, fetchedAt])

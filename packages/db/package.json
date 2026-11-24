@@ -13,7 +13,8 @@
     "migrate:dev": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "drift": "prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code",
-    "seed:catalog": "tsx --env-file-if-exists=.env seed/catalog.ts"
+    "seed:catalog": "tsx --env-file-if-exists=.env seed/catalog.ts",
+    "seed:tier1": "tsx --env-file-if-exists=.env seed/tier1.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

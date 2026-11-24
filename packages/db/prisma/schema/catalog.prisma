@@ -83,6 +83,8 @@ model ExamPaper {
   contentItems         ContentItem[]
   leaderboardSnapshots LeaderboardSnapshot[]
   pyqImports           PyqImport[]
+  referenceCollections ReferenceCollection[]
+  referenceQuestions   ReferenceQuestion[]
 
   @@unique([examId, code])
   @@map("exam_papers")
@@ -210,13 +212,14 @@ model Topic {
   generationNotes String? @map("generation_notes")
   isActive        Boolean @default(true) @map("is_active")
 
-  syllabusTopics    SyllabusTopic[]
-  questionTopics    QuestionTopic[]
-  progress          UserTopicProgress[]
-  quizzes           Quiz[]
-  attempts          Attempt[]
-  generationTargets GenerationTarget[]
-  facts             FactEntry[]
+  syllabusTopics     SyllabusTopic[]
+  questionTopics     QuestionTopic[]
+  progress           UserTopicProgress[]
+  quizzes            Quiz[]
+  attempts           Attempt[]
+  generationTargets  GenerationTarget[]
+  facts              FactEntry[]
+  referenceQuestions ReferenceQuestion[]
 
   @@unique([parentId, slug])
   @@index([subjectId])
