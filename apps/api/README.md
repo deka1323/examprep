@@ -136,6 +136,22 @@ A plan covers all exams or the student's main exam. It is sold as a Play subscri
 - **Acknowledgement:** Play refunds purchases left unacknowledged for 3 days. The server acknowledges after granting, and the worker's daily reconcile (04:10 IST) retries any that failed. It also re-checks renewals and lapses due within a day, and pending purchases.
 - **Limits:** `/practice` and `/revision` answer **402** `DAILY_LIMIT` when the free day's questions are used up, and paid tests answer 402 `LOCKED`. The app opens the paywall on any 402. Offline packs are not limited by the server; the app counts offline answers itself. Starting the daily quiz is always free.
 - **Access is cached** per student in Redis (5 minutes, or until the first grant ends) and cleared on every change.
+- **Coupons and creator codes** (`src/billing/coupons.ts`):
+  - **Two kinds:**
+    - A **Play-offer** coupon unlocks one of a plan's Play offers at checkout. The discount itself lives in Play; the server only decides who may see it.
+    - A **free-days** coupon grants a tier for N days at once. Days stack after free days the student already has.
+  - `POST /v1/coupons/redeem {code}`:
+    - signed-in students only
+    - case and spaces don't matter
+    - 10 tries an hour per student, so codes can't be guessed
+    - errors: `NOT_FOUND`, `EXPIRED`, `USED_UP`, `ALREADY_USED`, `NOT_ELIGIBLE`
+  - **Limits:** total uses (taken atomically, so the last use can't be double-spent), uses per student, a validity window, and who may use it: new accounts, never paid, lapsed subscribers (win-back), districts, exam papers.
+  - A Play-offer coupon is used when the purchase arrives (`couponCode` on `POST /v1/purchases`), and only if Play confirms that exact plan and offer was bought.
+- **Creators:**
+  - A coupon linked to a creator credits the student to them. The first creator wins.
+  - So does a Play install from the creator's link. `POST /v1/attribution` takes Play's install referrer, e.g. `utm_source=youtube&utm_campaign=…&code=ASHA30`. Anonymous installs are credited too, and the credit moves with the student on sign-in.
+  - The admin's _Creators_ page shows, per month (IST): students brought, codes used, plans bought by those students, the revenue and the creator's share.
+  - Revenue counts each purchase once, at its start price; renewals in later months aren't counted yet.
 - **Staff** manage plans, offers, tier limits and grants (always with a reason, audited) in the admin. Paid access ends only by refunding in Play Console.
 - **Setup** (service account, Pub/Sub push, env): [deploy/README.md](../../deploy/README.md#8-google-play-billing-when-the-play-account-exists).
 

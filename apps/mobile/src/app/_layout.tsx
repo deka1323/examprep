@@ -23,7 +23,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError, ensureSession, Offline } from "@/lib/api.ts";
-import { startBilling } from "@/lib/billing.ts";
+import { sendAttribution, startBilling } from "@/lib/billing.ts";
 import { storage } from "@/lib/storage.ts";
 import { flushOutbox } from "@/lib/outbox.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -91,6 +91,10 @@ export default function RootLayout() {
       .finally(() => setSessionReady(true));
     // Play purchases: listen for checkouts and send any that were never reported.
     startBilling(queryClient).catch(() => undefined);
+    // Where this install came from (a creator's link, a campaign), once.
+    ensureSession()
+      .then(() => sendAttribution())
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {

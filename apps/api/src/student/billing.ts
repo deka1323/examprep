@@ -4,6 +4,7 @@ import { z } from "zod";
 import { readBody } from "../admin/http.ts";
 import { accessOf, readTiers } from "../billing/access.ts";
 import { BillingUnavailable, type PlayApi } from "../billing/play.ts";
+import { CouponError, recordAttribution, redeemCoupon } from "../billing/coupons.ts";
 import { PurchaseError, syncPurchase } from "../billing/sync.ts";
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
@@ -118,6 +119,7 @@ export function registerBilling(
           productId: z.string().min(1).max(200),
           purchaseToken: z.string().min(10).max(4000),
           examPaperId: z.uuid().nullable().optional(),
+          couponCode: z.string().max(40).nullable().optional(),
         })
         .strict(),
     );
@@ -129,6 +131,7 @@ export function registerBilling(
         token: body.data.purchaseToken,
         userId: student.id,
         examPaperId: body.data.examPaperId ?? null,
+        couponCode: body.data.couponCode ?? null,
       });
       return c.json({
         state: result.state,
@@ -143,5 +146,46 @@ export function registerBilling(
       if (error instanceof BillingUnavailable) return c.json({ error: "BILLING_UNAVAILABLE" }, 503);
       throw error;
     }
+  });
+
+  /**
+   * A coupon or creator code. Free-days codes grant access at once; Play-offer codes return the
+   * offer to check out with. Wrong guesses are limited, so codes can't be found by trying.
+   */
+  app.post("/coupons/redeem", async (c) => {
+    const student = c.get("student");
+    if (student.isAnonymous) return c.json({ error: "SIGN_IN_REQUIRED" }, 403);
+    const body = await readBody(c, z.object({ code: z.string().min(1).max(40) }).strict());
+    if (!body.ok) return body.response;
+    const key = `coupon-tries:${student.id}`;
+    const tries = await redis.incr(key);
+    if (tries === 1) await redis.expire(key, 3600);
+    if (tries > 10) return c.json({ error: "TOO_MANY_TRIES" }, 429);
+    try {
+      const result = await redeemCoupon(db, redis, student.id, body.data.code);
+      if (result.kind === "FREE_DAYS")
+        return c.json({ ...result, plan: await planSummary(db, redis, student.id, null) });
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof CouponError)
+        return c.json({ error: error.code }, error.code === "NOT_FOUND" ? 404 : 409);
+      throw error;
+    }
+  });
+
+  /** Where the student came from (Play install referrer, or a creator's link). Once per install. */
+  app.post("/attribution", async (c) => {
+    const body = await readBody(
+      c,
+      z
+        .object({
+          installReferrer: z.string().max(1000).nullable().optional(),
+          code: z.string().max(40).nullable().optional(),
+        })
+        .strict(),
+    );
+    if (!body.ok) return body.response;
+    await recordAttribution(db, c.get("student").id, body.data);
+    return c.json({ ok: true });
   });
 }

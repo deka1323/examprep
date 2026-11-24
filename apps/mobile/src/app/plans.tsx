@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, TextInput, View } from "react-native";
 
 import {
   Button,
@@ -16,8 +16,9 @@ import {
   Text,
 } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
-import { api } from "@/lib/api.ts";
+import { api, ApiError } from "@/lib/api.ts";
 import {
+  type AppliedCoupon,
   buy,
   manageSubscriptions,
   restorePurchases,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/billing.ts";
 import { when } from "@/lib/format.ts";
 import { usePrimaryPaper } from "@/lib/paper.ts";
-import { useTheme } from "@/lib/theme.tsx";
+import { fontFamily, useTheme } from "@/lib/theme.tsx";
 import type { PlansView, PlanView, Tier, TierLimits } from "@/lib/types.ts";
 
 const TIERS: Tier[] = ["FREE", "BASIC", "PRO"];
@@ -43,11 +44,15 @@ export default function PlansScreen() {
   const { c, space, radius } = useTheme();
   const { t, lang, pick } = useT();
   const queryClient = useQueryClient();
-  const { reason } = useLocalSearchParams<{ reason?: string }>();
+  const { reason, code: linkCode } = useLocalSearchParams<{ reason?: string; code?: string }>();
   const paperId = usePrimaryPaper();
   const checkout = useCheckout();
   const [notice, setNotice] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [codeInput, setCodeInput] = useState(linkCode ?? "");
+  const [coupon, setCoupon] = useState<(AppliedCoupon & { label: string }) | null>(null);
+  const [codeNote, setCodeNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [redeeming, setRedeeming] = useState(false);
 
   const plans = useQuery({
     queryKey: ["plans"],
@@ -56,11 +61,74 @@ export default function PlansScreen() {
   });
   const data = plans.data;
   const prices = useQuery({
-    queryKey: ["store-prices", data?.plans.map((p) => p.id).join()],
-    queryFn: () => storePrices(data!.plans),
+    queryKey: ["store-prices", data?.plans.map((p) => p.id).join(), coupon?.code],
+    queryFn: () => storePrices(data!.plans, coupon),
     enabled: storeBilling && Boolean(data?.plans.length),
     staleTime: 10 * 60_000,
   });
+
+  async function redeem(code: string) {
+    if (!code.trim()) return;
+    setRedeeming(true);
+    setCodeNote(null);
+    try {
+      const result = await api<
+        | { kind: "FREE_DAYS"; tier: Tier; days: number }
+        | {
+            kind: "PLAY_OFFER";
+            code: string;
+            planId: string;
+            playOfferId: string;
+            label: { en: string; as: string | null };
+            discountPct: number | null;
+          }
+      >("/coupons/redeem", { method: "POST", body: { code } });
+      if (result.kind === "FREE_DAYS") {
+        setCodeNote({
+          ok: true,
+          text: t("couponFreeDays", { tier: t(`tier${result.tier}` as Key), days: result.days }),
+        });
+        setCodeInput("");
+        await queryClient.invalidateQueries();
+      } else {
+        const label =
+          (lang === "as" && result.label.as ? result.label.as : result.label.en) +
+          (result.discountPct ? ` · −${result.discountPct}%` : "");
+        setCoupon({
+          code: result.code,
+          planId: result.planId,
+          playOfferId: result.playOfferId,
+          label,
+        });
+        setCodeNote({
+          ok: true,
+          text: storeBilling ? t("couponOffer", { label }) : t("couponOfferNoStore"),
+        });
+      }
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : "";
+      const key = (
+        {
+          NOT_FOUND: "couponNOT_FOUND",
+          NOT_STARTED: "couponEXPIRED",
+          EXPIRED: "couponEXPIRED",
+          USED_UP: "couponUSED_UP",
+          ALREADY_USED: "couponALREADY_USED",
+          NOT_ELIGIBLE: "couponNOT_ELIGIBLE",
+          TOO_MANY_TRIES: "couponTOO_MANY_TRIES",
+        } as Record<string, Key>
+      )[code];
+      setCodeNote({ ok: false, text: t(key ?? "somethingWrong") });
+    } finally {
+      setRedeeming(false);
+    }
+  }
+
+  // A creator's link (examprep://plans?code=…) applies its code once the student can use it.
+  const canBuy = data?.canBuy;
+  useEffect(() => {
+    if (linkCode && canBuy) redeem(linkCode).catch(() => undefined);
+  }, [linkCode, canBuy]);
 
   // Start each visit fresh; a finished purchase shows its confirmation once.
   useEffect(() => () => useCheckout.getState().set("idle"), []);
@@ -82,6 +150,7 @@ export default function PlansScreen() {
 
   function PlanCard({ plan }: { plan: PlanView }) {
     const price = prices.data?.[plan.id];
+    const mine = coupon?.planId === plan.id ? coupon : null;
     const offer = plan.offers[0];
     const needsPaper = plan.scope === "SINGLE_EXAM" && !plan.examPaperId && !paperId;
     const highlight = plan.tier === "PRO";
@@ -121,7 +190,9 @@ export default function PlansScreen() {
           <Text variant="title" weight="bold">
             {price ? (price.introPrice ?? price.price) : rupees(plan.displayPricePaise)}
           </Text>
-          {offer ? (
+          {mine ? (
+            <Chip label={`${t("couponApplied")}: ${mine.label}`} tone="good" />
+          ) : offer ? (
             <Chip
               label={
                 (lang === "as" && offer.labelAs ? offer.labelAs : offer.labelEn) +
@@ -153,6 +224,7 @@ export default function PlansScreen() {
                   price,
                   data.accountId,
                   plan.examPaperId ?? (plan.scope === "SINGLE_EXAM" ? paperId : null),
+                  mine?.code ?? null,
                 )
               }
             />
@@ -310,6 +382,49 @@ export default function PlansScreen() {
           {data.plans.map((plan) => (
             <PlanCard key={plan.id} plan={plan} />
           ))}
+
+          {data.canBuy ? (
+            <Card>
+              <Text weight="semibold">{t("couponTitle")}</Text>
+              <Row>
+                <TextInput
+                  value={codeInput}
+                  onChangeText={(v) =>
+                    setCodeInput(v.toUpperCase().replace(/\s+/g, "").slice(0, 24))
+                  }
+                  placeholder={t("couponPlaceholder")}
+                  placeholderTextColor={c.textMuted}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  accessibilityLabel={t("couponTitle")}
+                  onSubmitEditing={() => redeem(codeInput)}
+                  style={{
+                    flex: 1,
+                    minHeight: 48,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                    borderRadius: radius.md,
+                    paddingHorizontal: space[3],
+                    fontSize: 16,
+                    color: c.text,
+                    backgroundColor: c.surface,
+                    fontFamily: fontFamily.en.medium,
+                    letterSpacing: 1,
+                  }}
+                />
+                <Button
+                  title={t("couponApply")}
+                  variant="secondary"
+                  loading={redeeming}
+                  disabled={!codeInput.trim()}
+                  onPress={() => redeem(codeInput)}
+                />
+              </Row>
+              {codeNote ? (
+                <Text color={codeNote.ok ? c.correct : c.wrong}>{codeNote.text}</Text>
+              ) : null}
+            </Card>
+          ) : null}
 
           {storeBilling && data.canBuy ? (
             <Button

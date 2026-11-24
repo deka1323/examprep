@@ -6,6 +6,7 @@ import { Platform } from "react-native";
 import { create } from "zustand";
 
 import { api, ApiError, onPaymentRequired } from "./api.ts";
+import { isExpoGo } from "./expo-go.ts";
 import { readJson, writeJson } from "./storage.ts";
 import type { PlansView, PlanView } from "./types.ts";
 
@@ -15,8 +16,8 @@ import type { PlansView, PlanView } from "./types.ts";
  * purchase finished on the phone.
  */
 
-/** Play billing exists only in the Android app (not the web preview or Expo Go). */
-export const storeBilling = Platform.OS === "android";
+/** Play billing exists only in the Android app (not the web preview, and not Expo Go, which lacks the module). */
+export const storeBilling = Platform.OS === "android" && !isExpoGo;
 
 type Iap = typeof ExpoIap;
 let iapPromise: Promise<Iap> | null = null;
@@ -45,11 +46,21 @@ export interface StorePrice {
   offerToken: string | null;
 }
 
+/** A coupon the student entered that unlocks a Play offer on one plan. */
+export interface AppliedCoupon {
+  code: string;
+  planId: string;
+  playOfferId: string;
+}
+
 /**
- * Play's prices for the plans. Subscriptions use the plan's base plan, with the auto-applied
- * (seasonal) offer when Play has it.
+ * Play's prices for the plans. Subscriptions use the plan's base plan, with the coupon's offer
+ * (if the student entered one for that plan) or else the auto-applied (seasonal) offer.
  */
-export async function storePrices(plans: PlanView[]): Promise<Record<string, StorePrice>> {
+export async function storePrices(
+  plans: PlanView[],
+  coupon: AppliedCoupon | null = null,
+): Promise<Record<string, StorePrice>> {
   if (!storeBilling || plans.length === 0) return {};
   const store = await iap();
   const subs = plans.filter((p) => p.billing === "SUBSCRIPTION");
@@ -77,18 +88,19 @@ export async function storePrices(plans: PlanView[]): Promise<Record<string, Sto
     const offers = (product.subscriptionOffers ?? []).filter(
       (o) => o.basePlanIdAndroid === plan.playBasePlanId,
     );
-    const wanted = new Set(plan.offers.map((o) => o.playOfferId));
-    const offer =
-      offers.find((o) => wanted.has(o.id)) ??
-      offers.find((o) => o.id === plan.playBasePlanId) ??
-      offers[0];
-    if (!offer) continue;
-    const phases = offer.pricingPhasesAndroid?.pricingPhaseList ?? [];
-    const regular = phases.at(-1)?.formattedPrice ?? offer.displayPrice;
-    const first = phases[0];
+    const wanted = new Set(
+      coupon?.planId === plan.id ? [coupon.playOfferId] : plan.offers.map((o) => o.playOfferId),
+    );
+    const base = offers.find((o) => o.id === plan.playBasePlanId) ?? offers[0];
+    const offer = offers.find((o) => wanted.has(o.id)) ?? base;
+    if (!offer || !base) continue;
+    const phases = (o: typeof offer) => o.pricingPhasesAndroid?.pricingPhaseList ?? [];
+    // The regular price is the base plan's; an offer's first phase is what's paid at first.
+    const regular = phases(base).at(-1)?.formattedPrice ?? base.displayPrice;
+    const first = phases(offer)[0]?.formattedPrice ?? offer.displayPrice;
     prices[plan.id] = {
       price: regular,
-      introPrice: phases.length > 1 && first ? first.formattedPrice : null,
+      introPrice: offer !== base && first !== regular ? first : null,
       offerToken: offer.offerTokenAndroid ?? null,
     };
   }
@@ -107,6 +119,7 @@ export const useCheckout = create<{
 }));
 
 const paperKey = (productId: string) => `purchase-paper:${productId}`;
+const couponKey = (productId: string) => `purchase-coupon:${productId}`;
 
 /** Opens Play's checkout. The result arrives through the purchase listener. */
 export async function buy(
@@ -114,11 +127,14 @@ export async function buy(
   price: StorePrice | undefined,
   accountId: string,
   examPaperId: string | null,
+  couponCode: string | null = null,
 ) {
   const store = await iap();
   useCheckout.getState().set("buying");
   // A single-exam plan remembers the paper chosen, for when Play reports the purchase.
   writeJson(paperKey(plan.playProductId), examPaperId);
+  // And the coupon whose offer it checks out with, so the server can count it.
+  writeJson(couponKey(plan.playProductId), couponCode);
   try {
     if (plan.billing === "SUBSCRIPTION") {
       await store.requestPurchase({
@@ -163,12 +179,14 @@ async function report(queryClient: QueryClient, purchase: StorePurchase) {
       productId: purchase.productId,
       purchaseToken: purchase.purchaseToken,
       examPaperId: readJson<string>(paperKey(purchase.productId)),
+      couponCode: readJson<string>(couponKey(purchase.productId)),
     },
   });
   const store = await iap();
   // The server has acknowledged it already; finishing clears it from the phone's queue.
   await store.finishTransaction({ purchase, isConsumable: false }).catch(() => undefined);
   writeJson(paperKey(purchase.productId), null);
+  writeJson(couponKey(purchase.productId), null);
   await queryClient.invalidateQueries();
 }
 
@@ -225,3 +243,15 @@ export async function manageSubscriptions() {
 onPaymentRequired((code) => {
   router.push({ pathname: "/plans", params: { reason: code } });
 });
+
+/**
+ * Where this install came from (Play's install referrer: UTM parameters and a creator's code),
+ * sent once. The server keeps the first answer for each student.
+ */
+export async function sendAttribution() {
+  if (!storeBilling || readJson<boolean>("attribution-sent")) return;
+  const Application = await import("expo-application");
+  const installReferrer = await Application.getInstallReferrerAsync().catch(() => null);
+  await api("/attribution", { method: "POST", body: { installReferrer } });
+  writeJson("attribution-sent", true);
+}

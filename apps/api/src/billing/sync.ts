@@ -3,6 +3,7 @@ import type { Database, Prisma } from "@examprep/db";
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
 import { forgetAccess } from "./access.ts";
+import { useCouponForPurchase } from "./coupons.ts";
 import type { PlayApi, ProductKind, PurchaseState } from "./play.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -84,6 +85,8 @@ export interface SyncInput {
   userId: string | null;
   /** For single-exam plans whose paper the student chooses at checkout. */
   examPaperId?: string | null;
+  /** The coupon whose Play offer the student checked out with. */
+  couponCode?: string | null;
 }
 
 /**
@@ -193,6 +196,20 @@ export async function syncPurchase(
         });
     } else {
       await endEntitlement(tx, row.id, now, ["REVOKED", "REFUNDED"].includes(remote.state));
+    }
+
+    if (input.couponCode && input.userId) {
+      await useCouponForPurchase(
+        tx,
+        {
+          code: input.couponCode,
+          userId: owner,
+          purchaseId: row.id,
+          planId: plan.id,
+          playOfferId: remote.offerId,
+        },
+        now,
+      );
     }
 
     // An upgrade or downgrade replaces the old subscription: it stops giving access now.

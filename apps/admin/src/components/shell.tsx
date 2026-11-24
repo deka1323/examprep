@@ -5,6 +5,8 @@ import {
   BookOpenCheck,
   CalendarClock,
   CreditCard,
+  Megaphone,
+  TicketPercent,
   ClipboardCheck,
   Cpu,
   GraduationCap,
@@ -47,6 +49,8 @@ const nav = [
   { href: "/sources", label: "Sources", Icon: Radar },
   { href: "/runs", label: "Engine runs", Icon: Cpu },
   { href: "/plans", label: "Plans", Icon: CreditCard },
+  { href: "/coupons", label: "Coupons", Icon: TicketPercent },
+  { href: "/creators", label: "Creators", Icon: Megaphone },
   { href: "/students", label: "Students", Icon: Users },
 ] as const;
 

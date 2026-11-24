@@ -6,6 +6,7 @@ import type { Auth } from "../auth.ts";
 import type { Redis } from "../redis.ts";
 import { audit } from "./audit.ts";
 import { registerBilling } from "./billing.ts";
+import { registerCoupons } from "./coupons.ts";
 import { registerContent } from "./content.ts";
 import type { AdminEnv } from "./context.ts";
 import { registerFacts } from "./facts.ts";
@@ -492,6 +493,7 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
   registerSyllabus(app, { db });
   registerTests(app, { db });
   registerBilling(app, { db, redis });
+  registerCoupons(app, { db });
   registerPyq(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------

@@ -31,6 +31,10 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
   - Cards keep the brand's light colours whatever theme the app is in, since they are seen outside it.
 - **Plans (paywall):** opened from Me → Plan, a locked mock test, or when the free day's questions run out (any 402 from the API). One comparison of Free / Basic / Pro (limits from the server), Play's own prices in ₹ with any seasonal offer, a buy button per plan, restore purchases, and "manage subscription" (Play's page). Home shows the free questions left today.
   - **Checkout** uses `expo-iap`. The app passes the student's id as `obfuscatedAccountId`, then hands each purchase to the server (`POST /v1/purchases`) and only finishes it on the phone once the server has verified it. Purchases that were paid but never reported (the app closed, no connection) are sent on the next launch.
+  - **Have a code?** A field on the paywall (and links like `examprep://plans?code=ASHA30`, which apply the code once the student is signed in):
+    - free-days codes grant the plan at once
+    - Play-offer codes mark the plan they apply to, show Play's offer price and check out with that offer
+  - The Play install referrer (a creator's link, a campaign) is sent once after install, for creator credit.
   - Guests are asked to sign in with their phone first. The web preview shows plans without a buy button.
   - Real purchases need a Play developer account, products in Play Console and an Android build installed from a Play testing track; the server side is tested against a stand-in for Play.
 - **Compete tab:** leaderboards for today, this week, this month and all time, in Assam or the student's district, block or village, for their exam or all exams, with their own place pinned and last period's top 3. Settings hold the name shown, whether to show it, and the place (district → block → panchayat → village).
