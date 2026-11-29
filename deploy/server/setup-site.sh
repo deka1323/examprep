@@ -8,6 +8,10 @@
 #   sudo bash setup-site.sh <email> <live|qa> <api|admin> <domain>
 #   sudo bash setup-site.sh you@example.com qa api qa-api.example.com
 #   sudo bash setup-site.sh you@example.com qa admin qa-admin.example.com
+#
+# <email> "-" registers with Let's Encrypt without an email (it no longer sends expiry mail;
+# renewal is automatic). Without a domain, an sslip.io name such as
+# qa-api.203-0-113-7.sslip.io resolves to the server's IP and gets a normal certificate.
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
@@ -49,8 +53,9 @@ install -m 644 "$TMP" "$SNIPPET"; rm -f "$TMP"
 
 echo "==> Certificate (HTTP-01 via the catch-all server's webroot)"
 if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
+  if [[ "$EMAIL" == "-" ]]; then CONTACT=(--register-unsafely-without-email); else CONTACT=(--email "$EMAIL" --no-eff-email); fi
   certbot certonly --webroot -w /var/www/letsencrypt -d "$DOMAIN" \
-    --email "$EMAIL" --agree-tos --no-eff-email --non-interactive
+    "${CONTACT[@]}" --agree-tos --non-interactive
 fi
 
 echo "==> Nginx site"

@@ -84,7 +84,7 @@ A release is five images: `api`, `migrate`, `admin`, `engine`, `browser` (`ghcr.
 
 **Prerequisites:**
 
-- **Domain:** decided later. qa can use temporary subdomains until then.
+- **Domain:** decided later. Until then qa runs on sslip.io names, which resolve to the IP written in them and get normal Let's Encrypt certificates: `https://qa-admin.189-72-185-45.sslip.io` and `https://qa-api.189-72-185-45.sslip.io` (set up on 2026-11-29, no DNS records needed). When the domain arrives, run `setup-site.sh` for the new names, change `BETTER_AUTH_URL`, `ADMIN_URL` and `QA_API_URL`, and redeploy.
 
 ### 0. Base server setup (once per server, done on 2026-11-29)
 
@@ -179,6 +179,8 @@ sudo bash deploy/server/setup-site.sh you@example.com live api api.<domain>
 ```bash
 sudo bash deploy/server/setup-site.sh you@example.com live admin admin.<domain>
 ```
+
+Pass `-` instead of an email to register with Let's Encrypt without one.
 
 The script:
 
