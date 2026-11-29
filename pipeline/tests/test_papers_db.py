@@ -10,7 +10,7 @@ from examprep_engine import db
 from examprep_engine.config import Settings
 from examprep_engine.daily_quiz import build_daily_quizzes
 from examprep_engine.fetch import Fetcher
-from examprep_engine.generation import BlindSolve, SolvedAnswer, Spend
+from examprep_engine.generation import BlindSolve, BudgetExceeded, SolvedAnswer, Spend
 from examprep_engine.pyq import PaperOutline, PyqBatch, PyqQuestion, import_pyqs
 from examprep_engine.storage import LocalStorage
 
@@ -277,3 +277,301 @@ def test_pyq_style_examples_cover_subtopics(conn, engine_conn):
     question(conn, child, "MEDIUM", stem="A generated question")
     conn.commit()
     assert db.pyq_examples(engine_conn, "gk/assam-history") == ["Who founded the Ahom kingdom?"]
+
+
+def test_an_import_stopped_by_the_budget_resumes_where_it_stopped(conn, engine_conn, tmp_path):
+    paper = seed_paper(conn)
+    seed_topics(conn)
+    import_id = str(uuid.uuid4())
+    conn.execute(
+        """INSERT INTO pyq_imports (id, exam_paper_id, year, paper_url, answer_key_url)
+           VALUES (%s, %s, 2024, 'https://board.example/2024.pdf', 'https://board.example/2024-key.pdf')""",
+        (import_id, paper),
+    )
+    conn.commit()
+    site = pdf_site(
+        {
+            "/robots.txt": (404, b""),
+            "/2024.pdf": (200, b"%PDF-1.7 paper"),
+            "/2024-key.pdf": (200, b"%PDF-1.7 key"),
+        }
+    )
+
+    def solved(count):
+        return BlindSolve(
+            answers=[SolvedAnswer(index=i, chosen_option=2, confident=True) for i in range(count)]
+        )
+
+    def run(llm, spend):
+        run_id = str(uuid.uuid4())
+        conn.execute(
+            "INSERT INTO pipeline_runs (id, flow, status, trigger) VALUES (%s, 'import-pyqs', 'RUNNING', 'test')",
+            (run_id,),
+        )
+        conn.commit()
+        return import_pyqs(
+            engine_conn,
+            llm,
+            site,
+            LocalStorage(tmp_path),
+            SETTINGS,
+            run_id=run_id,
+            spend=spend,
+            embedder=None,
+        )
+
+    # 20 questions: the budget runs out after the first batch (questions 1-15) is saved.
+    spend = Spend(0.07)
+    first = FakeLLM(
+        lambda _purpose, usage: spend.add(usage.cost_usd),
+        {
+            "pyq_outline": [PaperOutline(total_questions=20, languages=["en", "as"])],
+            "pyq_transcribe": [PyqBatch(questions=[pyq(1, "answer_key"), pyq(2, "answer_key")])],
+            "blind_solve": [solved(2)],
+        },
+    )
+    with pytest.raises(BudgetExceeded):
+        run(first, spend)
+    row = conn.execute(
+        "SELECT status, resume_from, questions_found, drafts_created FROM pyq_imports"
+    ).fetchone()
+    assert row == ("PENDING", 16, 20, 2)
+
+    # The next run carries on at question 16 and never drafts 1-15 again.
+    second = FakeLLM(
+        lambda *_: None,
+        {
+            "pyq_outline": [PaperOutline(total_questions=20, languages=["en", "as"])],
+            "pyq_transcribe": [PyqBatch(questions=[pyq(16, "answer_key")])],
+            "blind_solve": [solved(1)],
+        },
+    )
+    stats = run(second, Spend(5))
+    assert "Transcribe questions 16 to 20" in second.calls[1]["user"]
+    assert stats.imports[import_id]["resumedFrom"] == 16
+    row = conn.execute(
+        "SELECT status, resume_from, questions_found, drafts_created FROM pyq_imports"
+    ).fetchone()
+    assert row == ("DONE", None, 20, 3)
+    assert conn.execute("SELECT count(*) FROM question_drafts").fetchone()[0] == 3
+
+
+def test_one_read_fills_the_drafts_and_the_reference_library(conn, engine_conn, tmp_path):
+    from examprep_engine.reference import import_references
+
+    paper = seed_paper(conn)
+    seed_topics(conn)
+    url = "https://board.example/2024.pdf"
+    conn.execute(
+        """INSERT INTO pyq_imports (id, exam_paper_id, year, paper_url, answer_key_url)
+           VALUES (%s, %s, 2024, %s, 'https://board.example/2024-key.pdf')""",
+        (str(uuid.uuid4()), paper, url),
+    )
+    # The seed also queued the same paper for the reference library.
+    queued = str(uuid.uuid4())
+    conn.execute(
+        """INSERT INTO reference_collections (id, name, kind, rights, exam_paper_id, year, url)
+           VALUES (%s, 'Queued', 'OFFICIAL_PAPER', 'OFFICIAL', %s, 2024, %s)""",
+        (queued, paper, url),
+    )
+    run_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO pipeline_runs (id, flow, status, trigger) VALUES (%s, 'x', 'RUNNING', 'test')",
+        (run_id,),
+    )
+    conn.commit()
+
+    # While the previous-year import covers the paper, the reference job leaves it alone.
+    nothing = FakeLLM(lambda *_: None, {})
+    stats = import_references(
+        engine_conn,
+        nothing,
+        pdf_site({}),
+        LocalStorage(tmp_path),
+        SETTINGS,
+        run_id=run_id,
+        spend=Spend(5),
+        embedder=None,
+    )
+    assert stats.collections == {} and nothing.calls == []
+
+    translated = pyq(2, "model").model_copy(
+        update={"english_translated": True, "stem_as": "অসমৰ প্ৰশ্ন?", "format": "STATEMENT_BASED"}
+    )
+    llm = FakeLLM(
+        lambda *_: None,
+        {
+            "pyq_outline": [PaperOutline(total_questions=3, languages=["en", "as"])],
+            "pyq_transcribe": [
+                PyqBatch(
+                    questions=[
+                        pyq(1, "answer_key").model_copy(update={"pattern": "in which year"}),
+                        translated,
+                        pyq(3, "answer_key", needs_figure=True),
+                    ]
+                )
+            ],
+            "blind_solve": [
+                BlindSolve(
+                    answers=[
+                        SolvedAnswer(index=0, chosen_option=2, confident=True),
+                        SolvedAnswer(index=1, chosen_option=2, confident=True),
+                    ]
+                )
+            ],
+        },
+    )
+    site = pdf_site(
+        {
+            "/robots.txt": (404, b""),
+            "/2024.pdf": (200, b"%PDF-1.7 paper"),
+            "/2024-key.pdf": (200, b"%PDF-1.7 key"),
+        }
+    )
+    stats = import_pyqs(
+        engine_conn,
+        llm,
+        site,
+        LocalStorage(tmp_path),
+        SETTINGS,
+        run_id=run_id,
+        spend=Spend(5),
+        embedder=None,
+    )
+
+    assert next(iter(stats.imports.values()))["referenceAdded"] == 2
+    assert [c["purpose"] for c in llm.calls] == ["pyq_outline", "pyq_transcribe", "blind_solve"]
+    # The queued collection was used, not a second one.
+    assert conn.execute("SELECT count(*) FROM reference_collections").fetchone()[0] == 1
+    status, found, added = conn.execute(
+        "SELECT status, questions_found, questions_added FROM reference_collections"
+    ).fetchone()
+    assert (status, found, added) == ("DONE", 3, 2)
+    rows = conn.execute(
+        """SELECT number, stem_en, stem_as, correct_option, format::text, pattern, exam_paper_id::text
+             FROM reference_questions ORDER BY number"""
+    ).fetchall()
+    official, model_key = rows
+    assert official[1].startswith("In which year") and official[3] == 2  # key from the paper
+    assert official[5] == "in which year" and official[6] == paper
+    # Only what was printed: the English the model added is left out, its own key too.
+    assert model_key[1] is None and model_key[2] == "অসমৰ প্ৰশ্ন?" and model_key[3] is None
+    assert model_key[4] == "STATEMENT_BASED"
+    # The draft keeps the translation and the format.
+    draft = conn.execute(
+        "SELECT payload FROM question_drafts WHERE payload->>'format' = 'STATEMENT_BASED'"
+    ).fetchone()[0]
+    assert draft["translations"]["en"]["stem"].startswith("In which year")
+
+
+def test_a_failed_import_hands_the_paper_to_the_reference_job(conn, engine_conn, tmp_path):
+    paper = seed_paper(conn)
+    seed_topics(conn)
+    conn.execute(
+        "INSERT INTO pyq_imports (id, exam_paper_id, year, paper_url) VALUES (%s, %s, 2022, 'https://board.example/missing.pdf')",
+        (str(uuid.uuid4()), paper),
+    )
+    conn.commit()
+    import_pyqs(
+        engine_conn,
+        FakeLLM(lambda *_: None, {}),
+        pdf_site({}),
+        LocalStorage(tmp_path),
+        SETTINGS,
+        run_id=str(uuid.uuid4()),
+        spend=Spend(5),
+        embedder=None,
+    )
+    assert conn.execute("SELECT status FROM pyq_imports").fetchone()[0] == "FAILED"
+    # Its collection is pending again, and now the reference job's to read.
+    assert conn.execute("SELECT status FROM reference_collections").fetchone()[0] == "PENDING"
+    assert len(db.pending_reference_collections(engine_conn, 10)) == 1
+
+
+def test_official_key_answers_become_verified_gk_facts(conn, engine_conn, tmp_path):
+    paper = seed_paper(conn)
+    gk, history = str(uuid.uuid4()), str(uuid.uuid4())
+    conn.execute("INSERT INTO subjects (id, code, name_en) VALUES (%s, 'GK', 'GK')", (gk,))
+    conn.execute(
+        "INSERT INTO topics (id, subject_id, slug, name_en, path, depth) VALUES (%s, %s, 'assam-history', 'History of Assam', 'gk/assam-history', 1)",
+        (history, gk),
+    )
+    conn.execute(
+        "INSERT INTO fact_entries (id, topic_id, statement_en) VALUES (%s, %s, 'Already known: the Ahoms ruled Assam for about six hundred years.')",
+        (str(uuid.uuid4()), history),
+    )
+    import_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+    conn.execute(
+        """INSERT INTO pyq_imports (id, exam_paper_id, year, paper_url, answer_key_url)
+           VALUES (%s, %s, 2023, 'https://board.example/2023.pdf', 'https://board.example/2023-key.pdf')""",
+        (import_id, paper),
+    )
+    conn.execute(
+        "INSERT INTO pipeline_runs (id, flow, status, trigger) VALUES (%s, 'import-pyqs', 'RUNNING', 'test')",
+        (run_id,),
+    )
+    conn.commit()
+
+    def keyed(number, fact, key_source="answer_key", can_change=False):
+        q = pyq(number, key_source)
+        return q.model_copy(update={"fact_en": fact, "fact_can_change": can_change})
+
+    questions = [
+        keyed(1, "The Battle of Saraighat was fought in 1671."),
+        # Same fact again (another question): stored once.
+        keyed(2, "The  Battle of Saraighat was fought in 1671."),
+        # Already in the fact base.
+        keyed(3, "Already known: the Ahoms ruled Assam for about six hundred years."),
+        # Worked out by the model, not the key: no fact.
+        keyed(4, "Lachit Borphukan led the Ahom army at Saraighat.", key_source="model"),
+        # Can go out of date: no fact.
+        keyed(5, "The current Governor of Assam is someone.", can_change=True),
+    ]
+    llm = FakeLLM(
+        lambda *_: None,
+        {
+            "pyq_outline": [PaperOutline(total_questions=5, languages=["en"])],
+            "pyq_transcribe": [PyqBatch(questions=questions)],
+            "blind_solve": [
+                BlindSolve(
+                    answers=[
+                        SolvedAnswer(index=i, chosen_option=2, confident=True) for i in range(5)
+                    ]
+                )
+            ],
+        },
+    )
+    site = pdf_site(
+        {
+            "/robots.txt": (404, b""),
+            "/2023.pdf": (200, b"%PDF-1.7 paper"),
+            "/2023-key.pdf": (200, b"%PDF-1.7 key"),
+        }
+    )
+    stats = import_pyqs(
+        engine_conn,
+        llm,
+        site,
+        LocalStorage(tmp_path),
+        SETTINGS,
+        run_id=run_id,
+        spend=Spend(5),
+        embedder=None,
+    )
+    assert stats.imports[import_id]["factsAdded"] == 1
+    facts = conn.execute(
+        "SELECT statement_en, source_url, verified_at IS NOT NULL, source_document_id IS NOT NULL "
+        "FROM fact_entries ORDER BY created_at"
+    ).fetchall()
+    assert facts[1:] == [
+        (
+            "The Battle of Saraighat was fought in 1671.",
+            "https://board.example/2023-key.pdf",
+            True,
+            True,
+        )
+    ]
+    # The new fact unblocks GK generation for the topic.
+    assert [f.statement_en for f in db.verified_facts(engine_conn, history)] == [
+        "The Battle of Saraighat was fought in 1671."
+    ]

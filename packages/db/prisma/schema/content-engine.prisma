@@ -182,6 +182,32 @@ model PipelineRun {
   @@map("pipeline_runs")
 }
 
+enum EngineJobRequestStatus {
+  PENDING
+  STARTED
+  FAILED
+}
+
+/// "Run now" from the admin panel. The engine picks pending requests up within a minute and
+/// starts the job through Prefect (its own pipeline_runs row then records the run). Schedules
+/// live in app_config ("engine.jobs"); the engine keeps Prefect's schedules in step with them.
+model EngineJobRequest {
+  id            String                 @id @default(uuid(7)) @db.Uuid
+  /// The job's flow name, e.g. "fill-gaps".
+  job           String
+  /// Extra flow parameters, e.g. {"batch": true}.
+  parameters    Json?
+  status        EngineJobRequestStatus @default(PENDING)
+  requestedById String?                @map("requested_by_id") @db.Uuid
+  prefectRunId  String?                @map("prefect_run_id")
+  error         String?
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt     DateTime?              @map("started_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("engine_job_requests")
+}
+
 /// Token usage per model call (or batch), for the cost dashboard and budget alerts.
 model LlmUsage {
   id               String       @id @default(uuid(7)) @db.Uuid
@@ -268,6 +294,9 @@ model PyqImport {
   error            String?
   questionsFound   Int?            @map("questions_found")
   draftsCreated    Int?            @map("drafts_created")
+  /// Set when a run stopped at its budget mid-paper: the first question still to transcribe.
+  /// The next run carries on from there instead of drafting the earlier questions twice.
+  resumeFrom       Int?            @map("resume_from") @db.SmallInt
   sourceDocumentId String?         @map("source_document_id") @db.Uuid
   sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
   createdById      String?         @map("created_by_id") @db.Uuid

@@ -51,7 +51,11 @@ export default function MockResult() {
         <IconButton
           icon="chevron-back"
           label={t("close")}
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/tests"))}
+          onPress={() =>
+            router.canGoBack()
+              ? router.back()
+              : router.replace({ pathname: "/(tabs)/study", params: { tab: "tests" } })
+          }
         />
         <Text variant="heading" weight="semibold" style={{ flex: 1 }} numberOfLines={1}>
           {data ? (lang === "as" && data.test.titleAs ? data.test.titleAs : data.test.titleEn) : ""}

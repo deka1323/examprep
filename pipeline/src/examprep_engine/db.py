@@ -178,8 +178,8 @@ def record_usage(
 ) -> None:
     conn.execute(
         """INSERT INTO llm_usage (id, run_id, model, purpose, input_tokens, output_tokens,
-                                  cache_read_tokens, cache_write_tokens, cost_usd)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                  cache_read_tokens, cache_write_tokens, cost_usd, is_batch)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (
             uuid7(),
             run_id,
@@ -190,9 +190,34 @@ def record_usage(
             usage.cache_read_tokens,
             usage.cache_write_tokens,
             usage.cost_usd,
+            usage.is_batch,
         ),
     )
     conn.commit()
+
+
+def spend_since(conn: psycopg.Connection[dict[str, Any]], period: str) -> Decimal:
+    """Model spend since the start of the current India-time `period` ('day' or 'month')."""
+    assert period in ("day", "month")
+    row = conn.execute(
+        """SELECT coalesce(sum(cost_usd), 0) AS spent FROM llm_usage
+            WHERE created_at >= date_trunc(%s, now() AT TIME ZONE 'Asia/Kolkata')
+                                AT TIME ZONE 'Asia/Kolkata'""",
+        (period,),
+    ).fetchone()
+    assert row is not None
+    return Decimal(row["spent"])
+
+
+def engine_budget(
+    conn: psycopg.Connection[dict[str, Any]], daily_default: float, monthly_default: float
+) -> tuple[Decimal, Decimal]:
+    """Today's and this month's caps: the admin's (app_config "engine.budget"), else defaults."""
+    row = conn.execute("SELECT value FROM app_config WHERE key = 'engine.budget'").fetchone()
+    value = row["value"] if row and isinstance(row["value"], dict) else {}
+    daily = value.get("dailyUsd", daily_default)
+    monthly = value.get("monthlyUsd", monthly_default)
+    return Decimal(str(daily)), Decimal(str(monthly))
 
 
 def insert_draft(
@@ -489,6 +514,16 @@ def insert_proposal(
 # ---- Fact base ---------------------------------------------------------------------------------
 
 
+def gk_topic_ids(conn: psycopg.Connection[dict[str, Any]]) -> dict[str, str]:
+    """Active GK topics, path → id: the static facts that official answer keys can vouch for
+    (current affairs are left out: a past paper's news is stale)."""
+    rows = conn.execute(
+        """SELECT t.id::text, t.path FROM topics t JOIN subjects s ON s.id = t.subject_id
+            WHERE s.code = 'GK' AND t.is_active"""
+    ).fetchall()
+    return {row["path"]: row["id"] for row in rows}
+
+
 def fact_topics(conn: psycopg.Connection[dict[str, Any]]) -> list[dict[str, Any]]:
     """Active topics of the fact-grounded subjects (GK, current affairs)."""
     return conn.execute(
@@ -512,14 +547,18 @@ def insert_fact(
     source_url: str,
     source_document_id: str,
     recheck_months: int | None,
+    verified: bool = False,
 ) -> str:
+    """`verified` only for facts taken from an authoritative key (an official answer key):
+    everything else waits for a reviewer."""
     fact_id = uuid7()
     conn.execute(
         """INSERT INTO fact_entries (id, topic_id, statement_en, source_url, source_document_id,
-                                     recheck_after)
+                                     recheck_after, verified_at)
            VALUES (%s, %s, %s, %s, %s,
                    CASE WHEN %s::int IS NULL THEN NULL
-                        ELSE now() + make_interval(months => %s::int) END)""",
+                        ELSE now() + make_interval(months => %s::int) END,
+                   CASE WHEN %s THEN now() END)""",
         (
             fact_id,
             topic_id,
@@ -528,6 +567,7 @@ def insert_fact(
             source_document_id,
             recheck_months,
             recheck_months,
+            verified,
         ),
     )
     return fact_id
@@ -624,11 +664,15 @@ class PyqImport:
     year: int
     paper_url: str
     answer_key_url: str | None
+    #: Where a budget-stopped import carries on (None: from the start), and its drafts so far.
+    resume_from: int | None = None
+    drafts_created: int | None = None
 
 
 def pending_pyq_imports(conn: psycopg.Connection[dict[str, Any]], limit: int) -> list[PyqImport]:
     rows = conn.execute(
-        """SELECT id::text, exam_paper_id::text, year, paper_url, answer_key_url
+        """SELECT id::text, exam_paper_id::text, year, paper_url, answer_key_url, resume_from,
+                  drafts_created
              FROM pyq_imports WHERE status = 'PENDING' ORDER BY created_at LIMIT %s""",
         (limit,),
     ).fetchall()
@@ -650,11 +694,28 @@ def set_pyq_status(
                   questions_found = coalesce(%s, questions_found),
                   drafts_created = coalesce(%s, drafts_created),
                   source_document_id = coalesce(%s::uuid, source_document_id),
+                  resume_from = CASE WHEN %s = 'DONE' THEN NULL ELSE resume_from END,
                   finished_at = CASE WHEN %s IN ('DONE', 'FAILED') THEN now() ELSE finished_at END
             WHERE id = %s""",
-        (status, error, found, drafts, document_id, status, import_id),
+        (status, error, found, drafts, document_id, status, status, import_id),
     )
     conn.commit()
+
+
+def set_pyq_progress(
+    conn: psycopg.Connection[dict[str, Any]],
+    import_id: str,
+    *,
+    next_question: int,
+    found: int,
+    drafts: int,
+) -> None:
+    """Records how far an import got, in the same transaction as the batch's drafts."""
+    conn.execute(
+        """UPDATE pyq_imports SET resume_from = %s, questions_found = %s, drafts_created = %s
+            WHERE id = %s""",
+        (next_question, found, drafts, import_id),
+    )
 
 
 def insert_unlinked_document(
@@ -712,10 +773,59 @@ def pending_reference_collections(
              FROM reference_collections c
              LEFT JOIN exam_papers p ON p.id = c.exam_paper_id
              LEFT JOIN exams e ON e.id = p.exam_id
-            WHERE c.status = 'PENDING' ORDER BY c.created_at LIMIT %s""",
+            WHERE c.status = 'PENDING'
+              -- A paper a previous-year import is reading fills its collection as it goes;
+              -- this job takes it over only if that import fails.
+              AND NOT EXISTS (SELECT 1 FROM pyq_imports i
+                               WHERE i.paper_url = c.url AND i.status <> 'FAILED')
+            ORDER BY c.created_at LIMIT %s""",
         (limit,),
     ).fetchall()
     return [ReferenceCollection(**row) for row in rows]
+
+
+def reference_collection_for_paper(
+    conn: psycopg.Connection[dict[str, Any]],
+    *,
+    url: str,
+    exam_paper_id: str,
+    year: int,
+    answer_key_url: str | None,
+) -> ReferenceCollection:
+    """The reference collection a previous-year import fills: the one already queued for the
+    same paper, or a new one for it."""
+    select = """SELECT c.id::text, c.name, c.kind::text, c.rights::text,
+                       c.exam_paper_id::text, e.name_en || ' / ' || p.name_en AS paper_name,
+                       c.year, c.url, c.text, c.answer_key_url
+                  FROM reference_collections c
+                  LEFT JOIN exam_papers p ON p.id = c.exam_paper_id
+                  LEFT JOIN exams e ON e.id = p.exam_id"""
+    row = conn.execute(
+        select + " WHERE c.url = %s AND c.status <> 'FAILED' ORDER BY c.created_at LIMIT 1",
+        (url,),
+    ).fetchone()
+    if row is None:
+        collection_id = uuid7()
+        conn.execute(
+            """INSERT INTO reference_collections
+                      (id, name, kind, rights, exam_paper_id, year, url, answer_key_url, notes)
+               SELECT %s, e.name_en || ', ' || p.name_en || ', ' || %s || ' (official paper)',
+                      'OFFICIAL_PAPER', 'OFFICIAL', p.id, %s, %s, %s,
+                      'Filled by the previous-year paper import.'
+                 FROM exam_papers p JOIN exams e ON e.id = p.exam_id WHERE p.id = %s""",
+            (collection_id, year, year, url, answer_key_url, exam_paper_id),
+        )
+        row = conn.execute(select + " WHERE c.id = %s", (collection_id,)).fetchone()
+    assert row is not None
+    return ReferenceCollection(**row)
+
+
+def reference_question_count(conn: psycopg.Connection[dict[str, Any]], collection_id: str) -> int:
+    row = conn.execute(
+        "SELECT count(*) AS n FROM reference_questions WHERE collection_id = %s", (collection_id,)
+    ).fetchone()
+    assert row is not None
+    return int(row["n"])
 
 
 def set_reference_status(

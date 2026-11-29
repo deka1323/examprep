@@ -85,6 +85,7 @@ model ExamPaper {
   pyqImports           PyqImport[]
   referenceCollections ReferenceCollection[]
   referenceQuestions   ReferenceQuestion[]
+  petStandards         PetStandard[]
 
   @@unique([examId, code])
   @@map("exam_papers")

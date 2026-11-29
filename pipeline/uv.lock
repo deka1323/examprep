@@ -481,6 +481,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "boto3" },
+    { name = "certifi" },
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "playwright" },
@@ -504,6 +505,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = "==2.12.0" },
     { name = "boto3", specifier = "==1.44.9" },
+    { name = "certifi", specifier = ">=2026.11.20" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "playwright", specifier = "==1.65.1" },

@@ -17,7 +17,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -39,7 +40,16 @@
         }
       ],
       "expo-sharing",
-      "expo-iap"
+      "expo-iap",
+      [
+        "expo-location",
+        {
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "locationWhenInUsePermission": "Examprep uses your location to measure your runs, walks and rides.",
+          "locationAlwaysAndWhenInUsePermission": "Examprep uses your location to keep measuring your run while the screen is off."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

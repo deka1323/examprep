@@ -30,6 +30,8 @@ class Usage:
     output_tokens: int
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    #: Made through the Message Batches API, which bills every token at half price.
+    is_batch: bool = False
 
     @property
     def cost_usd(self) -> Decimal:
@@ -37,9 +39,10 @@ class Usage:
         if price is None:
             # Unknown model: count it at the most expensive known rate rather than as free.
             price = max(PRICES.values(), key=lambda p: p.output)
-        return (
+        cost = (
             self.input_tokens * price.input
             + self.output_tokens * price.output
             + self.cache_read_tokens * price.cache_read
             + self.cache_write_tokens * price.cache_write
         ) / MILLION
+        return cost / 2 if self.is_batch else cost

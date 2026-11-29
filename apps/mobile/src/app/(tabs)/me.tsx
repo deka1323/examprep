@@ -116,6 +116,15 @@ export default function MeScreen() {
           <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
         </Row>
       </Card>
+      <Card onPress={() => router.push("/my-exams")} accessibilityLabel={t("myExams")}>
+        <Row>
+          <Ionicons name="school-outline" size={22} color={c.accent} />
+          <Text weight="semibold" style={{ flex: 1 }}>
+            {t("myExams")}
+          </Text>
+          <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
+        </Row>
+      </Card>
       <Card onPress={() => router.push("/settings")}>
         <Row>
           <Ionicons name="settings-outline" size={22} color={c.accent} />

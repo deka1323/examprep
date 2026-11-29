@@ -2,9 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
-import { Badge, Button, Card, EmptyState, ErrorNote, Input, PageHeader, cx } from "@/components/ui";
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { StatStrip, When } from "@/components/display";
+import { Modal } from "@/components/modal";
+import { Badge, Button, ErrorNote, Input, PageHeader, cx } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { CycleProposal, Proposal, ProposedEvent } from "@/lib/types";
 
@@ -28,39 +31,169 @@ const day = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : "");
 const fromDay = (value: string) => `${value}T00:00:00+05:30`;
 const eventKey = (e: ProposedEvent) => `${e.type}:${e.paperCode ?? ""}`;
 
+/** How many dates or fields the proposal adds or changes against what students see now. */
+function changeCount(p: Proposal) {
+  const now = new Map((p.current?.events ?? []).map((e) => [eventKey(e), e]));
+  let n = 0;
+  if (p.current?.status !== p.proposed.status) n += 1;
+  if ((p.current?.vacancies ?? null) !== (p.proposed.vacancies ?? null)) n += 1;
+  for (const e of p.proposed.events) {
+    const was = now.get(eventKey(e));
+    if (
+      !was ||
+      day(was.startsAt) !== day(e.startsAt) ||
+      day(was.endsAt) !== day(e.endsAt) ||
+      was.isTentative !== e.isTentative
+    )
+      n += 1;
+  }
+  return n;
+}
+const sureness = (c: number) => (c >= 0.8 ? "Sure" : c >= 0.5 ? "Fairly sure" : "Unsure");
+const SURE_TONE = { Sure: "good", "Fairly sure": "warn", Unsure: "bad" } as const;
+/** The next dated event in the proposal, so the most urgent updates can go first. */
+const nextDate = (p: Proposal) =>
+  p.proposed.events
+    .map((e) => day(e.startsAt))
+    .filter(Boolean)
+    .sort()[0] ?? "";
+
+const col = columnHelper<Proposal>();
+
 export default function ProposalsPage() {
   const proposals = useQuery({
     queryKey: ["proposals"],
     queryFn: () => api<Proposal[]>("/proposals"),
   });
+  const [openId, setOpenId] = useState<string | null>(null);
+  const rows = useMemo(() => proposals.data ?? [], [proposals.data]);
+  const selected = rows.find((p) => p.id === openId) ?? null;
+
+  const columns = useMemo<DataTableColumn<Proposal>[]>(
+    () => [
+      col.accessor((p) => p.proposed.label, {
+        id: "cycle",
+        header: "Exam cycle",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div className="min-w-48">
+            <p className="font-semibold">{row.original.proposed.label}</p>
+            <p className="line-clamp-2 text-xs text-text-muted">{row.original.summary}</p>
+          </div>
+        ),
+      }),
+      col.accessor((p) => p.proposed.examCode, {
+        id: "exam",
+        header: "Exam",
+        meta: { filter: "select" },
+      }),
+      col.accessor((p) => (p.current ? "Changes a live cycle" : "New cycle"), {
+        id: "kind",
+        header: "Kind",
+        meta: { filter: "select" },
+        cell: ({ row }) =>
+          row.original.current ? (
+            <Badge tone="warn">changes a live cycle</Badge>
+          ) : (
+            <Badge>new cycle</Badge>
+          ),
+      }),
+      col.accessor(changeCount, { id: "changes", header: "Changes", meta: { align: "end" } }),
+      col.accessor(nextDate, {
+        id: "next",
+        header: "Earliest date",
+        cell: ({ getValue }) => getValue() || "—",
+      }),
+      col.accessor((p) => sureness(p.confidence), {
+        id: "sure",
+        header: "Engine",
+        meta: { filter: "select" },
+        sortFn: (a, b) => a.original.confidence - b.original.confidence,
+        cell: ({ row }) => (
+          <Badge tone={SURE_TONE[sureness(row.original.confidence)]}>
+            {Math.round(row.original.confidence * 100)}% sure
+          </Badge>
+        ),
+      }),
+      col.accessor((p) => p.sourceDocument?.source?.name ?? "—", {
+        id: "source",
+        header: "Source",
+        meta: { filter: "select" },
+      }),
+      col.accessor("createdAt", {
+        header: "Received",
+        sortFn: "datetime",
+        cell: ({ getValue }) => <When value={getValue()} />,
+      }),
+    ],
+    [],
+  );
+
   return (
     <>
       <PageHeader
         title="Exam date updates"
-        description="What the engine read in new notices, shown against what students currently see. Check the source, correct anything, then approve: dates go live as verified by you."
+        description="What the engine read in new notices, shown against what students currently see. Open one, check the source, correct anything, then approve: dates go live as verified by you."
       />
-      <ErrorNote error={proposals.error} />
-      {proposals.data?.length === 0 ? (
-        <EmptyState title="No updates waiting">
-          New notices from official sources appear here after each engine run.
-        </EmptyState>
+      <StatStrip
+        items={[
+          {
+            label: "Waiting",
+            value: rows.length,
+            hint: "updates to check",
+            tone: rows.length ? "warn" : "good",
+          },
+          {
+            label: "New cycles",
+            value: rows.filter((p) => !p.current).length,
+            hint: "not shown to students yet",
+          },
+          {
+            label: "Changes to live cycles",
+            value: rows.filter((p) => p.current).length,
+            hint: "students see the old dates",
+            tone: rows.some((p) => p.current) ? "warn" : undefined,
+          },
+          {
+            label: "Low confidence",
+            value: rows.filter((p) => p.confidence < 0.5).length,
+            hint: "read the notice closely",
+            tone: rows.some((p) => p.confidence < 0.5) ? "bad" : undefined,
+          },
+        ]}
+      />
+      <DataTable
+        tableId="proposals"
+        columns={columns}
+        data={rows}
+        getRowId={(p) => p.id}
+        onRowClick={(p) => setOpenId(p.id)}
+        rowLabel={(p) => `${p.proposed.label} update`}
+        initialSorting={[{ id: "next", desc: false }]}
+        searchPlaceholder="Search updates"
+        isLoading={proposals.isLoading}
+        error={proposals.error}
+        onRetry={() => void proposals.refetch()}
+        empty={{
+          title: "No updates waiting",
+          description: "New notices from official sources appear here after each engine run.",
+        }}
+      />
+      {selected ? (
+        <ProposalModal key={selected.id} proposal={selected} onClose={() => setOpenId(null)} />
       ) : null}
-      <div className="space-y-4">
-        {proposals.data?.map((proposal) => (
-          <ProposalCard key={proposal.id} proposal={proposal} />
-        ))}
-      </div>
     </>
   );
 }
 
-function ProposalCard({ proposal }: { proposal: Proposal }) {
+function ProposalModal({ proposal, onClose }: { proposal: Proposal; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<CycleProposal>(() => structuredClone(proposal.proposed));
   const [rejecting, setRejecting] = useState(false);
   const edited = JSON.stringify(draft) !== JSON.stringify(proposal.proposed);
-  const done = () => {
-    void queryClient.invalidateQueries({ queryKey: ["proposals"] });
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["proposals"] });
+    onClose();
   };
   const approve = useMutation({
     mutationFn: () =>
@@ -84,24 +217,62 @@ function ProposalCard({ proposal }: { proposal: Proposal }) {
     }));
 
   return (
-    <Card className="p-4">
-      <div className="mb-3 flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold">
-            {draft.label} <span className="font-normal text-text-muted">· {draft.examCode}</span>
-          </p>
-          <p className="mt-0.5 text-sm text-text-muted">{proposal.summary}</p>
-        </div>
-        <Badge tone={proposal.current ? "warn" : "accent"}>
-          {proposal.current ? "changes a live cycle" : "new cycle"}
-        </Badge>
-        <Badge
-          tone={proposal.confidence >= 0.8 ? "good" : proposal.confidence >= 0.5 ? "warn" : "bad"}
-        >
-          {Math.round(proposal.confidence * 100)}% sure
-        </Badge>
-      </div>
-
+    <Modal
+      size="xl"
+      title={draft.label}
+      subtitle={`${draft.examCode} · ${proposal.summary}`}
+      badges={
+        <>
+          <Badge tone={proposal.current ? "warn" : "neutral"}>
+            {proposal.current ? "changes a live cycle" : "new cycle"}
+          </Badge>
+          <Badge tone={SURE_TONE[sureness(proposal.confidence)]}>
+            {Math.round(proposal.confidence * 100)}% sure
+          </Badge>
+        </>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          <ErrorNote error={approve.error ?? reject.error} />
+          <Button variant="primary" disabled={approve.isPending} onClick={() => approve.mutate()}>
+            {edited ? "Approve with my corrections" : "Approve"}
+          </Button>
+          {rejecting ? (
+            <form
+              className="flex flex-1 gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                reject.mutate(String(new FormData(event.currentTarget).get("reason") ?? ""));
+              }}
+            >
+              <Input
+                name="reason"
+                autoFocus
+                required
+                minLength={3}
+                placeholder="Why? (old notice, wrong exam, misread date…)"
+              />
+              <Button type="submit" variant="danger" disabled={reject.isPending}>
+                Reject
+              </Button>
+              <Button variant="ghost" onClick={() => setRejecting(false)}>
+                Cancel
+              </Button>
+            </form>
+          ) : (
+            <Button variant="danger" onClick={() => setRejecting(true)}>
+              Reject
+            </Button>
+          )}
+          {edited ? (
+            <Button variant="ghost" onClick={() => setDraft(structuredClone(proposal.proposed))}>
+              Undo corrections
+            </Button>
+          ) : null}
+        </>
+      }
+    >
       {proposal.sourceDocument ? (
         <a
           href={proposal.sourceDocument.url}
@@ -221,45 +392,10 @@ function ProposalCard({ proposal }: { proposal: Proposal }) {
         </table>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button variant="primary" disabled={approve.isPending} onClick={() => approve.mutate()}>
-          {edited ? "Approve with my corrections" : "Approve"}
-        </Button>
-        {rejecting ? (
-          <form
-            className="flex flex-1 gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              reject.mutate(String(new FormData(event.currentTarget).get("reason") ?? ""));
-            }}
-          >
-            <Input
-              name="reason"
-              autoFocus
-              required
-              minLength={3}
-              placeholder="Why? (old notice, wrong exam, misread date…)"
-            />
-            <Button type="submit" variant="danger" disabled={reject.isPending}>
-              Reject
-            </Button>
-            <Button variant="ghost" onClick={() => setRejecting(false)}>
-              Cancel
-            </Button>
-          </form>
-        ) : (
-          <Button variant="danger" onClick={() => setRejecting(true)}>
-            Reject
-          </Button>
-        )}
-        {edited ? (
-          <Button variant="ghost" onClick={() => setDraft(structuredClone(proposal.proposed))}>
-            Undo corrections
-          </Button>
-        ) : null}
-      </div>
-      <ErrorNote error={approve.error ?? reject.error} />
-    </Card>
+      <p className="mt-3 text-xs text-text-muted">
+        Changed values are outlined. Dates are India time.
+      </p>
+    </Modal>
   );
 }
 

@@ -777,6 +777,29 @@ const officialPapers: PaperImport[] = [
     notes:
       "The written test common to Constable UB and AB (imported once, under UB; the AB syllabus has the same topics). Key: provisional; no final key was published.",
   },
+  // The 2019 Constable written test, held in two sessions with different questions. Coaching
+  // sites list them as "2020 Set 1 / Set 2"; SLPRB's server dates the files 17 Aug 2019.
+  // Series A–D of a session hold the same questions in a different order: series A is enough.
+  {
+    name: "Assam Police Constable 2019 written test, morning session, series A",
+    exam: "AP_CONSTABLE_UB",
+    paper: "WRITTEN",
+    year: 2019,
+    url: "https://slprbassam.in/pdf/morning/Q1-A.pdf",
+    answerKeyUrl: "https://slprbassam.in/pdf/CCE19019.pdf",
+    notes:
+      "Official booklet on slprbassam.in (old pattern: 50 questions × 2 marks with negative marking). Key: CCE19019.pdf (19 Aug 2019, probably the revised one); the first key was https://slprbassam.in/pdf/Morning%20Session.pdf (17 Aug 2019).",
+  },
+  {
+    name: "Assam Police Constable 2019 written test, afternoon session, series A",
+    exam: "AP_CONSTABLE_UB",
+    paper: "WRITTEN",
+    year: 2019,
+    url: "https://slprbassam.in/pdf/afternoon/Q2-A.pdf",
+    answerKeyUrl: "https://slprbassam.in/pdf/Afternoon%20Session.pdf",
+    notes:
+      "Official booklet and key on slprbassam.in (17 Aug 2019). Old pattern: 50 questions × 2 marks with negative marking.",
+  },
 ];
 
 /** Official papers for the reference library only (no answer key, or level not yet confirmed). */

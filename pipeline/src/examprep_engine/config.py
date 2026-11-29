@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+import anthropic
 from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -18,6 +19,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: PostgresDsn
+    #: Read from .env like everything else. The Anthropic client only looks in the process
+    #: environment, so the key is handed to it explicitly (see `anthropic_client`).
+    anthropic_api_key: SecretStr | None = None
     #: Claude model for generation and checks. The engine's quality comes from this model, so it
     #: is the most capable default; change it only with a measured reason.
     model: str = "claude-opus-5-5"
@@ -28,6 +32,16 @@ class Settings(BaseSettings):
     batch_size: int = Field(default=5, ge=1, le=10)
     #: Hard stop for one run, in US dollars, checked between model calls.
     run_budget_usd: float = Field(default=5.0, gt=0)
+    #: Caps across all runs, in US dollars (India time days and months). The admin can change
+    #: them (app_config "engine.budget"); these apply until it does. Keep in step with
+    #: DEFAULT_ENGINE_BUDGET in apps/api/src/admin/engine-budget.ts.
+    daily_budget_usd: float = Field(default=20.0, gt=0)
+    monthly_budget_usd: float = Field(default=300.0, gt=0)
+    #: Scheduled runs use the Message Batches API (half price, slower). Runs started by hand are
+    #: direct unless asked (`examprep-engine --batch ...`).
+    batch_scheduled_runs: bool = True
+    batch_poll_seconds: float = Field(default=15.0, gt=0)
+    batch_max_wait_minutes: int = Field(default=360, gt=0)
     #: The question-draft contract shared with the API (exported from packages/shared).
     contract_path: Path = REPO_ROOT / "packages/shared/contracts/question-draft.schema.json"
     #: Seconds a verification program may run.
@@ -114,3 +128,10 @@ def make_storage(settings: "Settings") -> "Storage":
 @lru_cache
 def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]  # values come from the environment
+
+
+def anthropic_client(settings: Settings) -> anthropic.Anthropic:
+    """The Anthropic client, with the key from settings (.env) when one is set; otherwise the
+    client falls back to ANTHROPIC_API_KEY in the environment."""
+    key = settings.anthropic_api_key
+    return anthropic.Anthropic(api_key=key.get_secret_value() if key else None, max_retries=4)

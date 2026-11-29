@@ -1,18 +1,21 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
 
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { Details, Progress, Section, StatStrip, useNow } from "@/components/display";
+import { Modal } from "@/components/modal";
 import {
   Badge,
   Button,
-  Card,
-  EmptyState,
   ErrorNote,
   Input,
   Label,
   PageHeader,
   Select,
+  Toggle,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 
@@ -53,32 +56,233 @@ function describeRules(rules: Record<string, unknown> | null) {
   return out;
 }
 
+const gives = (c: Coupon) =>
+  c.kind === "FREE_DAYS"
+    ? `${c.grantDays} days of ${c.grantTier?.toLowerCase()}`
+    : `${c.offer?.plan.code ?? "?"} · ${c.offer?.labelEn ?? "offer"}`;
+
+type View = "all" | "active" | "creator" | "ended";
+const col = columnHelper<Coupon>();
+
 /** Codes students type in the app: a Play offer at checkout, or free days of a tier. */
 export default function CouponsPage() {
   const queryClient = useQueryClient();
+  const now = useNow();
   const coupons = useQuery({ queryKey: ["coupons"], queryFn: () => api<Coupon[]>("/coupons") });
+  const [adding, setAdding] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [view, setView] = useState<View>("all");
+  const patch = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      api(`/coupons/${id}`, { method: "PATCH", body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["coupons"] }),
+  });
+  const rows = useMemo(() => coupons.data ?? [], [coupons.data]);
+  const selected = rows.find((c) => c.id === openId) ?? null;
+  const ended = (c: Coupon) =>
+    (c.validUntil !== null && Date.parse(c.validUntil) < now) ||
+    (c.maxRedemptions !== null && c.redemptionCount >= c.maxRedemptions);
+  const tests: Record<View, (c: Coupon) => boolean> = {
+    all: () => true,
+    active: (c) => c.isActive && !ended(c),
+    creator: (c) => c.creator !== null,
+    ended,
+  };
+  const stat = (label: string, target: View, hint: string, tone?: "good" | "warn") => {
+    const value = rows.filter(tests[target]).length;
+    return {
+      label,
+      value,
+      hint,
+      tone: value ? tone : undefined,
+      active: view === target,
+      onClick: () => setView(view === target ? "all" : target),
+    };
+  };
+
+  const columns = useMemo<DataTableColumn<Coupon>[]>(
+    () => [
+      col.accessor("code", {
+        header: "Code",
+        meta: { alwaysVisible: true },
+        cell: ({ getValue }) => <span className="font-mono font-semibold">{getValue()}</span>,
+      }),
+      col.accessor((c) => (c.kind === "FREE_DAYS" ? "Free days" : "Play offer"), {
+        id: "kind",
+        header: "Type",
+        meta: { filter: "select" },
+      }),
+      col.accessor(gives, { id: "gives", header: "Gives" }),
+      col.accessor((c) => c.creator?.name ?? "None", {
+        id: "creator",
+        header: "Creator",
+        meta: { filter: "select" },
+      }),
+      col.accessor("redemptionCount", {
+        header: "Used",
+        meta: { align: "end" },
+        cell: ({ row }) =>
+          row.original.maxRedemptions ? (
+            <div className="flex items-center justify-end gap-2">
+              <span className="tabular-nums">
+                {row.original.redemptionCount}/{row.original.maxRedemptions}
+              </span>
+              <div className="w-20">
+                <Progress
+                  value={row.original.redemptionCount}
+                  max={row.original.maxRedemptions}
+                  tone="accent"
+                  showText={false}
+                />
+              </div>
+            </div>
+          ) : (
+            <span className="tabular-nums">{row.original.redemptionCount}</span>
+          ),
+      }),
+      col.accessor((c) => c.validUntil ?? "", {
+        id: "until",
+        header: "Valid until",
+        cell: ({ row }) =>
+          day(row.original.validUntil) ?? <span className="text-text-muted">no end</span>,
+      }),
+      col.accessor((c) => describeRules(c.eligibility).join(", ") || "Everyone", {
+        id: "who",
+        header: "Who can use it",
+        cell: ({ getValue }) => <span className="text-xs text-text-muted">{getValue()}</span>,
+      }),
+      col.accessor((c) => (c.isActive ? "On" : "Off"), {
+        id: "active",
+        header: "On",
+        meta: { filter: "select", align: "center" },
+        cell: ({ row }) => (
+          <Toggle
+            checked={row.original.isActive}
+            label={`${row.original.code} on`}
+            disabled={patch.isPending}
+            onChange={(isActive) => patch.mutate({ id: row.original.id, body: { isActive } })}
+          />
+        ),
+      }),
+    ],
+    [patch],
+  );
+
+  return (
+    <>
+      <PageHeader
+        title="Coupons"
+        description="Codes students enter on the Plans screen. A Play-offer code unlocks that offer at checkout (the discount itself is set in Play Console); a free-days code grants a tier at once. Codes linked to a creator credit the creator."
+        actions={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={16} aria-hidden />
+            New coupon
+          </Button>
+        }
+      />
+      <StatStrip
+        items={[
+          stat("Usable now", "active", "switched on and not used up", "good"),
+          {
+            label: "Redemptions",
+            value: rows.reduce((n, c) => n + c.redemptionCount, 0),
+            hint: "across every code",
+          },
+          stat("Creator codes", "creator", "credit a creator"),
+          stat("Ended", "ended", "expired or used up", "warn"),
+        ]}
+      />
+      <ErrorNote error={patch.error} />
+      <DataTable
+        tableId="coupons"
+        columns={columns}
+        data={rows.filter(tests[view])}
+        getRowId={(c) => c.id}
+        onRowClick={(c) => setOpenId(c.id)}
+        rowLabel={(c) => c.code}
+        rowClassName={(c) => (c.isActive && !ended(c) ? undefined : "opacity-60")}
+        searchPlaceholder="Search codes"
+        isLoading={coupons.isLoading}
+        error={coupons.error}
+        onRetry={() => void coupons.refetch()}
+        exportName="coupons"
+        empty={{ title: view === "all" ? "No coupons yet" : "No coupons in this view" }}
+      />
+      {selected ? (
+        <Modal
+          size="md"
+          title={<span className="font-mono">{selected.code}</span>}
+          subtitle={gives(selected)}
+          badges={
+            <Badge tone={selected.isActive && !ended(selected) ? "good" : "neutral"}>
+              {ended(selected) ? "ended" : selected.isActive ? "on" : "off"}
+            </Badge>
+          }
+          onClose={() => setOpenId(null)}
+          footer={
+            <Button
+              variant={selected.isActive ? "danger" : "primary"}
+              disabled={patch.isPending}
+              onClick={() =>
+                patch.mutate({ id: selected.id, body: { isActive: !selected.isActive } })
+              }
+            >
+              {selected.isActive ? "Turn off" : "Turn on"}
+            </Button>
+          }
+        >
+          <Section title="Use">
+            <Details
+              columns={2}
+              items={[
+                {
+                  label: "Used",
+                  value: `${selected.redemptionCount}${selected.maxRedemptions ? ` of ${selected.maxRedemptions}` : " (no limit)"}`,
+                },
+                { label: "Per student", value: selected.perUserLimit },
+                { label: "Valid from", value: day(selected.validFrom) ?? "now" },
+                { label: "Valid until", value: day(selected.validUntil) ?? "no end" },
+                { label: "Creator", value: selected.creator?.name ?? "None" },
+                {
+                  label: "Play offer",
+                  value: selected.offer ? selected.offer.playOfferId : "—",
+                },
+              ]}
+            />
+          </Section>
+          <Section title="Who can use it">
+            {describeRules(selected.eligibility).length ? (
+              <ul className="list-disc pl-5 text-sm">
+                {describeRules(selected.eligibility).map((rule) => (
+                  <li key={rule}>{rule}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-text-muted">Every student.</p>
+            )}
+          </Section>
+        </Modal>
+      ) : null}
+      {adding ? <NewCouponModal onClose={() => setAdding(false)} /> : null}
+    </>
+  );
+}
+
+function NewCouponModal({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient();
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => api<PlanOffers[]>("/plans") });
   const creators = useQuery({
     queryKey: ["creators"],
     queryFn: () => api<{ creators: Array<{ id: string; name: string }> }>("/creators"),
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["coupons"] });
-  const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<"PLAY_OFFER" | "FREE_DAYS">("FREE_DAYS");
-
   const create = useMutation({
     mutationFn: (body: Record<string, unknown>) => api("/coupons", { method: "POST", body }),
-    onSuccess: () => {
-      setAdding(false);
-      return refresh();
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["coupons"] });
+      onClose();
     },
   });
-  const patch = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
-      api(`/coupons/${id}`, { method: "PATCH", body }),
-    onSuccess: refresh,
-  });
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -107,149 +311,100 @@ export default function CouponsPage() {
   const offers = plans.data?.flatMap((p) => p.offers.map((o) => ({ ...o, plan: p.code }))) ?? [];
 
   return (
-    <>
-      <PageHeader
-        title="Coupons"
-        description="Codes students enter on the Plans screen. A Play-offer code unlocks that offer at checkout (the discount itself is set in Play Console); a free-days code grants a tier at once. Codes linked to a creator credit the creator."
-        actions={
-          <Button variant="primary" onClick={() => setAdding((v) => !v)}>
-            {adding ? "Cancel" : "New coupon"}
+    <Modal
+      size="lg"
+      title="New coupon"
+      subtitle="The code works as soon as it's created, within its dates."
+      onClose={onClose}
+      footer={
+        <>
+          <ErrorNote error={create.error} />
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="new-coupon" variant="primary" disabled={create.isPending}>
+            Create coupon
           </Button>
-        }
-      />
-      <ErrorNote error={coupons.error ?? create.error ?? patch.error} />
-
-      {adding ? (
-        <Card className="mb-6 p-4">
-          <form onSubmit={submit} className="grid gap-3 sm:grid-cols-3">
+        </>
+      }
+    >
+      <form id="new-coupon" onSubmit={submit} className="grid gap-3 sm:grid-cols-3">
+        <label>
+          <Label hint="3–24 letters or digits">Code</Label>
+          <Input name="code" required className="uppercase" />
+        </label>
+        <label>
+          <Label>Gives</Label>
+          <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+            <option value="FREE_DAYS">Free days of a tier</option>
+            <option value="PLAY_OFFER">A Play offer at checkout</option>
+          </Select>
+        </label>
+        {kind === "PLAY_OFFER" ? (
+          <label>
+            <Label>Offer</Label>
+            <Select name="offerId" required defaultValue="">
+              <option value="" disabled>
+                Choose…
+              </option>
+              {offers.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.plan} · {o.labelEn} ({o.playOfferId})
+                </option>
+              ))}
+            </Select>
+          </label>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
             <label>
-              <Label hint="3–24 letters or digits">Code</Label>
-              <Input name="code" required className="uppercase" />
-            </label>
-            <label>
-              <Label>Gives</Label>
-              <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-                <option value="FREE_DAYS">Free days of a tier</option>
-                <option value="PLAY_OFFER">A Play offer at checkout</option>
-              </Select>
-            </label>
-            {kind === "PLAY_OFFER" ? (
-              <label>
-                <Label>Offer</Label>
-                <Select name="offerId" required defaultValue="">
-                  <option value="" disabled>
-                    Choose…
-                  </option>
-                  {offers.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.plan} · {o.labelEn} ({o.playOfferId})
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <label>
-                  <Label>Tier</Label>
-                  <Select name="grantTier" defaultValue="PRO">
-                    <option value="BASIC">Basic</option>
-                    <option value="PRO">Pro</option>
-                  </Select>
-                </label>
-                <label>
-                  <Label>Days</Label>
-                  <Input
-                    name="grantDays"
-                    type="number"
-                    min="1"
-                    max="365"
-                    required
-                    defaultValue="7"
-                  />
-                </label>
-              </div>
-            )}
-            <label>
-              <Label>Creator</Label>
-              <Select name="creatorId" defaultValue="">
-                <option value="">None</option>
-                {creators.data?.creators.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+              <Label>Tier</Label>
+              <Select name="grantTier" defaultValue="PRO">
+                <option value="BASIC">Basic</option>
+                <option value="PRO">Pro</option>
               </Select>
             </label>
             <label>
-              <Label hint="empty = no limit">Total uses</Label>
-              <Input name="maxRedemptions" type="number" min="1" />
+              <Label>Days</Label>
+              <Input name="grantDays" type="number" min="1" max="365" required defaultValue="7" />
             </label>
-            <label>
-              <Label>Uses per student</Label>
-              <Input name="perUserLimit" type="number" min="1" max="10" defaultValue="1" />
-            </label>
-            <label>
-              <Label>Valid from</Label>
-              <Input name="validFrom" type="datetime-local" />
-            </label>
-            <label>
-              <Label>Valid until</Label>
-              <Input name="validUntil" type="datetime-local" />
-            </label>
-            <label>
-              <Label hint="optional">Only accounts newer than (days)</Label>
-              <Input name="newUsersWithinDays" type="number" min="1" max="365" />
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="noPriorPurchase" /> Only students who never paid
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="lapsedOnly" /> Only lapsed subscribers (win-back)
-            </label>
-            <div className="sm:col-span-3">
-              <Button type="submit" variant="primary" disabled={create.isPending}>
-                Create coupon
-              </Button>
-            </div>
-          </form>
-        </Card>
-      ) : null}
-
-      {coupons.data?.length === 0 ? <EmptyState title="No coupons yet" /> : null}
-      <Card className="divide-y divide-border">
-        {coupons.data?.map((coupon) => {
-          const rules = describeRules(coupon.eligibility);
-          return (
-            <div key={coupon.id} className="flex flex-wrap items-center gap-3 p-3 text-sm">
-              <span className="font-mono font-semibold">{coupon.code}</span>
-              <span className="min-w-0 flex-1">
-                {coupon.kind === "FREE_DAYS"
-                  ? `${coupon.grantDays} days of ${coupon.grantTier}`
-                  : `${coupon.offer?.plan.code} · ${coupon.offer?.labelEn}`}
-                <span className="text-text-muted">
-                  {" "}
-                  · used {coupon.redemptionCount}
-                  {coupon.maxRedemptions ? ` / ${coupon.maxRedemptions}` : ""}
-                  {coupon.creator ? ` · ${coupon.creator.name}` : ""}
-                  {day(coupon.validUntil) ? ` · until ${day(coupon.validUntil)}` : ""}
-                  {rules.length ? ` · ${rules.join(", ")}` : ""}
-                </span>
-              </span>
-              <Badge tone={coupon.isActive ? "good" : "neutral"}>
-                {coupon.isActive ? "active" : "off"}
-              </Badge>
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  patch.mutate({ id: coupon.id, body: { isActive: !coupon.isActive } })
-                }
-              >
-                {coupon.isActive ? "Turn off" : "Turn on"}
-              </Button>
-            </div>
-          );
-        })}
-      </Card>
-    </>
+          </div>
+        )}
+        <label>
+          <Label>Creator</Label>
+          <Select name="creatorId" defaultValue="">
+            <option value="">None</option>
+            {creators.data?.creators.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label>
+          <Label hint="empty = no limit">Total uses</Label>
+          <Input name="maxRedemptions" type="number" min="1" />
+        </label>
+        <label>
+          <Label>Uses per student</Label>
+          <Input name="perUserLimit" type="number" min="1" max="10" defaultValue="1" />
+        </label>
+        <label>
+          <Label>Valid from</Label>
+          <Input name="validFrom" type="datetime-local" />
+        </label>
+        <label>
+          <Label>Valid until</Label>
+          <Input name="validUntil" type="datetime-local" />
+        </label>
+        <label>
+          <Label hint="optional">Only accounts newer than (days)</Label>
+          <Input name="newUsersWithinDays" type="number" min="1" max="365" />
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="noPriorPurchase" /> Only students who never paid
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="lapsedOnly" /> Only lapsed subscribers (win-back)
+        </label>
+      </form>
+    </Modal>
   );
 }

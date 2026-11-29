@@ -7,10 +7,13 @@ import type { Redis } from "../redis.ts";
 import { audit } from "./audit.ts";
 import { registerBilling } from "./billing.ts";
 import { registerCoupons } from "./coupons.ts";
+import { registerEngineBudget } from "./engine-budget.ts";
+import { registerEngineJobs } from "./engine-jobs.ts";
 import { registerContent } from "./content.ts";
 import type { AdminEnv } from "./context.ts";
 import { registerFacts } from "./facts.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
+import { registerPet } from "./pet.ts";
 import { promoteDraft, PromoteError } from "./promote.ts";
 import { registerProposals } from "./proposals.ts";
 import { registerPyq } from "./pyq.ts";
@@ -92,6 +95,32 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
       include: {
         body: { select: { code: true, nameEn: true } },
         papers: { orderBy: { sortOrder: "asc" } },
+        // Recruitment rounds, newest first, with their dates (for the exam's timeline).
+        cycles: {
+          orderBy: [{ year: "desc" }, { createdAt: "desc" }],
+          select: {
+            id: true,
+            label: true,
+            year: true,
+            status: true,
+            vacancies: true,
+            officialUrl: true,
+            notificationUrl: true,
+            notesEn: true,
+            events: {
+              orderBy: { startsAt: "asc" },
+              select: {
+                id: true,
+                type: true,
+                titleEn: true,
+                startsAt: true,
+                endsAt: true,
+                isTentative: true,
+                examPaperId: true,
+              },
+            },
+          },
+        },
       },
     });
     return c.json(exams);
@@ -202,6 +231,25 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
       return subject;
     });
     return c.json(updated);
+  });
+
+  /** Every topic, with what uses it: questions, verified facts, published syllabi, targets. */
+  app.get("/topics", async (c) => {
+    const topics = await db.topic.findMany({
+      orderBy: [{ subject: { sortOrder: "asc" } }, { path: "asc" }],
+      include: {
+        subject: { select: { id: true, code: true, nameEn: true } },
+        _count: {
+          select: {
+            questionTopics: true,
+            facts: { where: { verifiedAt: { not: null } } },
+            generationTargets: true,
+            syllabusTopics: { where: { syllabusSubject: { syllabus: { status: "PUBLISHED" } } } },
+          },
+        },
+      },
+    });
+    return c.json(topics);
   });
 
   app.get("/subjects/:id/topics", async (c) => {
@@ -497,6 +545,9 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
   registerCoupons(app, { db });
   registerPyq(app, { db });
   registerReferences(app, { db });
+  registerEngineBudget(app, { db });
+  registerEngineJobs(app, { db });
+  registerPet(app, { db });
 
   // ---- Content engine runs --------------------------------------------------------------------
   app.get("/pipeline-runs", async (c) => {

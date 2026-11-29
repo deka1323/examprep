@@ -102,9 +102,20 @@ export async function levelsFor(
  */
 export async function pickQuestions(
   db: Database,
-  input: { userId: string; scope: ScopeTopic[]; levels: Level[]; count: number },
+  input: {
+    userId: string;
+    scope: ScopeTopic[];
+    levels: Level[];
+    count: number;
+    /** Questions not to pick (e.g. already on the student's feed). */
+    exclude?: string[];
+    /** Only official previous-year questions. */
+    pyqOnly?: boolean;
+  },
 ): Promise<{ ids: string[]; unseen: number }> {
   const { scope } = input;
+  const exclude = input.exclude ?? [];
+  const pyqOnly = input.pyqOnly ?? false;
   const rows = await db.$queryRaw<Array<{ id: string; difficulty: Level; seen: boolean }>>`
     WITH scope AS (
       SELECT * FROM unnest(
@@ -127,6 +138,8 @@ export async function pickQuestions(
          AND (q.valid_until IS NULL OR q.valid_until > now())
          AND q.difficulty <= s.max_difficulty::"Difficulty"
          AND q.difficulty::text = ANY(${input.levels}::text[])
+         AND NOT (q.id = ANY(${exclude}::uuid[]))
+         AND (NOT ${pyqOnly} OR q.origin = 'PYQ_OFFICIAL')
        ORDER BY q.id, length(s.path) DESC
     ),
     counted AS (

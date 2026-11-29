@@ -1,3 +1,5 @@
+import ssl
+
 import httpx
 import pytest
 
@@ -84,3 +86,27 @@ def test_same_site():
     assert same_site("https://docs.slprbassam.in/a.pdf", "https://www.slprbassam.in/")
     assert not same_site("https://evil.example/a.pdf", "https://slprbassam.in/")
     assert not same_site("https://slprbassam.in.evil.example/a.pdf", "https://slprbassam.in/")
+
+
+def test_bundled_intermediates_complete_chains_without_relaxing_checks():
+    from examprep_engine.fetch import tls_context
+
+    context = tls_context()
+    names = {
+        dict(field[0] for field in cert["subject"]).get("commonName")
+        for cert in context.get_ca_certs()
+    }
+    assert "RapidSSL TLS RSA CA G1" in names
+    assert "DigiCert Global Root G2" in names  # certifi's roots are still the anchors
+    assert context.check_hostname and context.verify_mode is ssl.CERT_REQUIRED
+
+
+def test_a_network_or_tls_failure_is_a_fetch_error():
+    def handler(request):
+        raise httpx.ConnectError("certificate verify failed", request=request)
+
+    fetcher = Fetcher(
+        httpx.Client(transport=httpx.MockTransport(handler)), resolver=lambda host: PUBLIC[host]
+    )
+    with pytest.raises(FetchError, match="could not download"):
+        fetcher.fetch("https://slprbassam.in/pdf/paper.pdf")

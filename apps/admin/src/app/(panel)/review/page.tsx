@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed, Pencil, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { StatStrip } from "@/components/display";
 import { DraftEditor } from "@/components/question-editor";
 import { QuestionPreview } from "@/components/question-preview";
 import {
@@ -20,11 +21,6 @@ import {
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { CheckResult, Draft, DraftStatus } from "@/lib/types";
-
-const TABS: Array<{ status: DraftStatus; label: string }> = [
-  { status: "NEEDS_REVIEW", label: "Needs review" },
-  { status: "REJECTED_AUTO", label: "Auto-rejected" },
-];
 
 const CHECK_LABELS: Record<string, string> = {
   contract: "Format",
@@ -49,7 +45,20 @@ export default function ReviewPage() {
     queryKey: ["drafts", status],
     queryFn: () => api<{ items: Draft[]; total: number }>(`/drafts?status=${status}&limit=100`),
   });
+  // The other list's size, for the briefing (one row is enough to get its total).
+  const other: DraftStatus = status === "NEEDS_REVIEW" ? "REJECTED_AUTO" : "NEEDS_REVIEW";
+  const otherCount = useQuery({
+    queryKey: ["drafts", other, "count"],
+    queryFn: () => api<{ items: Draft[]; total: number }>(`/drafts?status=${other}&limit=1`),
+  });
   const items = useMemo(() => queue.data?.items ?? [], [queue.data]);
+  const totals: Partial<Record<DraftStatus, number>> = {
+    [status]: queue.data?.total,
+    [other]: otherCount.data?.total,
+  };
+  const sure = items.filter((d) => (d.confidence ?? 0) >= 0.8).length;
+  const unsure = items.filter((d) => d.confidence !== null && d.confidence < 0.5).length;
+  const pyq = items.filter((d) => d.payload.origin !== "GENERATED").length;
   const index = Math.max(
     0,
     items.findIndex((item) => item.id === selectedId),
@@ -137,31 +146,52 @@ export default function ReviewPage() {
         }
       />
 
-      <div className="mb-4 flex gap-1 border-b border-border" role="tablist">
-        {TABS.map((tab) => (
-          <button
-            key={tab.status}
-            type="button"
-            role="tab"
-            aria-selected={status === tab.status}
-            onClick={() => {
-              setStatus(tab.status);
+      <StatStrip
+        items={[
+          {
+            label: "Needs review",
+            value: totals.NEEDS_REVIEW ?? "…",
+            hint: "nothing goes live without you",
+            tone: totals.NEEDS_REVIEW ? "warn" : "good",
+            active: status === "NEEDS_REVIEW",
+            onClick: () => {
+              setStatus("NEEDS_REVIEW");
               setSelectedId(null);
-            }}
-            className={cx(
-              "-mb-px border-b-2 px-3 py-2 text-sm font-semibold",
-              status === tab.status
-                ? "border-accent text-text"
-                : "border-transparent text-text-muted hover:text-text",
-            )}
-          >
-            {tab.label}
-            {status === tab.status && queue.data ? (
-              <span className="ml-1.5 text-text-muted">{queue.data.total}</span>
-            ) : null}
-          </button>
-        ))}
-      </div>
+            },
+          },
+          {
+            label: "Auto-rejected",
+            value: totals.REJECTED_AUTO ?? "…",
+            hint: "failed a check: see why",
+            active: status === "REJECTED_AUTO",
+            onClick: () => {
+              setStatus("REJECTED_AUTO");
+              setSelectedId(null);
+            },
+          },
+          {
+            label: "Confident",
+            value: sure,
+            hint: "80% or more, in this list",
+            tone: sure ? "good" : undefined,
+          },
+          {
+            label: "Unsure",
+            value: unsure,
+            hint: "under 50%: read closely",
+            tone: unsure ? "bad" : undefined,
+          },
+          { label: "From past papers", value: pyq, hint: "marked PYQ with the year" },
+        ]}
+      />
+      {draft ? (
+        <p className="mb-3 text-sm text-text-muted tabular-nums">
+          Draft {index + 1} of {items.length}
+          {queue.data && queue.data.total > items.length
+            ? ` (the first ${items.length} of ${queue.data.total})`
+            : ""}
+        </p>
+      ) : null}
 
       <ErrorNote error={queue.error} />
       {queue.isSuccess && items.length === 0 ? (

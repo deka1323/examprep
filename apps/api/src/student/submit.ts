@@ -403,26 +403,7 @@ export async function recordLearning(
   });
 
   const stats = await tx.userStats.findUnique({ where: { userId } });
-  const streak =
-    answeredCount > 0
-      ? nextStreak(
-          {
-            current: stats?.currentStreak ?? 0,
-            longest: stats?.longestStreak ?? 0,
-            freezes: stats?.streakFreezes ?? 0,
-            lastActive: stats?.lastActiveDate ? istDate(stats.lastActiveDate) : null,
-          },
-          today,
-        )
-      : null;
-  const streakFields = streak
-    ? {
-        currentStreak: streak.current,
-        longestStreak: streak.longest,
-        streakFreezes: streak.freezes,
-        lastActiveDate: new Date(`${streak.lastActive}T00:00:00Z`),
-      }
-    : {};
+  const streakFields = answeredCount > 0 ? streakUpdate(stats, today) : {};
   await tx.userStats.upsert({
     where: { userId },
     create: {
@@ -439,4 +420,44 @@ export async function recordLearning(
       ...streakFields,
     },
   });
+}
+
+/** The streak columns after activity today (a study or a fitness day: both count). */
+export function streakUpdate(
+  stats: {
+    currentStreak: number;
+    longestStreak: number;
+    streakFreezes: number;
+    lastActiveDate: Date | null;
+  } | null,
+  today: string,
+) {
+  const streak = nextStreak(
+    {
+      current: stats?.currentStreak ?? 0,
+      longest: stats?.longestStreak ?? 0,
+      freezes: stats?.streakFreezes ?? 0,
+      lastActive: stats?.lastActiveDate ? istDate(stats.lastActiveDate) : null,
+    },
+    today,
+  );
+  return {
+    currentStreak: streak.current,
+    longestStreak: streak.longest,
+    streakFreezes: streak.freezes,
+    lastActiveDate: new Date(`${streak.lastActive}T00:00:00Z`),
+  };
+}
+
+/** Marks today active for the streak from something other than answering (e.g. a workout). */
+export async function touchStreak(tx: Tx, userId: string, now: Date): Promise<number> {
+  const stats = await tx.userStats.findUnique({ where: { userId } });
+  const fields = streakUpdate(stats, istDate(now));
+  const saved = await tx.userStats.upsert({
+    where: { userId },
+    create: { userId, ...fields },
+    update: fields,
+    select: { currentStreak: true },
+  });
+  return saved.currentStreak;
 }

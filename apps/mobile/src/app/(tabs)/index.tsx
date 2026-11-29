@@ -1,231 +1,563 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
+import { FlashList } from "@shopify/flash-list";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
-import { RefreshControl, ScrollView, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Svg, { Circle } from "react-native-svg";
 
-import { ShareSheet } from "@/components/share-card.tsx";
-import { Button, Card, Loading, Message, ProgressBar, Row, Text } from "@/components/ui.tsx";
-import { useT } from "@/i18n/index.ts";
-import { api, Offline } from "@/lib/api.ts";
+import { ExamChips } from "@/components/exam-chips.tsx";
+import { FeedCard } from "@/components/feed-card.tsx";
+import { Sheet } from "@/components/sheet.tsx";
+import { Button, Card, Chip, Loading, Message, ProgressBar, Row, Text } from "@/components/ui.tsx";
+import { useT, type Key } from "@/i18n/index.ts";
+import { api, ApiError, Offline, PaymentRequired } from "@/lib/api.ts";
+import { useMyExams } from "@/lib/exams.ts";
+import { activeFilterCount, feedRequest, useFeed } from "@/lib/feed.ts";
 import { refreshPack } from "@/lib/pack.ts";
-import { useSettings } from "@/lib/settings.ts";
 import { useSession } from "@/lib/session.ts";
+import { useSettings } from "@/lib/settings.ts";
 import { startDailyQuiz, startRevision } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
-import type { Home } from "@/lib/types.ts";
+import type { FeedItem, FeedPage, Home } from "@/lib/types.ts";
 
-/** Two taps to studying: Continue or the daily quiz are always at the top. */
+const GOALS = [10, 20, 30, 50, 100];
+const BREAK_AFTER_MS = 40 * 60 * 1000;
+const REASONS = [
+  "WRONG_ANSWER",
+  "WRONG_EXPLANATION",
+  "TYPO",
+  "UNCLEAR",
+  "TRANSLATION",
+  "OUTDATED",
+  "OTHER",
+] as const;
+
+type Row =
+  | { type: "question"; key: string; item: FeedItem }
+  | { type: "goal"; key: string }
+  | { type: "break"; key: string };
+
+function GoalRing({ done, goal }: { done: number; goal: number }) {
+  const { c } = useTheme();
+  const r = 16;
+  const circumference = 2 * Math.PI * r;
+  const share = Math.min(1, done / Math.max(1, goal));
+  return (
+    <View style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
+      <Svg width={40} height={40} style={{ position: "absolute" }}>
+        <Circle cx={20} cy={20} r={r} stroke={c.surfaceMuted} strokeWidth={4} fill="none" />
+        <Circle
+          cx={20}
+          cy={20}
+          r={r}
+          stroke={share >= 1 ? c.correct : c.accent}
+          strokeWidth={4}
+          fill="none"
+          strokeLinecap="round"
+          strokeDasharray={`${circumference * share} ${circumference}`}
+          transform="rotate(-90 20 20)"
+        />
+      </Svg>
+      <Text variant="caption" weight="bold" style={{ fontSize: 11 }}>
+        {String(done)}
+      </Text>
+    </View>
+  );
+}
+
+function Story({
+  icon,
+  label,
+  onPress,
+  ring,
+  badge,
+  big,
+}: {
+  icon?: ComponentProps<typeof Ionicons>["name"];
+  label: string;
+  onPress: () => void;
+  ring: string;
+  badge?: number;
+  big?: string;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={badge ? `${label}, ${badge}` : label}
+      style={{ width: 72, alignItems: "center", gap: 6 }}
+    >
+      <View
+        style={{
+          width: 60,
+          height: 60,
+          borderRadius: 30,
+          borderWidth: 3,
+          borderColor: ring,
+          backgroundColor: c.surface,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        {big ? (
+          <Text weight="bold" style={{ fontSize: 17 }}>
+            {big}
+          </Text>
+        ) : icon ? (
+          <Ionicons name={icon} size={24} color={ring} />
+        ) : null}
+        {badge ? (
+          <View
+            style={{
+              position: "absolute",
+              right: -5,
+              top: -5,
+              minWidth: 20,
+              height: 20,
+              borderRadius: 10,
+              paddingHorizontal: 5,
+              backgroundColor: c.wrong,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text variant="caption" weight="bold" color={c.surface} style={{ fontSize: 11 }}>
+              {String(badge)}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      <Text variant="caption" weight="semibold" numberOfLines={1} style={{ fontSize: 11 }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * Home: a feed of questions from all the student's exams, answered right in the card. The top
+ * bar keeps the exams, streak and today's goal in view; the "Today" row holds the daily quiz,
+ * revision, mocks, a workout and the countdown; chips narrow the feed in one tap.
+ */
 export default function HomeScreen() {
-  const { c, space } = useTheme();
+  const { c, space, radius } = useTheme();
   const { t, pick } = useT();
-  const current = useSession((s) => s.current);
-  const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
-  const [starting, setStarting] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const data = home.data;
+  const exams = useMyExams();
+  const filters = useFeed((s) => s.filters);
+  const setFilters = useFeed((s) => s.setFilters);
+  const answers = useFeed((s) => s.answers);
+  const breakShown = useFeed((s) => s.breakShown);
+  const sessionStartedAt = useFeed((s) => s.sessionStartedAt);
+  const dismissBreak = useFeed((s) => s.dismissBreak);
+  const dailyGoal = useSettings((s) => s.dailyGoal);
+  const updateSettings = useSettings((s) => s.update);
   const packSize = useSettings((s) => s.packSize);
+  const current = useSession((s) => s.current);
+  const [reporting, setReporting] = useState<string | null>(null);
+  const [reported, setReported] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [now, setNow] = useState(Date.now());
 
-  // Keep questions on the phone for when there is no connection (quietly, when it runs low).
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
+  const primary = exams.papers.find((p) => p.isPrimary) ?? exams.papers[0] ?? null;
+  const scopeKey = filters.paperIds?.join(",") ?? "all";
+
+  // Keep questions on the phone for when there is no connection.
   useEffect(() => {
-    if (data?.paper) refreshPack(data.paper.id, packSize).catch(() => undefined);
-  }, [data?.paper, packSize]);
+    if (primary?.id) refreshPack(primary.id, packSize).catch(() => undefined);
+  }, [primary?.id, packSize]);
 
-  const answered = current
-    ? Object.values(current.answers).filter((a) => a.selected !== null).length
-    : 0;
+  // The "take a break" card checks the clock once a minute.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const loaded = useRef<string[]>([]);
+  const feed = useInfiniteQuery({
+    queryKey: ["feed", scopeKey, filters, exams.ids.join(",")],
+    enabled: exams.ids.length > 0,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      api<FeedPage>("/feed", {
+        method: "POST",
+        body: feedRequest(filters, pageParam === 0 ? [] : loaded.current),
+      }),
+    getNextPageParam: (last, pages) => (last.items.length > 0 ? pages.length : undefined),
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    return (feed.data?.pages ?? [])
+      .flatMap((p) => p.items)
+      .filter((item) => (seen.has(item.question.id) ? false : (seen.add(item.question.id), true)));
+  }, [feed.data]);
+  loaded.current = items.map((i) => i.question.id);
+  const papers = feed.data?.pages[0]?.papers ?? [];
+
+  // Answers given since the home numbers were fetched (the server already counts older ones).
+  const answeredToday =
+    (home.data?.today.answered ?? 0) +
+    Object.values(answers).filter((a) => a.at > home.dataUpdatedAt).length;
+  const goal = home.data?.today.goal ?? dailyGoal;
+  const streak = home.data?.streak.current ?? 0;
+  const nearest = papers
+    .filter((p) => p.daysLeft !== null && p.daysLeft >= 0)
+    .sort((a, b) => a.daysLeft! - b.daysLeft!)[0];
+  const labels = Object.fromEntries(exams.papers.map((p) => [p.id, p.label]));
+  const showBreak = !breakShown && now - sessionStartedAt > BREAK_AFTER_MS;
+
+  const rows: Row[] = [];
+  items.forEach((item, index) => {
+    rows.push({ type: "question", key: item.question.id, item });
+    if (index === 5) rows.push({ type: "goal", key: "goal" });
+    if (index === 11 && showBreak) rows.push({ type: "break", key: "break" });
+  });
+
+  const limitHit = feed.error instanceof PaymentRequired;
+  const noExams =
+    (!exams.loading && exams.ids.length === 0) ||
+    (feed.error instanceof ApiError && feed.error.code === "NO_EXAMS");
+  const filterCount = activeFilterCount(filters);
+
+  async function report(reason: (typeof REASONS)[number]) {
+    const id = reporting;
+    setReporting(null);
+    if (!id) return;
+    await api(`/questions/${id}/report`, {
+      method: "POST",
+      body: { reason, language: useSettings.getState().questionLanguage === "as" ? "AS" : "EN" },
+    }).catch(() => undefined);
+    setReported(true);
+    setTimeout(() => setReported(false), 2500);
+  }
+
+  const header = (
+    <View style={{ gap: space[3], paddingBottom: space[3] }}>
+      {current ? (
+        <Card
+          onPress={() => router.push("/session")}
+          style={{ borderColor: c.accent, borderWidth: 2 }}
+        >
+          <Row>
+            <Ionicons name="play-circle" size={26} color={c.accent} />
+            <View style={{ flex: 1 }}>
+              <Text weight="semibold">{t("continueCard")}</Text>
+              <Text variant="caption" color={c.textMuted}>
+                {current.title}
+              </Text>
+            </View>
+          </Row>
+        </Card>
+      ) : null}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: space[1] }}
+      >
+        {home.data?.dailyQuiz && home.data.paper ? (
+          <Story
+            icon={home.data.dailyQuiz.done ? "checkmark" : "sunny-outline"}
+            label={t("storyDaily")}
+            ring={home.data.dailyQuiz.done ? c.border : c.accent}
+            onPress={async () => {
+              if (home.data?.dailyQuiz?.done || starting) return;
+              setStarting(true);
+              try {
+                await startDailyQuiz(home.data!.paper!.id, t("dailyQuiz"));
+              } finally {
+                setStarting(false);
+              }
+            }}
+          />
+        ) : null}
+        <Story
+          icon="refresh"
+          label={t("storyRevision")}
+          ring={home.data?.revisionDue ? c.accent : c.border}
+          badge={home.data?.revisionDue || undefined}
+          onPress={() => void startRevision("due", t("storyRevision"))}
+        />
+        <Story
+          icon="clipboard-outline"
+          label={t("storyMocks")}
+          ring={c.border}
+          onPress={() => router.push("/(tabs)/study")}
+        />
+        <Story
+          icon="pulse"
+          label={t("storyWorkout")}
+          ring={c.correct}
+          onPress={() => router.push("/(tabs)/fitness")}
+        />
+        {nearest ? (
+          <Story
+            big={String(nearest.daysLeft)}
+            label={labels[nearest.id] ?? pick(nearest.exam)}
+            ring={c.border}
+            onPress={() => router.push("/exam-info")}
+          />
+        ) : null}
+      </ScrollView>
+      {reported ? (
+        <Text variant="caption" color={c.correct}>
+          {t("feedReported")}
+        </Text>
+      ) : null}
+    </View>
+  );
 
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: c.background }}>
-      <ScrollView
-        contentContainerStyle={{ padding: space[4], gap: space[4], paddingBottom: space[12] }}
-        refreshControl={
-          <RefreshControl refreshing={home.isRefetching} onRefresh={() => void home.refetch()} />
-        }
+      <View
+        style={{
+          paddingHorizontal: space[4],
+          paddingTop: space[2],
+          paddingBottom: space[2],
+          gap: space[2],
+          borderBottomWidth: 1,
+          borderBottomColor: c.border,
+        }}
       >
-        <View style={{ gap: 2, marginTop: space[2] }}>
-          <Text variant="caption" color={c.textMuted}>
-            {data?.paper ? pick(data.paper.exam) : t("appName")}
-          </Text>
-          <Text variant="title" weight="bold">
-            {t("greeting")}
-          </Text>
-        </View>
-
-        {current ? (
-          <Card
-            onPress={() => router.push("/session")}
-            accessibilityLabel={t("continueCard")}
-            style={{ borderColor: c.accent, borderWidth: 2 }}
+        <Row>
+          <Pressable
+            onPress={() => router.push("/my-exams")}
+            accessibilityRole="button"
+            style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
           >
-            <Row>
-              <Ionicons name="play-circle" size={28} color={c.accent} />
-              <View style={{ flex: 1 }}>
-                <Text weight="semibold">{t("continueCard")}</Text>
-                <Text variant="caption" color={c.textMuted}>
-                  {current.title} ·{" "}
-                  {t("continueBody", { done: answered, total: current.questions.length })}
-                </Text>
-              </View>
+            <Row style={{ gap: 4 }}>
+              <Text variant="heading" weight="bold">
+                {t("feedAllExams")}
+              </Text>
+              <Ionicons name="chevron-down" size={18} color={c.text} />
             </Row>
-          </Card>
-        ) : null}
-
-        {home.isPending ? <Loading /> : null}
-        {home.isError ? (
-          <Message
-            icon={home.error instanceof Offline ? "cloud-offline-outline" : "alert-circle-outline"}
-            title={home.error instanceof Offline ? t("offline") : t("somethingWrong")}
-            action={t("retry")}
-            onAction={() => home.refetch()}
+            <Text variant="caption" color={c.textMuted} numberOfLines={1}>
+              {exams.papers.map((p) => p.label).join(" · ") || t("feedChooseExams")}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push("/(tabs)/me")}
+            accessibilityRole="button"
+            accessibilityLabel={t("streakDays", { n: streak })}
+            style={{
+              minHeight: 44,
+              paddingHorizontal: space[2],
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+            }}
+          >
+            <Ionicons name="flame" size={20} color={streak > 0 ? c.caution : c.textMuted} />
+            <Text weight="bold" color={streak > 0 ? c.caution : c.textMuted}>
+              {String(streak)}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setGoalOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`${t("todayGoal")}: ${t("goalProgress", { n: answeredToday, goal })}`}
+            style={{ minHeight: 44, justifyContent: "center" }}
+          >
+            <GoalRing done={answeredToday} goal={goal} />
+          </Pressable>
+        </Row>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: space[2], alignItems: "center" }}
+        >
+          <Pressable
+            onPress={() => router.push("/feed-filter")}
+            accessibilityRole="button"
+            accessibilityLabel={t("feedFilter")}
+            style={{
+              minHeight: 40,
+              paddingHorizontal: space[3],
+              borderRadius: radius.pill,
+              borderWidth: 1,
+              borderColor: filterCount ? c.accent : c.border,
+              backgroundColor: c.surface,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <Ionicons name="options-outline" size={16} color={filterCount ? c.accent : c.text} />
+            <Text variant="caption" weight="semibold" color={filterCount ? c.accent : c.text}>
+              {filterCount ? `${t("feedFilter")} · ${filterCount}` : t("feedFilter")}
+            </Text>
+          </Pressable>
+          <ExamChips
+            papers={exams.papers}
+            value={filters.paperIds?.length === 1 ? filters.paperIds[0]! : null}
+            onChange={(id) =>
+              setFilters({ paperIds: id ? [id] : null, subjectId: null, topicIds: [] })
+            }
           />
-        ) : null}
+          {filters.topicIds.length || filters.subjectId ? (
+            <Chip
+              label={`${t("filterTopics")} ✕`}
+              tone="warn"
+              onPress={() => setFilters({ topicIds: [], subjectId: null })}
+            />
+          ) : null}
+        </ScrollView>
+      </View>
 
-        {data ? (
-          <>
-            {data.dailyQuiz && data.paper ? (
-              <Card>
-                <Row>
-                  <Ionicons
-                    name={data.dailyQuiz.done ? "checkmark-circle" : "sunny-outline"}
-                    size={26}
-                    color={data.dailyQuiz.done ? c.correct : c.accent}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text variant="heading" weight="semibold">
-                      {t("dailyQuiz")}
-                    </Text>
-                    <Text variant="caption" color={c.textMuted}>
-                      {data.dailyQuiz.done
-                        ? t("dailyQuizDone")
-                        : t("dailyQuizBody", { n: data.dailyQuiz.questionCount })}
-                    </Text>
-                  </View>
-                </Row>
-                {!data.dailyQuiz.done ? (
-                  <Button
-                    title={t("start")}
-                    loading={starting}
-                    onPress={async () => {
-                      setStarting(true);
-                      try {
-                        await startDailyQuiz(data.paper!.id, t("dailyQuiz"));
-                      } finally {
-                        setStarting(false);
-                      }
-                    }}
-                  />
-                ) : null}
-              </Card>
-            ) : null}
-
-            <Row style={{ alignItems: "stretch" }}>
-              <Card style={{ flex: 1 }}>
-                <Text variant="caption" color={c.textMuted}>
-                  {t("todayGoal")}
-                </Text>
-                <Text variant="heading" weight="bold">
-                  {t("goalProgress", { n: data.today.answered, goal: data.today.goal })}
-                </Text>
-                <ProgressBar
-                  value={data.today.answered / Math.max(1, data.today.goal)}
-                  color={data.today.answered >= data.today.goal ? c.correct : undefined}
+      {noExams ? (
+        <View style={{ padding: space[4] }}>
+          <Message
+            icon="school-outline"
+            title={t("feedChooseExams")}
+            body={t("feedChooseExamsBody")}
+            action={t("change")}
+            onAction={() => router.push("/my-exams")}
+          />
+        </View>
+      ) : (
+        <FlashList
+          data={rows}
+          keyExtractor={(row) => row.key}
+          getItemType={(row) =>
+            row.type === "question" ? (row.item.question.optionCount === 4 ? "q4" : "q") : row.type
+          }
+          contentContainerStyle={{ padding: space[4], paddingBottom: space[12] }}
+          ItemSeparatorComponent={() => <View style={{ height: space[3] }} />}
+          ListHeaderComponent={header}
+          onEndReached={() => {
+            if (feed.hasNextPage && !feed.isFetchingNextPage && !feed.isError)
+              void feed.fetchNextPage();
+          }}
+          onEndReachedThreshold={1.5}
+          refreshing={feed.isRefetching && !feed.isFetchingNextPage}
+          onRefresh={() => {
+            void home.refetch();
+            void feed.refetch();
+          }}
+          renderItem={({ item: row }) => {
+            if (row.type === "question")
+              return (
+                <FeedCard
+                  item={row.item}
+                  paperLabels={labels}
+                  paperCount={filters.paperIds?.length ?? exams.ids.length}
+                  primaryPaperId={primary?.id ?? null}
+                  onReport={setReporting}
                 />
-                {data.plan.remaining !== null ? (
-                  <Text
-                    variant="caption"
-                    color={data.plan.remaining > 0 ? c.textMuted : c.caution}
-                    onPress={() => router.push("/plans")}
-                  >
-                    {data.plan.remaining > 0
-                      ? t("freeLeft", { n: data.plan.remaining })
-                      : t("freeLeftNone")}
-                  </Text>
-                ) : null}
-              </Card>
-              <Card
-                style={{ flex: 1 }}
-                onPress={data.streak.current >= 2 ? () => setSharing(true) : undefined}
-                accessibilityLabel={`${t("streakDays", { n: data.streak.current })}, ${t("share")}`}
-              >
-                <Row style={{ justifyContent: "space-between" }}>
-                  <Ionicons
-                    name="flame"
-                    size={22}
-                    color={data.streak.current > 0 ? c.caution : c.textMuted}
+              );
+            if (row.type === "goal") {
+              const left = Math.max(0, goal - answeredToday);
+              return (
+                <Card>
+                  <Row style={{ justifyContent: "space-between" }}>
+                    <Text weight="bold">{t("feedGoalCard", { n: answeredToday, goal })}</Text>
+                    <Button
+                      title={t("feedChangeGoal")}
+                      variant="ghost"
+                      onPress={() => setGoalOpen(true)}
+                    />
+                  </Row>
+                  <ProgressBar
+                    value={answeredToday / Math.max(1, goal)}
+                    color={left === 0 ? c.correct : undefined}
                   />
-                  {data.streak.current >= 2 ? (
-                    <Ionicons name="share-social-outline" size={18} color={c.textMuted} />
-                  ) : null}
-                </Row>
-                <Text weight="semibold">{t("streakDays", { n: data.streak.current })}</Text>
-              </Card>
-              <ShareSheet
-                visible={sharing}
-                onClose={() => setSharing(false)}
-                data={{ kind: "streak", days: data.streak.current }}
-              />
-            </Row>
-
-            {data.revisionDue > 0 ? (
-              <Card
-                onPress={() => startRevision("due", t("revision"))}
-                accessibilityLabel={t("revisionDue", { n: data.revisionDue })}
-              >
-                <Row>
-                  <Ionicons name="refresh-circle-outline" size={26} color={c.accent} />
-                  <Text weight="semibold" style={{ flex: 1 }}>
-                    {t("revisionDue", { n: data.revisionDue })}
+                  <Text variant="caption" color={c.textMuted}>
+                    {left === 0 ? t("feedGoalDone") : t("feedGoalLeft", { n: left })}
                   </Text>
-                  <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
+                </Card>
+              );
+            }
+            return (
+              <Card style={{ backgroundColor: c.correctSurface, borderColor: c.correctSurface }}>
+                <Row style={{ alignItems: "flex-start" }}>
+                  <Ionicons name="walk-outline" size={24} color={c.correct} />
+                  <Text color={c.correct} style={{ flex: 1 }}>
+                    {t("feedBreak")}
+                  </Text>
                 </Row>
+                <Button title={t("feedBreakDone")} variant="secondary" onPress={dismissBreak} />
               </Card>
-            ) : null}
-
-            {data.paper ? (
-              <Card
-                onPress={() =>
-                  router.push({ pathname: "/exam-info", params: { paperId: data.paper!.id } })
-                }
-              >
-                <Row>
-                  <Ionicons name="calendar-outline" size={24} color={c.accent} />
-                  <View style={{ flex: 1 }}>
-                    <Text weight="semibold">
-                      {data.countdown
-                        ? t(data.countdown.isTentative ? "examInTentative" : "examIn", {
-                            n: data.countdown.daysLeft,
-                          })
-                        : t("examInfo")}
-                    </Text>
-                    <Text variant="caption" color={c.textMuted}>
-                      {pick(data.paper.exam)}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
-                </Row>
-              </Card>
-            ) : (
+            );
+          }}
+          ListEmptyComponent={
+            feed.isPending ? (
+              <Loading />
+            ) : feed.isError && !limitHit ? (
               <Message
-                title={t("noPaper")}
-                action={t("change")}
-                onAction={() => router.push("/onboarding")}
+                icon={
+                  feed.error instanceof Offline ? "cloud-offline-outline" : "alert-circle-outline"
+                }
+                title={feed.error instanceof Offline ? t("offline") : t("somethingWrong")}
+                action={t("retry")}
+                onAction={() => feed.refetch()}
               />
-            )}
+            ) : limitHit ? null : (
+              <Message title={t("feedEmpty")} icon="search-outline" />
+            )
+          }
+          ListFooterComponent={
+            feed.isFetchingNextPage ? (
+              <Loading />
+            ) : limitHit ? (
+              <Message
+                icon="lock-closed-outline"
+                title={t("feedLimit")}
+                action={t("upgrade")}
+                onAction={() =>
+                  router.push({ pathname: "/plans", params: { reason: "DAILY_LIMIT" } })
+                }
+              />
+            ) : items.length > 0 && !feed.hasNextPage ? (
+              <Text
+                variant="caption"
+                color={c.textMuted}
+                style={{ textAlign: "center", padding: space[4] }}
+              >
+                {t("feedEnd")}
+              </Text>
+            ) : null
+          }
+        />
+      )}
 
-            {data.tip ? (
-              <Card style={{ backgroundColor: c.surfaceMuted }}>
-                <Text variant="caption" weight="semibold" color={c.accent}>
-                  {t("tipOfDay")}
-                </Text>
-                {data.tip.title ? <Text weight="semibold">{data.tip.title}</Text> : null}
-                <Text>{data.tip.body}</Text>
-              </Card>
-            ) : null}
-          </>
-        ) : null}
-      </ScrollView>
+      <Sheet visible={reporting !== null} onClose={() => setReporting(null)}>
+        <Text variant="heading" weight="semibold">
+          {t("report")}
+        </Text>
+        {REASONS.map((reason) => (
+          <Button
+            key={reason}
+            title={t(`reason${reason}` as Key)}
+            variant="secondary"
+            onPress={() => report(reason)}
+          />
+        ))}
+      </Sheet>
+
+      <Sheet visible={goalOpen} onClose={() => setGoalOpen(false)}>
+        <Text variant="heading" weight="semibold">
+          {t("chooseGoal")}
+        </Text>
+        <Row style={{ flexWrap: "wrap" }}>
+          {GOALS.map((n) => (
+            <Chip
+              key={n}
+              label={t("goalQuestions", { n })}
+              selected={goal === n}
+              onPress={() => {
+                updateSettings({ dailyGoal: n });
+                setGoalOpen(false);
+                void home.refetch();
+              }}
+            />
+          ))}
+        </Row>
+      </Sheet>
     </SafeAreaView>
   );
 }

@@ -108,6 +108,15 @@ Previous cycle (advertisement 617/2023, 1,645 posts): PET results in March 2025,
 
 Only a **provisional** key is published, not a final one, so a few keyed answers may have been changed after objections. Import it with that noted; the engine's blind solve will flag disagreements for review.
 
+**2019 written test** (two sessions with different questions; coaching sites such as [Adda247](https://www.adda247.com/exams/assam/assam-police-constable-previous-year-papers/) and [Testbook](https://testbook.com/assam-police-constable/previous-year-papers) call them "2020 Set 1 / Set 2", but SLPRB's server dates the files 17 Aug 2019). Old pattern: 50 questions × 2 marks with negative marking. Series A–D of a session are the same questions reordered, so series A is imported. Both are queued.
+
+| Session             | Booklet, series A                                                      | Key                                                                                                                                                            |
+| ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Morning ("Set 1")   | [pdf/morning/Q1-A.pdf](https://slprbassam.in/pdf/morning/Q1-A.pdf)     | [CCE19019.pdf](https://slprbassam.in/pdf/CCE19019.pdf) (19 Aug 2019; the first key was [Morning Session.pdf](https://slprbassam.in/pdf/Morning%20Session.pdf)) |
+| Afternoon ("Set 2") | [pdf/afternoon/Q2-A.pdf](https://slprbassam.in/pdf/afternoon/Q2-A.pdf) | [Afternoon Session.pdf](https://slprbassam.in/pdf/Afternoon%20Session.pdf)                                                                                     |
+
+The "5 Jan 2025 Paper-I" Testbook lists as a Constable paper is the Sub-Inspector written test (SLPRB's notice of 28 Feb 2025).
+
 Other tier-2 papers on the same page, for later:
 
 - **SI (UB/AB), APRO SI (Comm.), Asstt. Deputy Controller Civil Defence**: CWT-2025 Paper I of 5 Jan 2025, question papers sets A–D with **final** keys ([set A](https://slprbassam.in/pdf/Notice2025/28022025/question_paper_Set-A.pdf), [key A](https://slprbassam.in/pdf/Notice2025/28022025/final_anskey-Set_A.pdf)).

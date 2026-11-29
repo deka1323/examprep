@@ -1,0 +1,159 @@
+// Fitness: GPS runs and rides, exercise logs, goals, milestones, and each exam's physical test
+// (PET) standards. Open to every student, whether or not their exam has a physical test.
+
+/// Every kind of exercise the app knows. Activities (tracked over a distance) use RUN, WALK and
+/// CYCLE; logs use the rest. Units by kind: activities in metres and seconds; jumps in
+/// centimetres; PLANK in seconds; everything else in repetitions.
+enum FitnessKind {
+  RUN
+  WALK
+  CYCLE
+  PULL_UPS
+  PUSH_UPS
+  SIT_UPS
+  SQUATS
+  SKIPPING
+  LONG_JUMP
+  HIGH_JUMP
+  PLANK
+}
+
+enum ActivitySource {
+  /// Tracked by the phone's GPS.
+  GPS
+  /// Timed with the stopwatch (e.g. laps of a track); the distance is entered.
+  STOPWATCH
+  /// Entered by hand afterwards.
+  MANUAL
+}
+
+enum ActivityFeel {
+  EASY
+  GOOD
+  HARD
+  TOO_HARD
+}
+
+enum GoalPeriod {
+  DAY
+  WEEK
+}
+
+/// Physical-test standards differ by gender in recruitment notifications.
+enum FitnessGender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+/// What the student tells us for comparing against physical-test standards (all optional).
+model FitnessProfile {
+  userId    String         @id @map("user_id") @db.Uuid
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gender    FitnessGender?
+  heightCm  Int?           @map("height_cm") @db.SmallInt
+  weightKg  Int?           @map("weight_kg") @db.SmallInt
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("fitness_profiles")
+}
+
+/// A run, walk or ride. Sent once when it ends; the phone's id makes a resend harmless.
+model FitnessActivity {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  userId         String         @map("user_id") @db.Uuid
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId       String         @map("client_id")
+  kind           FitnessKind
+  source         ActivitySource
+  startedAt      DateTime       @map("started_at") @db.Timestamptz(3)
+  /// The day it counts for (India time), for streaks and weekly totals.
+  date           DateTime       @db.Date
+  /// Time spent moving (auto-pause excluded) and from start to finish.
+  movingSeconds  Int            @map("moving_seconds")
+  elapsedSeconds Int            @map("elapsed_seconds")
+  distanceM      Int            @map("distance_m")
+  /// The cleaned GPS track as a Google encoded polyline (GPS activities only).
+  polyline       String?
+  /// Seconds for each whole kilometre, in order.
+  splits         Json?
+  /// Fastest time over set distances within the activity, e.g. {"1600": 462, "5000": 1610}.
+  bestEfforts    Json?          @map("best_efforts")
+  feel           ActivityFeel?
+  /// Faster than a person can go (likely a vehicle): kept, but left out of bests and milestones.
+  flagged        Boolean        @default(false)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([userId, clientId])
+  @@index([userId, startedAt(sort: Desc)])
+  @@index([userId, date])
+  @@map("fitness_activities")
+}
+
+/// One logged set or attempt: 12 pull-ups, a 3.6 m long jump, a 60-second plank.
+model FitnessLog {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  userId    String      @map("user_id") @db.Uuid
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId  String      @map("client_id")
+  kind      FitnessKind
+  /// Repetitions, centimetres or seconds, depending on the kind.
+  value     Int
+  date      DateTime    @db.Date
+  loggedAt  DateTime    @map("logged_at") @db.Timestamptz(3)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([userId, clientId])
+  @@index([userId, kind, date])
+  @@index([userId, date])
+  @@map("fitness_logs")
+}
+
+/// A target the student sets: e.g. 20 pull-ups a day, or 15 km of running a week (metres).
+model FitnessGoal {
+  userId    String      @map("user_id") @db.Uuid
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      FitnessKind
+  period    GoalPeriod
+  target    Int
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([userId, kind])
+  @@map("fitness_goals")
+}
+
+/// Milestones reached (codes are defined in the API, e.g. RUN_5K, PULL_UPS_DAY_20).
+model FitnessMilestone {
+  userId     String   @map("user_id") @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code       String
+  achievedAt DateTime @map("achieved_at") @db.Timestamptz(3)
+
+  @@id([userId, code])
+  @@map("fitness_milestones")
+}
+
+/// One event of an exam paper's physical test, copied from the official notification.
+/// RUN / WALK / CYCLE: cover distanceM within maxSeconds. Others: reach minValue (cm or reps).
+model PetStandard {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  examPaperId String         @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper      @relation(fields: [examPaperId], references: [id], onDelete: Cascade)
+  kind        FitnessKind
+  /// Null: the same standard for everyone.
+  gender      FitnessGender?
+  distanceM   Int?           @map("distance_m")
+  maxSeconds  Int?           @map("max_seconds")
+  minValue    Int?           @map("min_value")
+  notesEn     String?        @map("notes_en")
+  notesAs     String?        @map("notes_as")
+  /// The notification this was taken from.
+  sourceUrl   String?        @map("source_url")
+  sortOrder   Int            @default(0) @map("sort_order") @db.SmallInt
+  isActive    Boolean        @default(true) @map("is_active")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([examPaperId])
+  @@map("pet_standards")
+}

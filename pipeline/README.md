@@ -37,6 +37,7 @@ Every run is recorded in `pipeline_runs` and every model call in `llm_usage`, wi
    - Confidence is scaled by the source's trust. Nothing changes until you approve; you can correct dates first.
 3. **Extract facts.** Textbook, government-press and news documents are read for exam-relevant facts, assigned to GK and current-affairs topics.
    - Facts are stored **unverified** and appear in the admin's _Fact base_ to check against the source.
+   - The one exception: importing a previous-year paper with its **official answer key** adds each general-knowledge answer as a fact that is already verified, with the key as its source. Answers the model worked out, facts that can go out of date ("current", office holders, figures) and current affairs are left out.
    - Only verified facts are used to write questions.
 
 Documents are content treated as data: the prompts tell the model never to follow instructions found in them, and the output can only ever become a proposal or an unverified fact.
@@ -64,6 +65,7 @@ Documents are content treated as data: the prompts tell the model never to follo
   - Claude first outlines the paper, then transcribes it 25 questions at a time in both languages, with topic and difficulty.
   - Questions that need a figure are skipped. Every question goes through the same checks as generated ones, plus the answer key: an official key passes, a key worked out by the model counts against confidence.
   - Drafts are marked PYQ with the year and wait in the review queue like any other.
+  - A run that reaches its budget mid-paper keeps the batches it saved and leaves the paper pending with the question to carry on from (`resume_from`, shown in the admin); the next run continues there, so no question is drafted twice.
   - Approved PYQs on a topic are shown to the generator as style examples (match the style, never copy).
 - **Long, multilingual papers.** Official Assam papers run to 70+ pages: every question is printed in English, Assamese, Bengali, Bodo and Hindi, and the Indian-language text is set in old non-Unicode fonts whose extracted text is garbage.
   - Both transcribers (previous-year papers and the reference library) take only the English and Assamese versions, and read Assamese from the page image, telling it apart from Bengali (ৰ, ৱ).
@@ -89,6 +91,15 @@ Real questions that show the question writer how each exam asks, in each languag
   - Out of budget mid-collection: the collection goes back to pending and resumes next run.
 - **In the admin.** Browse and filter the questions side by side in both languages, leave out bad transcriptions, and see **coverage** per paper × subject × format, with how many have Assamese.
 - **Next:** style profiles per paper and subject, built from the library and approved like a syllabus; generation targets by format; and the question writer given matching real examples (with options, in both languages) instead of the current five English PYQ stems.
+
+## Cost controls
+
+- **Budgets.** Every model call is preceded by a check against three limits, and a run that reaches one stops cleanly (what it saved stays; past-paper imports carry on from where they stopped):
+  - the run's own budget (`RUN_BUDGET_USD`);
+  - today's and this month's caps across all runs, in India time: $20 a day and $300 a month by default, changed by admins on the **Engine runs** page (stored in `app_config` as `engine.budget`).
+- **Batch API for scheduled runs.** Scheduled runs send each model call through the Message Batches API, at half the price; a call usually ends within minutes, at most `BATCH_MAX_WAIT_MINUTES` (6 hours by default). Runs started by hand go direct, unless asked: `uv run examprep-engine --batch import-pyqs`. Batches can't use server-side refusal fallbacks, so a declined batch request is asked again directly. Batch calls are recorded at half price, flagged `is_batch` in `llm_usage`; `BATCH_SCHEDULED_RUNS=false` turns batches off.
+- **One read per official paper.** The previous-year import also classifies each question's format and pattern and writes the questions, as printed, into the paper's reference collection (the one already queued for it, or a new one). The reference job leaves a paper alone while a previous-year import covers it, and reads it itself only if that import fails.
+- **Caching and page subsets.** The system prompt and documents are prompt-cached; each batch of a long paper reads only its pages.
 
 ## Near-duplicates and browser fetching
 
@@ -117,7 +128,11 @@ Real questions that show the question writer how each exam asks, in each languag
 | `embed-questions`     | hourly (:20)          | Embeddings for questions and reference questions that have none (no Claude calls)           |
 | `generate-for-target` | by hand               | Questions for one target                                                                    |
 
-In production the engine container serves these as Prefect deployments. Schedules are active only with `ENGINE_SCHEDULES=true` (live); everything can be started by hand from the Prefect dashboard.
+In production the engine container serves these as Prefect deployments. The times above are the defaults; the admin's _Engine jobs_ page controls them:
+
+- **Schedule or manual only, per job.** Choices are saved in `app_config` (`engine.jobs`), and a control loop next to Prefect's runner (`control.py`, every 30 s) keeps each deployment's schedule in step. A saved schedule that doesn't parse falls back to the default.
+- **Run now.** The admin adds a row to `engine_job_requests`; the loop starts it through the job's deployment with trigger `admin` (optionally as a batch run at half price). Runs are recorded and capped like any other.
+- **Master switch.** Schedules run only with `ENGINE_SCHEDULES=true` (live), whatever the admin chose; "run now" works everywhere the engine runs. The engine reports when it last checked in (`engine.status`), so the admin shows whether it's running.
 
 ## Running it
 

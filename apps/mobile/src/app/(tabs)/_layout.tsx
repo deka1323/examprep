@@ -4,7 +4,7 @@ import { Tabs } from "expo-router";
 import { useT } from "@/i18n/index.ts";
 import { fontFamily, useTheme } from "@/lib/theme.tsx";
 
-/** Bottom tabs with icon and label: Home, Practice, Tests, Compete, Me. */
+/** Bottom tabs with icon and label: Home (the feed), Study, Compete, Fitness, Me. */
 export default function TabsLayout() {
   const { c } = useTheme();
   const { t, lang } = useT();
@@ -33,20 +33,11 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="practice"
+        name="study"
         options={{
-          title: t("tabPractice"),
+          title: t("tabStudy"),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="book-outline" color={color as string} size={size} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="tests"
-        options={{
-          title: t("tabTests"),
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="document-text-outline" color={color as string} size={size} />
           ),
         }}
       />
@@ -56,6 +47,15 @@ export default function TabsLayout() {
           title: t("tabCompete"),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="trophy-outline" color={color as string} size={size} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="fitness"
+        options={{
+          title: t("tabFitness"),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="pulse-outline" color={color as string} size={size} />
           ),
         }}
       />

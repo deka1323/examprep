@@ -119,11 +119,20 @@ class BudgetExceeded(Exception):
 
 
 class Spend:
-    """Running cost of a run, checked before each model call."""
+    """Running cost of a run, checked before each model call against the run's own budget and,
+    when given, what is left of today's and this month's spending caps (across all runs)."""
 
-    def __init__(self, budget_usd: float):
+    def __init__(
+        self,
+        budget_usd: float,
+        *,
+        left_today: Decimal | None = None,
+        left_this_month: Decimal | None = None,
+    ):
         self.budget = Decimal(str(budget_usd))
         self.total = Decimal(0)
+        self.left_today = left_today
+        self.left_this_month = left_this_month
 
     def add(self, cost: Decimal) -> None:
         self.total += cost
@@ -131,6 +140,10 @@ class Spend:
     def ensure_room(self) -> None:
         if self.total >= self.budget:
             raise BudgetExceeded(f"run budget of ${self.budget} reached (${self.total:.4f})")
+        if self.left_today is not None and self.total >= self.left_today:
+            raise BudgetExceeded("today's spending cap reached; the engine carries on tomorrow")
+        if self.left_this_month is not None and self.total >= self.left_this_month:
+            raise BudgetExceeded("this month's spending cap reached; raise it in the admin")
 
 
 # ---- Checks ---------------------------------------------------------------------------------

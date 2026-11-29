@@ -1,15 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 
-import { Button, Card, Chip, Loading, Message, Row, Screen, Text } from "@/components/ui.tsx";
+import { Button, Card, Chip, Loading, Message, Row, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
 import { when } from "@/lib/format.ts";
 import { useMock } from "@/lib/mock.ts";
-import { usePrimaryPaper } from "@/lib/paper.ts";
 import { startTest, type StartProblem } from "@/lib/start-test.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { TestListItem } from "@/lib/types.ts";
@@ -22,21 +21,41 @@ const PROBLEM: Record<StartProblem, Key> = {
   OTHER: "somethingWrong",
 };
 
-/** Mock tests in the real exam pattern: open now first, then upcoming, then past. */
-export default function TestsScreen() {
+/**
+ * Mock tests in the real exam pattern, for one paper or all the student's papers: open now
+ * first, then upcoming, then past. Each mock is always one exam's real pattern.
+ */
+export function TestsPane({
+  paperIds,
+  labels,
+}: {
+  paperIds: string[];
+  /** Exam label per paper id, shown on each test when several exams are listed. */
+  labels: Record<string, string>;
+}) {
   const { c, space } = useTheme();
   const { t, lang } = useT();
-  const paperId = usePrimaryPaper();
   const inProgress = useMock((s) => s.current);
   const [problem, setProblem] = useState<{ testId: string; key: Key } | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
-  const tests = useQuery({
-    queryKey: ["tests", paperId],
-    queryFn: () => api<TestListItem[]>(`/papers/${paperId}/tests`),
-    enabled: Boolean(paperId),
-    refetchInterval: 60_000,
-    staleTime: 0,
+  const queries = useQueries({
+    queries: paperIds.map((paperId) => ({
+      queryKey: ["tests", paperId],
+      queryFn: async () =>
+        (await api<TestListItem[]>(`/papers/${paperId}/tests`)).map((test) => ({
+          ...test,
+          paperId,
+        })),
+      refetchInterval: 60_000,
+      staleTime: 0,
+    })),
   });
+  const failed = queries.find((q) => q.isError);
+  const pending = queries.some((q) => q.isPending);
+  const all = queries
+    .flatMap((q) => q.data ?? [])
+    .sort((a, b) => Date.parse(b.opensAt) - Date.parse(a.opensAt));
+  const tests = { data: queries.every((q) => q.data) ? all : pending ? undefined : all };
   const title = (test: TestListItem) =>
     lang === "as" && test.titleAs ? test.titleAs : test.titleEn;
 
@@ -48,7 +67,7 @@ export default function TestsScreen() {
     if (issue) setProblem({ testId: test.id, key: PROBLEM[issue] });
   }
 
-  const groups: Array<{ key: Key; items: TestListItem[] }> = [
+  const groups: Array<{ key: Key; items: Array<TestListItem & { paperId: string }> }> = [
     { key: "liveNow", items: tests.data?.filter((x) => x.phase === "live") ?? [] },
     { key: "upcoming", items: (tests.data?.filter((x) => x.phase === "upcoming") ?? []).reverse() },
     {
@@ -57,13 +76,18 @@ export default function TestsScreen() {
     },
   ];
 
-  function card(test: TestListItem) {
+  function card(test: TestListItem & { paperId: string }) {
     const mine = test.myAttempt;
     const live = test.phase === "live";
     return (
       <Card key={test.id}>
         <Row style={{ alignItems: "flex-start" }}>
           <View style={{ flex: 1, gap: 2 }}>
+            {paperIds.length > 1 && labels[test.paperId] ? (
+              <Text variant="caption" weight="semibold" color={c.accent}>
+                {labels[test.paperId]}
+              </Text>
+            ) : null}
             <Text weight="semibold">{title(test)}</Text>
             <Text variant="caption" color={c.textMuted}>
               {t("testMeta", {
@@ -128,29 +152,17 @@ export default function TestsScreen() {
   }
 
   return (
-    <Screen>
-      <View style={{ gap: 2, marginTop: space[2] }}>
-        <Text variant="title" weight="bold">
-          {t("testsTitle")}
-        </Text>
-        <Text variant="caption" color={c.textMuted}>
-          {t("testsHint")}
-        </Text>
-      </View>
-      {!paperId ? (
+    <View style={{ gap: space[4] }}>
+      <Text variant="caption" color={c.textMuted}>
+        {t("testsHint")}
+      </Text>
+      {pending ? <Loading /> : null}
+      {failed ? (
         <Message
-          title={t("noPaper")}
-          action={t("change")}
-          onAction={() => router.push("/onboarding")}
-        />
-      ) : null}
-      {tests.isPending && paperId ? <Loading /> : null}
-      {tests.isError ? (
-        <Message
-          icon={tests.error instanceof Offline ? "cloud-offline-outline" : "alert-circle-outline"}
-          title={tests.error instanceof Offline ? t("offline") : t("somethingWrong")}
+          icon={failed.error instanceof Offline ? "cloud-offline-outline" : "alert-circle-outline"}
+          title={failed.error instanceof Offline ? t("offline") : t("somethingWrong")}
           action={t("retry")}
-          onAction={() => tests.refetch()}
+          onAction={() => failed.refetch()}
         />
       ) : null}
       {tests.data?.length === 0 ? (
@@ -166,6 +178,6 @@ export default function TestsScreen() {
             {group.items.map(card)}
           </View>
         ))}
-    </Screen>
+    </View>
   );
 }

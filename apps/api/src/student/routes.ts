@@ -8,6 +8,8 @@ import type { Redis } from "../redis.ts";
 import { registerBilling } from "./billing.ts";
 import { registerCatalog } from "./catalog.ts";
 import type { StudentEnv } from "./context.ts";
+import { registerFeed } from "./feed.ts";
+import { registerFitness } from "./fitness.ts";
 import { registerHome } from "./home.ts";
 import { registerLeaderboards } from "./leaderboards.ts";
 import { registerLive } from "./live.ts";
@@ -53,6 +55,8 @@ export function createStudentRouter({
   registerCatalog(app, { db });
   registerPractice(app, { db, redis });
   registerHome(app, { db, redis });
+  registerFeed(app, { db, redis });
+  registerFitness(app, { db });
   registerTests(app, { db, redis });
   registerLeaderboards(app, { db, redis });
   registerLive(app, { db, redis });

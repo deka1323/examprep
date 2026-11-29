@@ -141,4 +141,42 @@ export function Kbd({ children }: { children: ReactNode }) {
   );
 }
 
+/** An on/off switch with an accessible name. */
+export function Toggle({
+  checked,
+  label,
+  onChange,
+  disabled,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onChange(!checked);
+      }}
+      className={cx(
+        "relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50",
+        checked ? "bg-accent" : "bg-border",
+      )}
+    >
+      <span
+        className={cx(
+          "absolute top-0.5 left-0 size-5 rounded-full bg-surface shadow transition-transform",
+          checked ? "translate-x-5.5" : "translate-x-0.5",
+        )}
+      />
+    </button>
+  );
+}
+
 export { cx };

@@ -1,18 +1,22 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
 
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { Details, Section, StatStrip, Tabs } from "@/components/display";
+import { Modal } from "@/components/modal";
 import {
   Badge,
   Button,
   Card,
-  EmptyState,
   ErrorNote,
   Input,
   Label,
   PageHeader,
   Select,
+  Toggle,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 
@@ -58,23 +62,220 @@ const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 const orNull = (value: string) => value || null;
 
+const scopeLabel = (p: Plan) => (p.scope === "ALL_EXAMS" ? "All exams" : "Main exam");
+const billingLabel = (p: Plan) => (p.billing === "SUBSCRIPTION" ? "Subscription" : "Exam pass");
+const col = columnHelper<Plan>();
+
 export default function PlansPage() {
   const queryClient = useQueryClient();
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => api<Plan[]>("/plans") });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["plans"] });
+  const [tab, setTab] = useState<"plans" | "tiers">("plans");
   const [adding, setAdding] = useState(false);
-
-  const create = useMutation({
-    mutationFn: (body: Record<string, unknown>) => api("/plans", { method: "POST", body }),
-    onSuccess: () => {
-      setAdding(false);
-      return refresh();
-    },
-  });
+  const [openId, setOpenId] = useState<string | null>(null);
   const patch = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
       api(`/plans/${id}`, { method: "PATCH", body }),
     onSuccess: refresh,
+  });
+  const rows = useMemo(() => plans.data ?? [], [plans.data]);
+  const selected = rows.find((p) => p.id === openId) ?? null;
+  const onSale = rows.filter((p) => p.isActive);
+
+  const columns = useMemo<DataTableColumn<Plan>[]>(
+    () => [
+      col.accessor("nameEn", {
+        header: "Plan",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div>
+            <p className="font-semibold">{row.original.nameEn}</p>
+            <p className="text-xs text-text-muted">{row.original.code}</p>
+          </div>
+        ),
+      }),
+      col.accessor("tier", {
+        header: "Tier",
+        meta: { filter: "select" },
+        cell: ({ getValue }) => (
+          <Badge tone={getValue() === "PRO" ? "accent" : "neutral"}>
+            {getValue().toLowerCase()}
+          </Badge>
+        ),
+      }),
+      col.accessor(scopeLabel, { id: "scope", header: "Covers", meta: { filter: "select" } }),
+      col.accessor(billingLabel, { id: "billing", header: "Billing", meta: { filter: "select" } }),
+      col.accessor("displayPricePaise", {
+        header: "Price",
+        meta: { align: "end", csv: (v) => Number(v) / 100 },
+        cell: ({ getValue }) => rupees(getValue()),
+      }),
+      col.accessor((p) => p.offers.filter((o) => o.isActive).length, {
+        id: "offers",
+        header: "Live offers",
+        meta: { align: "end" },
+      }),
+      col.accessor((p) => p._count.purchases, {
+        id: "purchases",
+        header: "Purchases",
+        meta: { align: "end" },
+      }),
+      col.accessor((p) => (p.isActive ? "On sale" : "Off sale"), {
+        id: "active",
+        header: "On sale",
+        meta: { filter: "select", align: "center" },
+        cell: ({ row }) => (
+          <Toggle
+            checked={row.original.isActive}
+            label={`${row.original.nameEn} on sale`}
+            disabled={patch.isPending}
+            onChange={(isActive) => patch.mutate({ id: row.original.id, body: { isActive } })}
+          />
+        ),
+      }),
+    ],
+    [patch],
+  );
+
+  return (
+    <>
+      <PageHeader
+        title="Plans"
+        description="What students can buy through Google Play. Create each product (and its base plans and offers) in Play Console first, then add it here with the same ids. Prices shown in the app come from Play; the price here is only a fallback."
+        actions={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={16} aria-hidden />
+            New plan
+          </Button>
+        }
+      />
+      <StatStrip
+        items={[
+          {
+            label: "On sale",
+            value: onSale.length,
+            hint: `of ${rows.length} plans`,
+            tone: rows.length && !onSale.length ? "bad" : "good",
+          },
+          {
+            label: "Live offers",
+            value: rows.reduce((n, p) => n + p.offers.filter((o) => o.isActive).length, 0),
+            hint: "Play offers switched on",
+          },
+          {
+            label: "Purchases",
+            value: rows.reduce((n, p) => n + p._count.purchases, 0),
+            hint: "all time",
+          },
+        ]}
+      />
+      <Tabs
+        label="Plans"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "plans", label: "Plans", count: rows.length },
+          { id: "tiers", label: "What each tier gets" },
+        ]}
+      />
+      <ErrorNote error={patch.error} />
+      {tab === "plans" ? (
+        <DataTable
+          tableId="plans"
+          columns={columns}
+          data={rows}
+          getRowId={(p) => p.id}
+          onRowClick={(p) => setOpenId(p.id)}
+          rowLabel={(p) => p.nameEn}
+          rowClassName={(p) => (p.isActive ? undefined : "opacity-60")}
+          searchPlaceholder="Search plans"
+          isLoading={plans.isLoading}
+          error={plans.error}
+          onRetry={() => void plans.refetch()}
+          empty={{ title: "No plans yet", description: "Students see the free tier only." }}
+        />
+      ) : (
+        <TierLimits />
+      )}
+      {selected ? (
+        <Modal
+          size="lg"
+          title={selected.nameEn}
+          subtitle={
+            selected.nameAs ? (
+              <span className="font-assamese">{selected.nameAs}</span>
+            ) : (
+              selected.code
+            )
+          }
+          badges={
+            <>
+              <Badge tone={selected.tier === "PRO" ? "accent" : "neutral"}>
+                {selected.tier.toLowerCase()}
+              </Badge>
+              <Badge tone={selected.isActive ? "good" : "neutral"}>
+                {selected.isActive ? "on sale" : "off sale"}
+              </Badge>
+            </>
+          }
+          onClose={() => setOpenId(null)}
+          footer={
+            <Button
+              variant={selected.isActive ? "danger" : "primary"}
+              disabled={patch.isPending}
+              onClick={() =>
+                patch.mutate({ id: selected.id, body: { isActive: !selected.isActive } })
+              }
+            >
+              {selected.isActive ? "Stop selling" : "Start selling"}
+            </Button>
+          }
+        >
+          <Section title="Plan">
+            <Details
+              items={[
+                { label: "Code", value: selected.code },
+                { label: "Covers", value: scopeLabel(selected) },
+                { label: "Billing", value: billingLabel(selected) },
+                { label: "Fallback price", value: rupees(selected.displayPricePaise) },
+                { label: "Play product", value: selected.playProductId },
+                { label: "Play base plan", value: selected.playBasePlanId ?? "—" },
+                { label: "Purchases", value: selected._count.purchases },
+              ]}
+            />
+          </Section>
+          <Section title="Features">
+            {selected.features.length ? (
+              <ul className="list-disc pl-5 text-sm">
+                {selected.features.map((f) => (
+                  <li key={f.en}>
+                    {f.en}
+                    {f.as ? <span className="font-assamese text-text-muted"> · {f.as}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-text-muted">No features listed.</p>
+            )}
+          </Section>
+          {selected.billing === "SUBSCRIPTION" ? (
+            <Offers plan={selected} onChange={refresh} />
+          ) : null}
+        </Modal>
+      ) : null}
+      {adding ? <NewPlanModal onClose={() => setAdding(false)} /> : null}
+    </>
+  );
+}
+
+function NewPlanModal({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const create = useMutation({
+    mutationFn: (body: Record<string, unknown>) => api("/plans", { method: "POST", body }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["plans"] });
+      onClose();
+    },
   });
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -103,131 +304,75 @@ export default function PlansPage() {
   }
 
   return (
-    <>
-      <PageHeader
-        title="Plans"
-        description="What students can buy through Google Play. Create each product (and its base plans and offers) in Play Console first, then add it here with the same ids. Prices shown in the app come from Play; the price here is only a fallback."
-        actions={
-          <Button variant="primary" onClick={() => setAdding((v) => !v)}>
-            {adding ? "Cancel" : "New plan"}
+    <Modal
+      title="New plan"
+      subtitle="Use the same ids as in Play Console. The plan starts off sale until you switch it on."
+      onClose={onClose}
+      footer={
+        <>
+          <ErrorNote error={create.error} />
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="new-plan" variant="primary" disabled={create.isPending}>
+            Create plan
           </Button>
-        }
-      />
-      <ErrorNote error={plans.error ?? create.error ?? patch.error} />
-
-      {adding ? (
-        <Card className="mb-6 p-4">
-          <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-            <label>
-              <Label hint="e.g. pro-monthly">Code</Label>
-              <Input name="code" required pattern="[a-z0-9]+(-[a-z0-9]+)*" />
-            </label>
-            <label>
-              <Label>Price (₹, fallback)</Label>
-              <Input name="price" type="number" min="0" step="1" required />
-            </label>
-            <label>
-              <Label>Name (English)</Label>
-              <Input name="nameEn" required />
-            </label>
-            <label>
-              <Label>Name (Assamese)</Label>
-              <Input name="nameAs" lang="as" className="font-assamese" />
-            </label>
-            <label>
-              <Label>Tier</Label>
-              <Select name="tier" defaultValue="PRO">
-                <option value="BASIC">Basic</option>
-                <option value="PRO">Pro</option>
-              </Select>
-            </label>
-            <label>
-              <Label>Covers</Label>
-              <Select name="scope" defaultValue="ALL_EXAMS">
-                <option value="ALL_EXAMS">All exams</option>
-                <option value="SINGLE_EXAM">The student&apos;s main exam</option>
-              </Select>
-            </label>
-            <label>
-              <Label>Billing</Label>
-              <Select name="billing" defaultValue="SUBSCRIPTION">
-                <option value="SUBSCRIPTION">Subscription (renews)</option>
-                <option value="EXAM_PASS">Exam pass (one payment, until the exam)</option>
-              </Select>
-            </label>
-            <label>
-              <Label hint="from Play Console">Play product id</Label>
-              <Input name="playProductId" required />
-            </label>
-            <label>
-              <Label hint="subscriptions only">Play base plan id</Label>
-              <Input name="playBasePlanId" />
-            </label>
-            <label className="sm:col-span-2">
-              <Label hint="one per line: English | অসমীয়া">Features</Label>
-              <textarea
-                name="features"
-                className="min-h-24 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
-              />
-            </label>
-            <div className="sm:col-span-2">
-              <Button type="submit" variant="primary" disabled={create.isPending}>
-                Create (inactive until you switch it on)
-              </Button>
-            </div>
-          </form>
-        </Card>
-      ) : null}
-
-      {plans.data?.length === 0 ? (
-        <EmptyState title="No plans yet">Students see the free tier only.</EmptyState>
-      ) : null}
-      <div className="space-y-3">
-        {plans.data?.map((plan) => (
-          <Card key={plan.id} className="p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">
-                  {plan.nameEn}{" "}
-                  {plan.nameAs ? (
-                    <span className="font-assamese font-normal text-text-muted">
-                      · {plan.nameAs}
-                    </span>
-                  ) : null}
-                </p>
-                <p className="text-xs text-text-muted">
-                  {plan.code} · {plan.playProductId}
-                  {plan.playBasePlanId ? ` / ${plan.playBasePlanId}` : ""} ·{" "}
-                  {plan.scope === "ALL_EXAMS" ? "all exams" : "main exam"} ·{" "}
-                  {plan.billing === "SUBSCRIPTION" ? "subscription" : "exam pass"} ·{" "}
-                  {rupees(plan.displayPricePaise)} · {plan._count.purchases} purchases
-                </p>
-              </div>
-              <Badge tone={plan.tier === "PRO" ? "accent" : "neutral"}>{plan.tier}</Badge>
-              <Button
-                variant={plan.isActive ? "secondary" : "primary"}
-                onClick={() => patch.mutate({ id: plan.id, body: { isActive: !plan.isActive } })}
-              >
-                {plan.isActive ? "On sale · stop" : "Off sale · start selling"}
-              </Button>
-            </div>
-            {plan.features.length ? (
-              <ul className="mt-2 list-disc pl-6 text-sm text-text-muted">
-                {plan.features.map((f) => (
-                  <li key={f.en}>
-                    {f.en}
-                    {f.as ? <span className="font-assamese"> · {f.as}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {plan.billing === "SUBSCRIPTION" ? <Offers plan={plan} onChange={refresh} /> : null}
-          </Card>
-        ))}
-      </div>
-
-      <TierLimits />
-    </>
+        </>
+      }
+    >
+      <form id="new-plan" onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
+        <label>
+          <Label hint="e.g. pro-monthly">Code</Label>
+          <Input name="code" required pattern="[a-z0-9]+(-[a-z0-9]+)*" />
+        </label>
+        <label>
+          <Label>Price (₹, fallback)</Label>
+          <Input name="price" type="number" min="0" step="1" required />
+        </label>
+        <label>
+          <Label>Name (English)</Label>
+          <Input name="nameEn" required />
+        </label>
+        <label>
+          <Label>Name (Assamese)</Label>
+          <Input name="nameAs" lang="as" className="font-assamese" />
+        </label>
+        <label>
+          <Label>Tier</Label>
+          <Select name="tier" defaultValue="PRO">
+            <option value="BASIC">Basic</option>
+            <option value="PRO">Pro</option>
+          </Select>
+        </label>
+        <label>
+          <Label>Covers</Label>
+          <Select name="scope" defaultValue="ALL_EXAMS">
+            <option value="ALL_EXAMS">All exams</option>
+            <option value="SINGLE_EXAM">The student&apos;s main exam</option>
+          </Select>
+        </label>
+        <label>
+          <Label>Billing</Label>
+          <Select name="billing" defaultValue="SUBSCRIPTION">
+            <option value="SUBSCRIPTION">Subscription (renews)</option>
+            <option value="EXAM_PASS">Exam pass (one payment, until the exam)</option>
+          </Select>
+        </label>
+        <label>
+          <Label hint="from Play Console">Play product id</Label>
+          <Input name="playProductId" required />
+        </label>
+        <label>
+          <Label hint="subscriptions only">Play base plan id</Label>
+          <Input name="playBasePlanId" />
+        </label>
+        <label className="sm:col-span-2">
+          <Label hint="one per line: English | অসমীয়া">Features</Label>
+          <textarea
+            name="features"
+            className="min-h-24 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+          />
+        </label>
+      </form>
+    </Modal>
   );
 }
 
@@ -267,13 +412,15 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
   }
 
   return (
-    <div className="mt-3 border-t border-border pt-3">
-      <div className="mb-2 flex items-center justify-between">
-        <p className="text-xs font-semibold tracking-wide text-text-muted uppercase">Play offers</p>
+    <Section
+      title="Play offers"
+      description="Discounts and trials set up in Play Console for this subscription."
+      actions={
         <Button variant="ghost" onClick={() => setAdding((v) => !v)}>
           {adding ? "Cancel" : "Add offer"}
         </Button>
-      </div>
+      }
+    >
       <ErrorNote error={create.error ?? patch.error} />
       {plan.offers.map((offer) => (
         <div key={offer.id} className="flex flex-wrap items-center gap-2 py-1 text-sm">
@@ -294,12 +441,12 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
           ) : (
             <Badge>code only</Badge>
           )}
-          <Button
-            variant="ghost"
-            onClick={() => patch.mutate({ id: offer.id, body: { isActive: !offer.isActive } })}
-          >
-            {offer.isActive ? "Active · turn off" : "Off · turn on"}
-          </Button>
+          <Toggle
+            checked={offer.isActive}
+            label={`${offer.labelEn} active`}
+            disabled={patch.isPending}
+            onChange={(isActive) => patch.mutate({ id: offer.id, body: { isActive } })}
+          />
         </div>
       ))}
       {adding ? (
@@ -334,7 +481,10 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
           </div>
         </form>
       ) : null}
-    </div>
+      {plan.offers.length === 0 && !adding ? (
+        <p className="text-sm text-text-muted">No offers yet.</p>
+      ) : null}
+    </Section>
   );
 }
 
@@ -361,8 +511,7 @@ function TierLimits() {
     setDraft({ ...value, [tier]: { ...value[tier], ...patch } });
 
   return (
-    <section className="mt-10">
-      <h2 className="mb-1 text-lg font-bold">What each tier gets</h2>
+    <section>
       <p className="mb-3 text-sm text-text-muted">
         Applies within a minute, without an app release.
         {tiers.data?.isDefault ? " These are the built-in defaults until you save." : ""}

@@ -22,6 +22,11 @@ def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     parser = argparse.ArgumentParser(prog="examprep-engine")
+    parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="use the Message Batches API: half the price, but each model call can take minutes",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     generate = commands.add_parser("generate", help="generate drafts for one generation target")
@@ -43,25 +48,29 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "generate":
-        run_id = generate_for_target_flow(args.target, args.count, trigger="cli")
+        run_id = generate_for_target_flow(
+            args.target, args.count, trigger="cli", batch=args.batch or None
+        )
     elif args.command == "fill-gaps":
-        run_id = fill_gaps_flow(args.max_targets, args.per_target, trigger="cli")
+        run_id = fill_gaps_flow(
+            args.max_targets, args.per_target, trigger="cli", batch=args.batch or None
+        )
     elif args.command == "watch-sources":
-        run_id = watch_sources_flow(trigger="cli")
+        run_id = watch_sources_flow(trigger="cli", batch=args.batch or None)
     elif args.command == "calibrate":
-        run_id = calibrate_flow(trigger="cli")
+        run_id = calibrate_flow(trigger="cli", batch=args.batch or None)
     elif args.command == "current-affairs":
-        run_id = current_affairs_flow(trigger="cli")
+        run_id = current_affairs_flow(trigger="cli", batch=args.batch or None)
     elif args.command == "write-encouragement":
-        run_id = encouragement_flow(trigger="cli")
+        run_id = encouragement_flow(trigger="cli", batch=args.batch or None)
     elif args.command == "daily-quizzes":
-        run_id = daily_quizzes_flow(trigger="cli")
+        run_id = daily_quizzes_flow(trigger="cli", batch=args.batch or None)
     elif args.command == "embed-questions":
-        run_id = embed_questions_flow(trigger="cli")
+        run_id = embed_questions_flow(trigger="cli", batch=args.batch or None)
     elif args.command == "import-references":
-        run_id = import_references_flow(trigger="cli")
+        run_id = import_references_flow(trigger="cli", batch=args.batch or None)
     else:
-        run_id = import_pyqs_flow(trigger="cli")
+        run_id = import_pyqs_flow(trigger="cli", batch=args.batch or None)
     print(f"run {run_id} finished")
 
 

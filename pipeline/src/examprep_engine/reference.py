@@ -147,7 +147,7 @@ def _fetch(
     return document, document_id
 
 
-def _embed(
+def embed_references(
     conn: psycopg.Connection[dict[str, Any]],
     embedder: Embedder | None,
     added: list[tuple[str, dict[str, Any]]],
@@ -257,7 +257,7 @@ def import_references(
                         _bump(summary, "already_in_library")
                         continue
                     added.append((reference_id, row))
-                _embed(conn, embedder, added)
+                embed_references(conn, embedder, added)
                 summary["added"] += len(added)
                 conn.commit()
             db.set_reference_status(

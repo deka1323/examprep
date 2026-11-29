@@ -25,7 +25,10 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ApiError, ensureSession, Offline } from "@/lib/api.ts";
 import { sendAttribution, startBilling } from "@/lib/billing.ts";
 import { storage } from "@/lib/storage.ts";
+import { flushFitness } from "@/lib/fitness.ts";
 import { flushOutbox } from "@/lib/outbox.ts";
+// Defines the background location task at load time, as the task manager requires.
+import "@/lib/tracker.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -64,7 +67,10 @@ const queryClient = new QueryClient({
 // Refetch when the app comes back to the foreground, and send any answers waiting offline.
 AppState.addEventListener("change", (state) => {
   if (Platform.OS !== "web") focusManager.setFocused(state === "active");
-  if (state === "active") flushOutbox().catch(() => undefined);
+  if (state === "active") {
+    flushOutbox().catch(() => undefined);
+    flushFitness().catch(() => undefined);
+  }
 });
 onlineManager.setOnline(true);
 
@@ -86,7 +92,7 @@ export default function RootLayout() {
     // A session for this install (anonymous until the student signs in). Offline on the very
     // first launch is fine: screens retry once there is a connection.
     ensureSession()
-      .then(() => flushOutbox())
+      .then(() => Promise.all([flushOutbox(), flushFitness()]))
       .catch(() => undefined)
       .finally(() => setSessionReady(true));
     // Play purchases: listen for checkouts and send any that were never reported.
@@ -124,6 +130,15 @@ export default function RootLayout() {
             />
             <Stack.Screen name="session" options={{ gestureEnabled: false }} />
             <Stack.Screen name="result" options={{ gestureEnabled: false }} />
+            <Stack.Screen
+              name="feed-filter"
+              options={{ presentation: "modal", animation: "slide_from_bottom" }}
+            />
+            <Stack.Screen
+              name="run"
+              options={{ gestureEnabled: false, animation: "slide_from_bottom" }}
+            />
+            <Stack.Screen name="run-summary" options={{ gestureEnabled: false }} />
             <Stack.Screen
               name="plans"
               options={{ presentation: "modal", animation: "slide_from_bottom" }}

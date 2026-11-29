@@ -2,20 +2,25 @@
 
     python -m examprep_engine.serve
 
-- watch-sources and fill-gaps run on IST cron schedules when ENGINE_SCHEDULES=true (production);
-  otherwise their schedules are registered inactive, so a qa engine never spends on its own.
-- generate-for-target has no schedule: it is started by hand (Prefect UI) for one target.
+- Each job's schedule (or "only when started by hand") is set in the admin panel; the control
+  loop (control.py) keeps Prefect in step with it and starts "run now" requests.
+- ENGINE_SCHEDULES=true (production) lets schedules run; otherwise they are registered inactive,
+  so a qa engine never spends on its own. "Run now" works either way.
+- generate-for-target has no schedule: it is started by hand for one target.
 - Each job runs at most once at a time (concurrency limit 1).
 """
 
 import logging
+import threading
 from typing import Any
 
 from prefect import serve
 from prefect.deployments.runner import RunnerDeployment
 from prefect.schedules import Cron
 
+from . import db
 from .config import get_settings
+from .control import control_loop, job_schedules
 from .flows import (
     calibrate_flow,
     current_affairs_flow,
@@ -36,59 +41,66 @@ def _deployment(made: Any) -> RunnerDeployment:
     return made
 
 
+#: Job name (Prefect flow name) → flow, for every scheduled job.
+FLOWS: dict[str, Any] = {
+    "fill-gaps": fill_gaps_flow,
+    "watch-sources": watch_sources_flow,
+    "current-affairs": current_affairs_flow,
+    "daily-quizzes": daily_quizzes_flow,
+    "import-pyqs": import_pyqs_flow,
+    "import-references": import_references_flow,
+    "embed-questions": embed_questions_flow,
+    "calibrate-questions": calibrate_flow,
+    "write-encouragement": encouragement_flow,
+}
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     settings = get_settings()
-    active = settings.engine_schedules
     zone = settings.schedule_timezone
-    logging.getLogger(__name__).info("engine starting; schedules %s", "on" if active else "off")
-    serve(
-        _deployment(
-            watch_sources_flow.to_deployment(
-                name="scheduled",
-                schedules=[Cron(settings.watch_sources_cron, timezone=zone, active=active)],
-                concurrency_limit=1,
-                parameters={"trigger": "schedule"},
-            )
-        ),
-        _deployment(
-            fill_gaps_flow.to_deployment(
-                name="scheduled",
-                schedules=[Cron(settings.fill_gaps_cron, timezone=zone, active=active)],
-                concurrency_limit=1,
-                parameters={"trigger": "schedule"},
-            )
-        ),
-        *[
-            _deployment(
-                made.to_deployment(
-                    name="scheduled",
-                    schedules=[Cron(cron, timezone=zone, active=active)],
-                    concurrency_limit=1,
-                    parameters={"trigger": "schedule"},
-                )
-            )
-            for made, cron in (
-                (calibrate_flow, settings.calibrate_cron),
-                (current_affairs_flow, settings.current_affairs_cron),
-                (encouragement_flow, settings.encouragement_cron),
-                (daily_quizzes_flow, settings.daily_quizzes_cron),
-                (import_pyqs_flow, settings.import_pyqs_cron),
-                (import_references_flow, settings.import_references_cron),
-                (embed_questions_flow, settings.embed_questions_cron),
-            )
-        ],
-        _deployment(
-            generate_for_target_flow.to_deployment(
-                name="manual", concurrency_limit=1, parameters={"trigger": "prefect-ui"}
-            )
-        ),
-        # Restarts (deploys) must not leave the schedules paused.
-        pause_on_shutdown=False,
-        limit=2,
+    logging.getLogger(__name__).info(
+        "engine starting; schedules %s", "on" if settings.engine_schedules else "off"
     )
+    # Register with the admin's current choices; the control loop follows later changes.
+    with db.connect(str(settings.database_url)) as conn:
+        schedules = job_schedules(conn, settings)
+    stop = threading.Event()
+    threading.Thread(
+        target=control_loop, args=(settings, stop), name="engine-control", daemon=True
+    ).start()
+    try:
+        serve(
+            *[
+                _deployment(
+                    flow.to_deployment(
+                        name="scheduled",
+                        schedules=[
+                            Cron(
+                                schedules[job].cron,
+                                timezone=zone,
+                                active=settings.engine_schedules and schedules[job].scheduled,
+                            )
+                        ],
+                        concurrency_limit=1,
+                        parameters={"trigger": "schedule"},
+                    )
+                )
+                for job, flow in FLOWS.items()
+            ],
+            _deployment(
+                generate_for_target_flow.to_deployment(
+                    name="manual", concurrency_limit=1, parameters={"trigger": "prefect-ui"}
+                )
+            ),
+            # Restarts (deploys) must not leave the schedules paused.
+            pause_on_shutdown=False,
+            limit=2,
+        )
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":

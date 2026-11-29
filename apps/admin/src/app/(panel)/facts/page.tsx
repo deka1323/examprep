@@ -1,9 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Check, CornerDownRight, ExternalLink, Pencil, Trash2 } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
 
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { Progress, Section, StatStrip, Tabs, When } from "@/components/display";
+import { Modal } from "@/components/modal";
 import {
   Badge,
   Button,
@@ -20,78 +23,186 @@ import { api } from "@/lib/api";
 import type { Fact, FactTopic } from "@/lib/types";
 
 type Status = "unverified" | "verified" | "all";
+type View = "all" | "toCheck" | "blocked" | "ready";
+
+const toCheck = (t: FactTopic) => t.facts - t.verified;
+/** What the engine can do with a topic: it writes GK questions only from verified facts. */
+const readiness = (t: FactTopic) =>
+  t.verified > 0
+    ? toCheck(t) > 0
+      ? "Ready, more to check"
+      : "Ready"
+    : t.facts
+      ? "Needs checking"
+      : "No facts";
+const READINESS_TONE = {
+  Ready: "good",
+  "Ready, more to check": "good",
+  "Needs checking": "warn",
+  "No facts": "bad",
+} as const;
+const area = (t: FactTopic) => t.path.split(/[./]/)[0] ?? t.path;
+
+const col = columnHelper<FactTopic>();
 
 export default function FactsPage() {
   const topics = useQuery({
     queryKey: ["fact-topics"],
     queryFn: () => api<FactTopic[]>("/fact-topics"),
   });
-  const [topicId, setTopicId] = useState<string | null>(null);
-  const [status, setStatus] = useState<Status>("unverified");
-  const current = topicId ?? topics.data?.[0]?.id ?? null;
-  const unverifiedTotal =
-    topics.data?.reduce((sum, topic) => sum + topic.facts - topic.verified, 0) ?? 0;
+  const [view, setView] = useState<View>("all");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const rows = useMemo(() => topics.data ?? [], [topics.data]);
+  const selected = rows.find((t) => t.id === openId) ?? null;
+
+  const tests: Record<View, (t: FactTopic) => boolean> = {
+    all: () => true,
+    toCheck: (t) => toCheck(t) > 0,
+    blocked: (t) => t.isActive && t.verified === 0,
+    ready: (t) => t.verified > 0,
+  };
+  const shown = rows.filter(tests[view]);
+  const facts = rows.reduce((n, t) => n + t.facts, 0);
+  const verified = rows.reduce((n, t) => n + t.verified, 0);
+  const stat = (
+    label: string,
+    target: View,
+    value: number,
+    hint: string,
+    tone?: "good" | "warn" | "bad",
+  ) => ({
+    label,
+    value,
+    hint,
+    tone: value ? tone : undefined,
+    active: view === target,
+    onClick: () => setView(view === target ? "all" : target),
+  });
+
+  const columns = useMemo<DataTableColumn<FactTopic>[]>(
+    () => [
+      col.accessor("nameEn", {
+        header: "Topic",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div
+            className="flex min-w-48 items-start gap-1.5"
+            style={{ paddingLeft: (row.original.depth - 1) * 16 }}
+          >
+            {row.original.depth > 1 ? (
+              <CornerDownRight size={14} className="mt-1 shrink-0 text-text-muted" aria-hidden />
+            ) : null}
+            <div>
+              <p className={cx("font-semibold", !row.original.isActive && "text-text-muted")}>
+                {row.original.nameEn}
+              </p>
+              <p className="text-xs text-text-muted">{row.original.path}</p>
+            </div>
+          </div>
+        ),
+      }),
+      col.accessor(area, { id: "area", header: "Area", meta: { filter: "select" } }),
+      col.accessor(readiness, {
+        id: "readiness",
+        header: "For the engine",
+        meta: { filter: "select" },
+        cell: ({ getValue }) => (
+          <Badge tone={READINESS_TONE[getValue() as keyof typeof READINESS_TONE]}>
+            {getValue().toLowerCase()}
+          </Badge>
+        ),
+      }),
+      col.accessor("facts", { header: "Facts", meta: { align: "end" } }),
+      col.accessor("verified", { header: "Verified", meta: { align: "end" } }),
+      col.accessor(toCheck, {
+        id: "toCheck",
+        header: "To check",
+        meta: { align: "end" },
+        cell: ({ getValue }) =>
+          getValue() ? (
+            <Badge tone="warn">{getValue()}</Badge>
+          ) : (
+            <span className="text-text-muted">0</span>
+          ),
+      }),
+      col.accessor((t) => (t.facts ? t.verified / t.facts : 0), {
+        id: "share",
+        header: "Checked",
+        meta: { csv: (v) => Math.round(Number(v) * 100) },
+        cell: ({ row }) => <Progress value={row.original.verified} max={row.original.facts} />,
+      }),
+    ],
+    [],
+  );
 
   return (
     <>
       <PageHeader
         title="Fact base"
-        description="GK and current-affairs questions are written only from facts verified here, never from the model's memory. Check each fact against its source, fix the wording if needed, then verify."
-        actions={unverifiedTotal ? <Badge tone="warn">{unverifiedTotal} to check</Badge> : null}
+        description="GK and current-affairs questions are written only from facts verified here, never from the model's memory. Open a topic to check its facts against their sources, fix the wording, and verify."
       />
       <ErrorNote error={topics.error} />
-      <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <Card className="h-fit max-h-[75dvh] overflow-y-auto p-1.5">
-          {topics.data?.map((topic) => (
-            <button
-              key={topic.id}
-              type="button"
-              onClick={() => setTopicId(topic.id)}
-              className={cx(
-                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm",
-                current === topic.id
-                  ? "bg-surface-muted font-semibold"
-                  : "hover:bg-surface-muted/60",
-              )}
-              style={{ paddingLeft: 12 + (topic.depth - 1) * 14 }}
-            >
-              <span className="min-w-0 flex-1">
-                {topic.nameEn}
-                <span className="block truncate text-xs font-normal text-text-muted">
-                  {topic.path}
-                </span>
-              </span>
-              {topic.facts - topic.verified > 0 ? (
-                <Badge tone="warn">{topic.facts - topic.verified}</Badge>
-              ) : null}
-              <span className="text-xs text-text-muted tabular-nums" title="verified facts">
-                {topic.verified}
-              </span>
-            </button>
-          ))}
-        </Card>
-        {current ? <FactList topicId={current} status={status} setStatus={setStatus} /> : null}
-      </div>
+      <StatStrip
+        items={[
+          { label: "Facts", value: facts, hint: `across ${rows.length} topics` },
+          {
+            label: "Verified",
+            value: verified,
+            hint: facts ? `${Math.round((verified / facts) * 100)}% of all facts` : "none yet",
+            tone: "good",
+          },
+          stat("To check", "toCheck", facts - verified, "facts waiting for you", "warn"),
+          stat(
+            "Topics ready",
+            "ready",
+            rows.filter(tests.ready).length,
+            "the engine can write from",
+            "good",
+          ),
+          stat(
+            "Topics blocked",
+            "blocked",
+            rows.filter(tests.blocked).length,
+            "no verified fact yet",
+            "bad",
+          ),
+        ]}
+      />
+      <DataTable
+        tableId="fact-topics"
+        columns={columns}
+        data={shown}
+        getRowId={(t) => t.id}
+        onRowClick={(t) => setOpenId(t.id)}
+        rowLabel={(t) => `${t.nameEn} facts`}
+        rowClassName={(t) => (t.isActive ? undefined : "opacity-60")}
+        searchPlaceholder="Search topics"
+        isLoading={topics.isLoading}
+        error={topics.error}
+        onRetry={() => void topics.refetch()}
+        exportName="fact-base"
+        empty={{
+          title: view === "all" ? "No GK or current-affairs topics" : "No topics in this view",
+          description:
+            view === "all"
+              ? "Add topics under the GK and Current affairs subjects first."
+              : "Click the highlighted number again to show every topic.",
+        }}
+      />
+      {selected ? <TopicFactsModal topic={selected} onClose={() => setOpenId(null)} /> : null}
     </>
   );
 }
 
-function FactList({
-  topicId,
-  status,
-  setStatus,
-}: {
-  topicId: string;
-  status: Status;
-  setStatus: (s: Status) => void;
-}) {
+function TopicFactsModal({ topic, onClose }: { topic: FactTopic; onClose: () => void }) {
   const queryClient = useQueryClient();
+  const [status, setStatus] = useState<Status>(toCheck(topic) ? "unverified" : "all");
   const facts = useQuery({
-    queryKey: ["facts", topicId, status],
-    queryFn: () => api<Fact[]>(`/facts?topicId=${topicId}&status=${status}`),
+    queryKey: ["facts", topic.id, status],
+    queryFn: () => api<Fact[]>(`/facts?topicId=${topic.id}&status=${status}`),
   });
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["facts", topicId] });
+    void queryClient.invalidateQueries({ queryKey: ["facts", topic.id] });
     void queryClient.invalidateQueries({ queryKey: ["fact-topics"] });
   };
   const patch = useMutation({
@@ -111,46 +222,57 @@ function FactList({
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
     create.mutate(
       {
-        topicId,
+        topicId: topic.id,
         statementEn: String(form.get("statement")),
         sourceUrl: String(form.get("sourceUrl")),
       },
-      { onSuccess: () => (event.target as HTMLFormElement).reset() },
+      { onSuccess: () => formEl.reset() },
     );
   }
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="flex gap-1 border-b border-border" role="tablist">
-        {(["unverified", "verified", "all"] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={status === tab}
-            onClick={() => setStatus(tab)}
-            className={cx(
-              "-mb-px border-b-2 px-3 py-2 text-sm font-semibold capitalize",
-              status === tab
-                ? "border-accent"
-                : "border-transparent text-text-muted hover:text-text",
-            )}
-          >
-            {tab === "unverified" ? "To check" : tab}
-          </button>
-        ))}
+    <Modal
+      size="xl"
+      title={topic.nameEn}
+      subtitle={topic.path}
+      badges={
+        <Badge tone={READINESS_TONE[readiness(topic)]}>{readiness(topic).toLowerCase()}</Badge>
+      }
+      onClose={onClose}
+    >
+      <div className="mb-4 flex items-center gap-4">
+        <div className="flex-1">
+          <Progress value={topic.verified} max={topic.facts} />
+        </div>
+        <p className="text-sm text-text-muted">
+          {topic.verified} of {topic.facts} verified
+        </p>
       </div>
+      <Tabs<Status>
+        label="Facts"
+        value={status}
+        onChange={setStatus}
+        tabs={[
+          { id: "unverified", label: "To check", count: toCheck(topic) },
+          { id: "verified", label: "Verified", count: topic.verified },
+          { id: "all", label: "All", count: topic.facts },
+        ]}
+      />
       <ErrorNote error={facts.error ?? patch.error ?? remove.error ?? create.error} />
+      {facts.isLoading ? (
+        <p className="py-6 text-center text-sm text-text-muted">Loading…</p>
+      ) : null}
       {facts.data?.length === 0 ? (
         <EmptyState title={status === "unverified" ? "Nothing to check here" : "No facts yet"}>
           Facts arrive from textbook, press and news sources after each engine run, or add one
           below.
         </EmptyState>
       ) : null}
-      <ul className="space-y-2">
+      <ul className="mb-6 space-y-2">
         {facts.data?.map((fact) => (
           <li key={fact.id}>
             <Card className="p-3">
@@ -194,12 +316,7 @@ function FactList({
                 </form>
               ) : (
                 <div className="flex items-start gap-3">
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 text-left"
-                    onClick={() => setEditing(fact.id)}
-                    title="Edit"
-                  >
+                  <div className="min-w-0 flex-1">
                     <p className={cx(!fact.verifiedAt && "font-medium")}>{fact.statementEn}</p>
                     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted">
                       {fact.verifiedAt ? (
@@ -207,11 +324,17 @@ function FactList({
                       ) : (
                         <Badge tone="warn">to check</Badge>
                       )}
+                      <span>
+                        added <When value={fact.createdAt} />
+                      </span>
+                      {fact.sourceDocument?.title ? (
+                        <span>· {fact.sourceDocument.title}</span>
+                      ) : null}
                       {fact.recheckAfter ? (
-                        <span>recheck after {fact.recheckAfter.slice(0, 10)}</span>
+                        <span>· recheck after {fact.recheckAfter.slice(0, 10)}</span>
                       ) : null}
                     </p>
-                  </button>
+                  </div>
                   {fact.sourceUrl ? (
                     <a
                       href={fact.sourceUrl}
@@ -224,9 +347,19 @@ function FactList({
                       <span className="sr-only">Open the source</span>
                     </a>
                   ) : null}
+                  <button
+                    type="button"
+                    title="Edit"
+                    onClick={() => setEditing(fact.id)}
+                    className="rounded p-1.5 text-text-muted hover:bg-surface-muted hover:text-text"
+                  >
+                    <Pencil size={16} aria-hidden />
+                    <span className="sr-only">Edit</span>
+                  </button>
                   {!fact.verifiedAt ? (
                     <Button
                       variant="primary"
+                      disabled={patch.isPending}
                       onClick={() => patch.mutate({ id: fact.id, body: { verified: true } })}
                     >
                       <Check size={15} aria-hidden /> Verify
@@ -234,6 +367,7 @@ function FactList({
                   ) : (
                     <Button
                       variant="ghost"
+                      disabled={patch.isPending}
                       onClick={() => patch.mutate({ id: fact.id, body: { verified: false } })}
                     >
                       Unverify
@@ -261,17 +395,18 @@ function FactList({
           </li>
         ))}
       </ul>
-      <Card className="p-4">
+      <Section
+        title="Add a verified fact"
+        description="One self-contained sentence, with its source."
+      >
         <form onSubmit={add} className="grid gap-3">
-          <label>
-            <Label hint="one self-contained sentence">Add a verified fact</Label>
-            <Textarea
-              name="statement"
-              required
-              minLength={20}
-              placeholder="The Battle of Saraighat was fought in 1671 on the Brahmaputra near Guwahati."
-            />
-          </label>
+          <Textarea
+            name="statement"
+            required
+            minLength={20}
+            aria-label="Fact"
+            placeholder="The Battle of Saraighat was fought in 1671 on the Brahmaputra near Guwahati."
+          />
           <div className="flex flex-wrap items-end gap-3">
             <label className="min-w-64 flex-1">
               <Label>Source</Label>
@@ -282,7 +417,7 @@ function FactList({
             </Button>
           </div>
         </form>
-      </Card>
-    </div>
+      </Section>
+    </Modal>
   );
 }

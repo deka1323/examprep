@@ -1,6 +1,6 @@
 # Deploying examprep
 
-Stage 1 hosting: the shared navyasys VPS (2 vCPU, 7.7 GB RAM), next to Kalpana MIS and Navyasis MIS. This setup follows Kalpana's deploy design (host Nginx, one deploy user per project, images tagged with the commit SHA, automatic rollback) and never touches the other projects.
+Stage 1 hosting: a Hostinger KVM 2 VPS (2 vCPU, 7.7 GB RAM, 96 GB disk, Ubuntu 26.04) set up for several projects side by side; Sprengal ERP is planned to join it. This setup follows Kalpana's deploy design (host Nginx, one deploy user per project, images tagged with the commit SHA, automatic rollback) and never touches the other projects. The server's shared rules and port ranges are in `/srv/README.md` on the server.
 
 | Instance          | Branch | Server directory   | Loopback ports                            |
 | ----------------- | ------ | ------------------ | ----------------------------------------- |
@@ -9,7 +9,7 @@ Stage 1 hosting: the shared navyasys VPS (2 vCPU, 7.7 GB RAM), next to Kalpana M
 
 Reserved for later services: 3021 web, 3025 realtime (qa: 3031, 3035).
 
-Ports already used on the server: Navyasis 3001/3002, Kalpana 3011/3012.
+Port ranges on the server: examprep 3021–3039, Sprengal ERP 3041–3049 (planned), the next project 3051–3059.
 
 ## How it fits together
 
@@ -84,8 +84,33 @@ A release is five images: `api`, `migrate`, `admin`, `engine`, `browser` (`ghcr.
 
 **Prerequisites:**
 
-- **Swap:** the server should have a 2–4 GB swap file as a safety buffer. It's a shared-server decision, so check with whoever administers Kalpana and Navyasis.
 - **Domain:** decided later. qa can use temporary subdomains until then.
+
+### 0. Base server setup (once per server, done on 2026-11-29)
+
+`deploy/server/setup-server.sh` prepares a fresh Ubuntu server for any number of projects. Run it as root, in two steps so you can't lock yourself out:
+
+```bash
+sudo bash setup-server.sh base ops
+```
+
+```bash
+ssh ops@<vps-ip> 'sudo -n true && docker ps'
+```
+
+```bash
+sudo bash setup-server.sh lock-ssh ops
+```
+
+It sets up:
+
+- **Access:** the admin user `ops` (root's SSH keys, passwordless sudo, docker group). After `lock-ssh`, SSH takes keys only and root can't log in. Root's password still works on Hostinger's browser console, for emergencies.
+- **Network:** ufw allows only SSH (rate-limited), 80 and 443. fail2ban watches SSH, every site's Nginx rate limits, and repeat offenders.
+- **Docker:** published ports default to 127.0.0.1, so a port written without an address can't reach the internet (Docker's ports bypass ufw). Logs are capped and containers keep running through a Docker restart.
+- **Docker cleanup:** Hostinger's daily `docker image prune -af` is switched off, because it would delete the images rollback needs. A weekly clean-up removes only untagged images.
+- **Nginx and certbot:** a catch-all site that answers certificate challenges for any domain and refuses everything else, the certbot webroot `/var/www/letsencrypt`, and a reload after each renewal.
+- **System:** 4 GB swap, time zone Asia/Kolkata (every project's cron times are IST), automatic security updates without automatic reboots, the journal capped at 1 GB.
+- **Shared rules:** `/srv/README.md`, with the rules and port and night-time ranges for each project.
 
 ### 1. DNS (Cloudflare)
 
@@ -115,7 +140,7 @@ This creates:
 
 - the `examprep_deploy` user (docker group, key login only)
 - `/srv/examprep` and `/srv/examprep_qa`
-- the nightly cron (maintenance 04:05/04:35, backups 04:15/04:45, after Navyasis 02:30 and Kalpana 03:15/03:45)
+- the nightly cron (maintenance 04:05/04:35, backups 04:15/04:45, inside examprep's night slot)
 - log rotation
 
 ### 4. Secrets on the server

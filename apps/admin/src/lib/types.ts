@@ -50,6 +50,27 @@ export interface Exam {
   isActive: boolean;
   body: { code: string; nameEn: string };
   papers: Paper[];
+  cycles: ExamCycle[];
+}
+
+export interface ExamCycle {
+  id: string;
+  label: string;
+  year: number;
+  status: string;
+  vacancies: number | null;
+  officialUrl: string | null;
+  notificationUrl: string | null;
+  notesEn: string | null;
+  events: Array<{
+    id: string;
+    type: string;
+    titleEn: string | null;
+    startsAt: string;
+    endsAt: string | null;
+    isTentative: boolean;
+    examPaperId: string | null;
+  }>;
 }
 
 export interface Subject {
@@ -75,6 +96,17 @@ export interface Topic {
   _count: { questionTopics: number };
 }
 
+/** A topic in the all-topics list, with what uses it. */
+export interface TopicRow extends Omit<Topic, "_count"> {
+  subject: { id: string; code: string; nameEn: string };
+  _count: {
+    questionTopics: number;
+    facts: number;
+    generationTargets: number;
+    syllabusTopics: number;
+  };
+}
+
 export interface GenerationTarget {
   id: string;
   topicId: string;
@@ -93,6 +125,7 @@ export interface PipelineRun {
   flow: string;
   status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   trigger: string;
+  parameters: Record<string, unknown> | null;
   stats: Record<string, unknown> | null;
   error: string | null;
   costUsd: number;
@@ -111,6 +144,7 @@ export interface Source {
   url: string;
   crawlEveryMinutes: number;
   trust: number;
+  needsBrowser: boolean;
   isEnabled: boolean;
   lastCrawledAt: string | null;
   lastChangedAt: string | null;
@@ -360,6 +394,8 @@ export interface PyqImport {
   error: string | null;
   questionsFound: number | null;
   draftsCreated: number | null;
+  /** Set while an import stopped at the run budget waits to carry on from this question. */
+  resumeFrom: number | null;
   createdAt: string;
   finishedAt: string | null;
   examPaper: { code: string; nameEn: string; exam: { code: string; nameEn: string } };
@@ -420,4 +456,129 @@ export interface ReferenceCoverageRow {
   assamese: number;
   english: number;
   unclassified: number;
+}
+
+export interface EngineBudget {
+  dailyUsd: number;
+  monthlyUsd: number;
+  /** True while no caps have been saved and the engine uses its defaults. */
+  isDefault: boolean;
+  spentTodayUsd: number;
+  spentThisMonthUsd: number;
+  batchSpentThisMonthUsd: number;
+}
+
+/** GET /syllabi/:id/suggestion: what the imported previous-year papers say the weights should be. */
+export interface TopicSuggestion {
+  topicId: string;
+  name: string;
+  path: string;
+  byYear: Record<string, number>;
+  total: number;
+  currentShare: number;
+  suggestedShare: number;
+  currentWeight: number;
+  suggestedWeight: number;
+  significant: boolean;
+}
+
+export interface SubjectSuggestion {
+  subjectId: string;
+  name: string;
+  byYear: Record<string, number>;
+  total: number;
+  currentCount: number | null;
+  suggestedCount: number | null;
+  currentPct: number | null;
+  suggestedPct: number;
+  significant: boolean;
+  hasData: boolean;
+  topics: TopicSuggestion[];
+}
+
+export interface WeightSuggestion {
+  years: Array<{ year: number; questions: number; weightPct: number }>;
+  counted: number;
+  unclassified: number;
+  outside: Array<{
+    subjectName: string | null;
+    topicName: string | null;
+    path: string | null;
+    count: number;
+  }>;
+  countsMode: "official" | "suggested" | "kept";
+  subjects: SubjectSuggestion[];
+  significantChanges: number;
+}
+
+export interface SyllabusVersionBrief {
+  id: string;
+  version: number;
+  totalQuestions: number | null;
+  totalMarks: number | null;
+  durationMinutes: number | null;
+  negativeMarkPerWrong: number;
+  subjects: number;
+  publishedAt: string | null;
+  updatedAt: string;
+}
+
+/** One exam paper on the Syllabus page. */
+export interface SyllabusOverviewRow {
+  paperId: string;
+  paperCode: string;
+  paperName: string;
+  qualificationLevel: string | null;
+  paperActive: boolean;
+  exam: {
+    id: string;
+    code: string;
+    nameEn: string;
+    isActive: boolean;
+    category: string;
+    body: string;
+  };
+  live: SyllabusVersionBrief | null;
+  draft: SyllabusVersionBrief | null;
+  versions: number;
+  bankQuestions: number;
+  pyqQuestions: number;
+  nextExam: { startsAt: string; isTentative: boolean } | null;
+}
+
+/** GET /engine-jobs: the engine's jobs, their schedules and how they last ran. */
+export interface EngineJob {
+  id: string;
+  name: string;
+  description: string;
+  defaultCron: string;
+  usesModel: boolean;
+  scheduled: boolean;
+  cron: string;
+  isDefault: boolean;
+  lastRun: {
+    id: string;
+    status: PipelineRun["status"];
+    trigger: string;
+    createdAt: string;
+    finishedAt: string | null;
+    costUsd: number;
+    stoppedBy: string | null;
+  } | null;
+  lastRequest: {
+    id: string;
+    status: "PENDING" | "STARTED" | "FAILED";
+    createdAt: string;
+    error: string | null;
+  } | null;
+}
+
+export interface EngineJobs {
+  engine: {
+    seenAt: string;
+    schedulesAllowed: boolean;
+    timezone: string;
+    isRunning: boolean;
+  } | null;
+  jobs: EngineJob[];
 }

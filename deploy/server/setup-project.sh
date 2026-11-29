@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-time setup of examprep on a server that already has the shared hardening in place
-# (Docker, Nginx catch-all, ufw, fail2ban, certbot webroot), as Kalpana MIS's setup does.
+# One-time setup of examprep on a server that already has the shared base in place
+# (Docker, Nginx catch-all, ufw, fail2ban, certbot webroot): see setup-server.sh.
 # Touches nothing that belongs to another project: it adds a user, two directories, one cron
 # file and one logrotate file.
 #
@@ -29,7 +29,7 @@ for dir in "${DIRS[@]}"; do
   install -d -m 750 -o "$USER_NAME" -g "$USER_NAME" "$dir" "$dir/scripts" "$dir/backups" "$dir/logs"
 done
 
-echo "==> Nightly maintenance + backups (after Navyasis 02:30 and Kalpana 03:15/03:45)"
+echo "==> Nightly maintenance + backups (examprep's night slot, see /srv/README.md)"
 cat > /etc/cron.d/examprep <<CRON
 # examprep nightly jobs. Skipped until an instance has had its first deploy.
 05 4 * * * $USER_NAME [ -f /srv/examprep/.release ] && /srv/examprep/scripts/maintenance.sh >> /srv/examprep/logs/maintenance.log 2>&1

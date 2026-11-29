@@ -48,7 +48,7 @@ export async function revisionCounts(db: Database, userId: string, now: Date) {
 }
 
 /** 402 when the free tier's daily questions are used up; otherwise how many may be served. */
-async function allowance(
+export async function allowance(
   db: StudentDeps["db"],
   redis: Redis,
   userId: string,

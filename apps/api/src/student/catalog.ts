@@ -67,7 +67,10 @@ export function registerCatalog(app: StudentApp, { db }: StudentDeps) {
         papers: {
           where: { isActive: true },
           orderBy: [{ sortOrder: "asc" }, { nameEn: "asc" }],
-          include: { syllabi: { where: { status: "PUBLISHED" }, select: { id: true } } },
+          include: {
+            syllabi: { where: { status: "PUBLISHED" }, select: { id: true } },
+            _count: { select: { petStandards: { where: { isActive: true } } } },
+          },
         },
       },
     });
@@ -90,6 +93,7 @@ export function registerCatalog(app: StudentApp, { db }: StudentDeps) {
             nameAs: paper.nameAs,
             qualificationLevel: paper.qualificationLevel,
             ready: paper.syllabi.length > 0,
+            hasPhysicalTest: paper._count.petStandards > 0,
           })),
         })),
     );

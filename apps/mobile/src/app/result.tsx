@@ -159,7 +159,7 @@ export default function ResultScreen() {
       <Button
         title={t("practiseMore")}
         variant="secondary"
-        onPress={() => router.replace("/(tabs)/practice")}
+        onPress={() => router.replace("/(tabs)/study")}
       />
       <Button title={t("backHome")} variant="ghost" onPress={() => router.replace("/(tabs)")} />
 

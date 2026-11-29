@@ -224,6 +224,19 @@ Set needs_figure true for any question that depends on a figure, diagram, map, c
 image that text cannot carry; those are skipped. Assign each question to the most specific \
 topic path from the list in the request, and estimate its difficulty for this exam level.
 
+Also classify each question's format: SINGLE_CHOICE (a plain question), STATEMENT_BASED \
+("consider the following statements…"), ASSERTION_REASON, or MATCH_THE_FOLLOWING; and give its \
+pattern: the question's frame in a few English words, e.g. "which statement is not correct", \
+"who was the first", "odd one out", "next number in the series". The questions also go into a \
+reference library of how this exam asks, so keep every printed version exactly as printed.
+
+For a general-knowledge question (a gk/ topic) whose answer comes from the official key, also \
+give fact_en: the question and its keyed answer as one self-contained true sentence in plain \
+English, e.g. "The Battle of Saraighat was fought in 1671." It must stand on its own without \
+the question and state only what the key confirms. Set fact_can_change true when the fact can \
+go out of date (office holders, "current" or "latest" anything, figures, rankings, schemes). \
+Leave fact_en null for every other question.
+
 """
 PYQ_SYSTEM += MULTILINGUAL_PAPERS
 

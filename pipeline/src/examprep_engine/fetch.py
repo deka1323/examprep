@@ -8,11 +8,14 @@ User-Agent, robots.txt is honoured, and one request at a time.
 
 import ipaddress
 import socket
+import ssl
 import urllib.robotparser
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
+import certifi
 import httpx
 
 USER_AGENT = "ExamprepBot/0.1 (exam notification monitor; contact via site operator)"
@@ -24,6 +27,19 @@ Resolver = Callable[[str], list[str]]
 
 class FetchError(Exception):
     pass
+
+
+#: Intermediates some official sites omit from their TLS chain (see the file's header).
+INTERMEDIATES = Path(__file__).parent / "certs" / "intermediates.pem"
+
+
+def tls_context() -> ssl.SSLContext:
+    """Normal verification against certifi's roots, plus the bundled intermediates so sites that
+    send an incomplete chain still verify. Nothing is relaxed: hostnames and expiry are checked,
+    and every chain must end at a trusted root."""
+    context = ssl.create_default_context(cafile=certifi.where())
+    context.load_verify_locations(cafile=str(INTERMEDIATES))
+    return context
 
 
 def resolve(host: str) -> list[str]:
@@ -73,7 +89,9 @@ class Fetcher:
         max_bytes: int = MAX_BYTES,
     ):
         self._client = client or httpx.Client(
-            timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": USER_AGENT}
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            headers={"User-Agent": USER_AGENT},
+            verify=tls_context(),
         )
         self._resolver = resolver
         self._max_bytes = max_bytes
@@ -96,7 +114,15 @@ class Fetcher:
         return parser is None or parser.can_fetch(USER_AGENT, url)
 
     def _get(self, url: str, max_bytes: int) -> Fetched | None:
-        """GET with manual redirects (each hop re-checked). None on 404."""
+        """GET with manual redirects (each hop re-checked). None on 404. Network and TLS
+        failures become FetchError, so the caller records that one document as failed and
+        carries on with the rest."""
+        try:
+            return self._get_following(url, max_bytes)
+        except httpx.TransportError as error:
+            raise FetchError(f"could not download {url}: {error}") from error
+
+    def _get_following(self, url: str, max_bytes: int) -> Fetched | None:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             check_url(current, self._resolver)

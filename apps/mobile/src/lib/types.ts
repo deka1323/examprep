@@ -76,6 +76,7 @@ export interface CatalogExam {
     nameAs: string | null;
     qualificationLevel: string | null;
     ready: boolean;
+    hasPhysicalTest: boolean;
   }>;
 }
 
@@ -369,4 +370,132 @@ export interface PlansView {
   current: PlanSummary;
   canBuy: boolean;
   accountId: string;
+}
+
+// ---- Feed -------------------------------------------------------------------------------------
+
+export type FeedShow = "MIXED" | "NEW" | "MISTAKES" | "PYQ" | "SAVED";
+export type FeedReason = "NEW" | "REVISION" | "MISTAKE" | "WEAK" | "PYQ" | "SAVED";
+
+export interface FeedPaper {
+  id: string;
+  code: string;
+  nameEn: string;
+  nameAs: string | null;
+  exam: {
+    id: string;
+    nameEn: string;
+    nameAs: string | null;
+    shortNameEn: string | null;
+    shortNameAs: string | null;
+  };
+  daysLeft: number | null;
+}
+
+export interface FeedItem {
+  question: Question;
+  paperIds: string[];
+  reason: FeedReason;
+  correctPct: number | null;
+}
+
+export interface FeedPage {
+  items: FeedItem[];
+  papers: FeedPaper[];
+}
+
+// ---- Fitness ----------------------------------------------------------------------------------
+
+export type ActivityKind = "RUN" | "WALK" | "CYCLE";
+export type LogKind =
+  "PULL_UPS" | "PUSH_UPS" | "SIT_UPS" | "SQUATS" | "SKIPPING" | "LONG_JUMP" | "HIGH_JUMP" | "PLANK";
+export type FitnessKind = ActivityKind | LogKind;
+export type Feel = "EASY" | "GOOD" | "HARD" | "TOO_HARD";
+export type Gender = "MALE" | "FEMALE" | "OTHER";
+
+export interface ActivitySummary {
+  id: string;
+  kind: ActivityKind;
+  source: "GPS" | "STOPWATCH" | "MANUAL";
+  startedAt: string;
+  date: string;
+  movingSeconds: number;
+  elapsedSeconds: number;
+  distanceM: number;
+  feel: Feel | null;
+  flagged: boolean;
+}
+
+export interface ActivityDetail extends ActivitySummary {
+  polyline: string | null;
+  splits: number[] | null;
+  bestEfforts: Record<string, number> | null;
+}
+
+export interface PetStandardView {
+  id: string;
+  kind: FitnessKind;
+  gender: Gender | null;
+  distanceM: number | null;
+  maxSeconds: number | null;
+  minValue: number | null;
+  notesEn: string | null;
+  notesAs: string | null;
+  sourceUrl: string | null;
+  best: number | null;
+  ratio: number;
+  met: boolean;
+}
+
+export interface FitnessOverview {
+  today: string;
+  streak: number;
+  todayLogs: Partial<Record<LogKind, number>>;
+  week: {
+    days: Array<{ date: string; distanceM: number; active: boolean }>;
+    distanceM: Partial<Record<ActivityKind, number>>;
+    activeDays: number;
+  };
+  goals: Array<{ kind: FitnessKind; period: "DAY" | "WEEK"; target: number; progress: number }>;
+  bests: {
+    logs: Partial<Record<LogKind, number>>;
+    efforts: Record<string, number>;
+    longest: Partial<Record<ActivityKind, number>>;
+  };
+  milestones: {
+    achieved: Array<{ code: string; achievedAt: string }>;
+    next: Array<{ code: string; kind: FitnessKind | null; threshold: number; progress: number }>;
+    total: number;
+  };
+  recent: ActivitySummary[];
+  pet: Array<{
+    paperId: string;
+    nameEn: string;
+    nameAs: string | null;
+    exam: {
+      nameEn: string;
+      nameAs: string | null;
+      shortNameEn: string | null;
+      shortNameAs: string | null;
+    };
+    standards: PetStandardView[];
+    genderNeeded: boolean;
+    readiness: number | null;
+  }>;
+  profile: { gender: Gender | null; heightCm: number | null; weightKg: number | null } | null;
+}
+
+export interface LogScreenData {
+  kind: LogKind;
+  bestOf: boolean;
+  today: Array<{ id: string; value: number; loggedAt: string }>;
+  days: Array<{ date: string; value: number }>;
+  best: number | null;
+  bestDay: number | null;
+  goal: { period: "DAY" | "WEEK"; target: number } | null;
+}
+
+export interface WorkoutResult {
+  streak: number | null;
+  milestones: string[];
 }

@@ -216,7 +216,8 @@ export function registerQuestions(app: AdminApp, { db }: AdminDeps) {
         where,
         include: questionInclude,
         orderBy: [{ updatedAt: "desc" }],
-        take: 50,
+        // Enough for the admin table to sort and filter in the browser; search reaches the rest.
+        take: 300,
       }),
       db.question.groupBy({ by: ["status"], _count: true }),
     ]);

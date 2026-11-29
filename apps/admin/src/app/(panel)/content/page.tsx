@@ -1,14 +1,15 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Check, Plus } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
 
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { Progress, StatStrip, When } from "@/components/display";
+import { Modal } from "@/components/modal";
 import {
   Badge,
   Button,
-  Card,
-  EmptyState,
   ErrorNote,
   Input,
   Label,
@@ -21,6 +22,11 @@ import { api } from "@/lib/api";
 import type { ContentItem, ContentKind } from "@/lib/types";
 
 type Status = "DRAFT" | "PUBLISHED" | "ARCHIVED";
+const STATUS_LABEL: Record<Status, string> = {
+  DRAFT: "To review",
+  PUBLISHED: "Live",
+  ARCHIVED: "Archived",
+};
 const KIND_LABELS: Record<ContentKind, string> = {
   TIP: "Tip",
   MOTIVATION: "Motivation",
@@ -29,239 +35,347 @@ const KIND_LABELS: Record<ContentKind, string> = {
   EXAM_STRATEGY: "Exam strategy",
 };
 const limit = (kind: ContentKind) => (kind === "REMINDER" ? 120 : 280);
+const languageLabel = (item: ContentItem) => (item.language === "AS" ? "অসমীয়া" : "English");
 
-export default function ContentPage() {
+const col = columnHelper<ContentItem>();
+
+function usePatch(onDone?: () => void) {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<Status>("DRAFT");
-  const [kind, setKind] = useState<ContentKind | "">("");
-  const [editing, setEditing] = useState<string | null>(null);
-  const items = useQuery({
-    queryKey: ["content", status, kind],
-    queryFn: () =>
-      api<{ items: ContentItem[]; counts: Record<string, number> }>(
-        `/content-items?status=${status}${kind ? `&kind=${kind}` : ""}`,
-      ),
-  });
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["content"] });
-    void queryClient.invalidateQueries({ queryKey: ["overview"] });
-  };
-  const patch = useMutation({
+  return useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
       api(`/content-items/${id}`, { method: "PATCH", body }),
     onSuccess: () => {
-      setEditing(null);
-      refresh();
+      void queryClient.invalidateQueries({ queryKey: ["content"] });
+      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      onDone?.();
     },
   });
-  const create = useMutation({
-    mutationFn: (body: Record<string, unknown>) => api("/content-items", { method: "POST", body }),
-    onSuccess: refresh,
-  });
+}
 
-  function add(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    create.mutate(
-      {
-        kind: form.get("kind"),
-        language: form.get("language"),
-        body: String(form.get("body")),
-        tags: String(form.get("tags") || "")
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
-      },
-      { onSuccess: () => (event.target as HTMLFormElement).reset() },
-    );
-  }
+export default function ContentPage() {
+  const [status, setStatus] = useState<Status>("DRAFT");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const items = useQuery({
+    queryKey: ["content", status],
+    queryFn: () =>
+      api<{ items: ContentItem[]; counts: Record<string, number> }>(
+        `/content-items?status=${status}`,
+      ),
+  });
+  const quick = usePatch();
+  const rows = useMemo(() => items.data?.items ?? [], [items.data]);
+  const counts = items.data?.counts ?? {};
+  const selected = rows.find((i) => i.id === openId) ?? null;
+
+  const columns = useMemo<DataTableColumn<ContentItem>[]>(
+    () => [
+      col.accessor("body", {
+        header: "Message",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div className="max-w-lg min-w-64">
+            {row.original.title ? <p className="font-semibold">{row.original.title}</p> : null}
+            <p
+              lang={row.original.language === "AS" ? "as" : "en"}
+              className={cx("line-clamp-2", row.original.language === "AS" && "font-assamese")}
+            >
+              {row.original.body}
+            </p>
+          </div>
+        ),
+      }),
+      col.accessor((i) => KIND_LABELS[i.kind], {
+        id: "kind",
+        header: "Kind",
+        meta: { filter: "select" },
+      }),
+      col.accessor(languageLabel, {
+        id: "language",
+        header: "Language",
+        meta: { filter: "select" },
+      }),
+      col.accessor((i) => i.tags.join(", "), {
+        id: "tags",
+        header: "Tags",
+        cell: ({ row }) => (
+          <span className="text-xs text-text-muted">
+            {row.original.tags.map((t) => `#${t}`).join(" ") || "—"}
+          </span>
+        ),
+      }),
+      col.accessor((i) => (i.isGenerated ? "Engine" : "Staff"), {
+        id: "author",
+        header: "Written by",
+        meta: { filter: "select" },
+      }),
+      col.accessor((i) => i.body.length, {
+        id: "length",
+        header: "Length",
+        meta: { align: "end" },
+        cell: ({ row }) => {
+          const over = row.original.body.length > limit(row.original.kind);
+          return (
+            <span className={cx("tabular-nums", over && "font-semibold text-wrong")}>
+              {row.original.body.length}/{limit(row.original.kind)}
+            </span>
+          );
+        },
+      }),
+      col.accessor("createdAt", {
+        header: "Added",
+        sortFn: "datetime",
+        cell: ({ getValue }) => <When value={getValue()} />,
+      }),
+      col.display({
+        id: "action",
+        header: "",
+        meta: { label: "Quick action", align: "end" },
+        cell: ({ row }) =>
+          row.original.status === "DRAFT" ? (
+            <Button
+              variant="primary"
+              className="h-8"
+              disabled={quick.isPending}
+              onClick={(event) => {
+                event.stopPropagation();
+                quick.mutate({ id: row.original.id, body: { status: "PUBLISHED" } });
+              }}
+            >
+              <Check size={14} aria-hidden /> Approve
+            </Button>
+          ) : null,
+      }),
+    ],
+    [quick],
+  );
+
+  const tab = (s: Status, hint: string, tone?: "good" | "warn") => ({
+    label: STATUS_LABEL[s],
+    value: counts[s] ?? 0,
+    hint,
+    tone: counts[s] ? tone : undefined,
+    active: status === s,
+    onClick: () => {
+      setStatus(s);
+      setOpenId(null);
+    },
+  });
 
   return (
     <>
       <PageHeader
         title="Tips & reminders"
-        description="Messages for the home screen and push notifications, in Assamese and English. The engine drafts a fresh batch every week; approve the ones that sound right."
+        description="Messages for the home screen and push notifications, in Assamese and English. The engine drafts a fresh batch every week; approve the ones that sound right, or open one to edit it."
+        actions={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={16} aria-hidden />
+            Add a message
+          </Button>
+        }
       />
-      <div className="mb-4 flex flex-wrap items-end gap-3 border-b border-border">
-        <div className="flex gap-1" role="tablist">
-          {(["DRAFT", "PUBLISHED", "ARCHIVED"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={status === tab}
-              onClick={() => setStatus(tab)}
-              className={cx(
-                "-mb-px border-b-2 px-3 py-2 text-sm font-semibold",
-                status === tab
-                  ? "border-accent"
-                  : "border-transparent text-text-muted hover:text-text",
-              )}
-            >
-              {tab === "DRAFT" ? "To review" : tab === "PUBLISHED" ? "Live" : "Archived"}
-              <span className="ml-1.5 text-text-muted">{items.data?.counts[tab] ?? 0}</span>
-            </button>
-          ))}
-        </div>
-        <Select
-          className="mb-2 ml-auto w-48"
-          value={kind}
-          onChange={(event) => setKind(event.target.value as ContentKind | "")}
-          aria-label="Kind"
-        >
-          <option value="">All kinds</option>
-          {Object.entries(KIND_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <ErrorNote error={items.error ?? patch.error ?? create.error} />
-      {items.data?.items.length === 0 ? (
-        <EmptyState title="Nothing here">
-          New drafts arrive with the weekly engine run, or add one below.
-        </EmptyState>
+      <StatStrip
+        items={[
+          tab("DRAFT", "drafts waiting for you", "warn"),
+          tab("PUBLISHED", "shown to students", "good"),
+          tab("ARCHIVED", "kept, not shown"),
+        ]}
+      />
+      <ErrorNote error={quick.error} />
+      <DataTable
+        key={status}
+        tableId="content-items"
+        columns={columns}
+        data={rows}
+        getRowId={(i) => i.id}
+        onRowClick={(i) => setOpenId(i.id)}
+        rowLabel={(i) => `${KIND_LABELS[i.kind]}: ${i.body.slice(0, 40)}`}
+        initialSorting={[{ id: "createdAt", desc: true }]}
+        searchPlaceholder="Search messages"
+        isLoading={items.isLoading}
+        error={items.error}
+        onRetry={() => void items.refetch()}
+        exportName={`messages-${STATUS_LABEL[status].toLowerCase().replace(" ", "-")}`}
+        empty={{
+          title: status === "DRAFT" ? "Nothing to review" : "Nothing here",
+          description: "New drafts arrive with the weekly engine run, or add a message yourself.",
+        }}
+      />
+      {selected ? (
+        <ContentModal key={selected.id} item={selected} onClose={() => setOpenId(null)} />
       ) : null}
-      <ul className="grid gap-2 md:grid-cols-2">
-        {items.data?.items.map((item) => (
-          <li key={item.id}>
-            <Card className="h-full p-3">
-              <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                <Badge>{KIND_LABELS[item.kind]}</Badge>
-                <Badge tone={item.language === "AS" ? "accent" : "neutral"}>
-                  {item.language === "AS" ? "অসমীয়া" : "English"}
-                </Badge>
-                {item.tags.map((tag) => (
-                  <span key={tag} className="text-xs text-text-muted">
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-              {editing === item.id ? (
-                <form
-                  className="space-y-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const form = new FormData(event.currentTarget);
-                    patch.mutate({
-                      id: item.id,
-                      body: {
-                        body: String(form.get("body")),
-                        ...(form.get("andApprove") ? { status: "PUBLISHED" } : {}),
-                      },
-                    });
-                  }}
-                >
-                  <Textarea
-                    name="body"
-                    defaultValue={item.body}
-                    maxLength={limit(item.kind)}
-                    className={item.language === "AS" ? "font-assamese" : undefined}
-                    autoFocus
-                  />
-                  <div className="flex items-center gap-2">
-                    <Button type="submit" variant="primary">
-                      Save
-                    </Button>
-                    {item.status !== "PUBLISHED" ? (
-                      <label className="flex items-center gap-1.5 text-sm">
-                        <input type="checkbox" name="andApprove" defaultChecked /> and approve
-                      </label>
-                    ) : null}
-                    <Button variant="ghost" onClick={() => setEditing(null)}>
-                      Cancel
-                    </Button>
-                  </div>
-                </form>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="w-full text-left"
-                    onClick={() => setEditing(item.id)}
-                    title="Edit"
-                  >
-                    {item.title ? <p className="font-semibold">{item.title}</p> : null}
-                    <p
-                      lang={item.language === "AS" ? "as" : "en"}
-                      className={cx(
-                        "whitespace-pre-line",
-                        item.language === "AS" && "font-assamese",
-                      )}
-                    >
-                      {item.body}
-                    </p>
-                    <p className="mt-1 text-xs text-text-muted">
-                      {item.body.length}/{limit(item.kind)} characters
-                    </p>
-                  </button>
-                  <div className="mt-2 flex gap-1">
-                    {item.status !== "PUBLISHED" ? (
-                      <Button
-                        variant="primary"
-                        onClick={() => patch.mutate({ id: item.id, body: { status: "PUBLISHED" } })}
-                      >
-                        <Check size={15} aria-hidden /> Approve
-                      </Button>
-                    ) : null}
-                    {item.status !== "ARCHIVED" ? (
-                      <Button
-                        variant="ghost"
-                        onClick={() => patch.mutate({ id: item.id, body: { status: "ARCHIVED" } })}
-                      >
-                        Archive
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        onClick={() => patch.mutate({ id: item.id, body: { status: "DRAFT" } })}
-                      >
-                        Restore
-                      </Button>
-                    )}
-                  </div>
-                </>
-              )}
-            </Card>
-          </li>
-        ))}
-      </ul>
-      <Card className="mt-6 p-4">
-        <form
-          onSubmit={add}
-          className="grid gap-3 md:grid-cols-[0.8fr_0.6fr_2fr_1fr_auto] md:items-end"
+      {adding ? <AddContentModal onClose={() => setAdding(false)} /> : null}
+    </>
+  );
+}
+
+function ContentModal({ item, onClose }: { item: ContentItem; onClose: () => void }) {
+  const patch = usePatch(onClose);
+  const [body, setBody] = useState(item.body);
+  const changed = body !== item.body;
+  const save = (extra: Record<string, unknown> = {}) =>
+    patch.mutate({ id: item.id, body: { ...(changed ? { body } : {}), ...extra } });
+
+  return (
+    <Modal
+      size="md"
+      title={KIND_LABELS[item.kind]}
+      subtitle={item.isGenerated ? "Drafted by the engine" : "Written by staff"}
+      badges={
+        <>
+          <Badge
+            tone={
+              item.status === "PUBLISHED" ? "good" : item.status === "DRAFT" ? "warn" : "neutral"
+            }
+          >
+            {STATUS_LABEL[item.status].toLowerCase()}
+          </Badge>
+          <Badge>{languageLabel(item)}</Badge>
+        </>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          <ErrorNote error={patch.error} />
+          {item.status !== "ARCHIVED" ? (
+            <Button
+              variant="ghost"
+              disabled={patch.isPending}
+              onClick={() => save({ status: "ARCHIVED" })}
+            >
+              Archive
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              disabled={patch.isPending}
+              onClick={() => save({ status: "DRAFT" })}
+            >
+              Restore to review
+            </Button>
+          )}
+          {changed ? (
+            <Button disabled={patch.isPending} onClick={() => save()}>
+              Save
+            </Button>
+          ) : null}
+          {item.status !== "PUBLISHED" ? (
+            <Button
+              variant="primary"
+              disabled={patch.isPending || body.length > limit(item.kind)}
+              onClick={() => save({ status: "PUBLISHED" })}
+            >
+              <Check size={15} aria-hidden />
+              {changed ? "Save and approve" : "Approve"}
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      <label>
+        <Label
+          hint={item.kind === "REMINDER" ? "push notifications are cut off past 120" : undefined}
         >
-          <label>
-            <Label>Kind</Label>
-            <Select name="kind" defaultValue="TIP">
-              {Object.entries(KIND_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <label>
-            <Label>Language</Label>
-            <Select name="language" defaultValue="AS">
-              <option value="AS">অসমীয়া</option>
-              <option value="EN">English</option>
-            </Select>
-          </label>
-          <label>
-            <Label>Message</Label>
-            <Input name="body" required minLength={5} maxLength={280} />
-          </label>
-          <label>
-            <Label hint="comma separated">Tags</Label>
-            <Input name="tags" placeholder="exam_near, morning" />
-          </label>
-          <Button type="submit" variant="primary" disabled={create.isPending}>
+          Message
+        </Label>
+        <Textarea
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+          rows={5}
+          lang={item.language === "AS" ? "as" : "en"}
+          className={item.language === "AS" ? "font-assamese" : undefined}
+        />
+      </label>
+      <div className="mt-2 flex items-center gap-3">
+        <div className="flex-1">
+          <Progress
+            value={body.length}
+            max={limit(item.kind)}
+            showText={false}
+            tone={body.length > limit(item.kind) ? "bad" : "accent"}
+          />
+        </div>
+        <span className="text-xs text-text-muted tabular-nums">
+          {body.length}/{limit(item.kind)} characters
+        </span>
+      </div>
+      {item.tags.length ? (
+        <p className="mt-3 text-sm text-text-muted">
+          Shown when: {item.tags.map((t) => `#${t}`).join(" ")}
+        </p>
+      ) : null}
+    </Modal>
+  );
+}
+
+function AddContentModal({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [kind, setKind] = useState<ContentKind>("TIP");
+  const create = useMutation({
+    mutationFn: (body: Record<string, unknown>) => api("/content-items", { method: "POST", body }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["content"] });
+      onClose();
+    },
+  });
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    create.mutate({
+      kind,
+      language: form.get("language"),
+      body: String(form.get("body")),
+      tags: String(form.get("tags") || "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    });
+  }
+
+  return (
+    <Modal
+      size="md"
+      title="Add a message"
+      subtitle="Messages you add go live straight away."
+      onClose={onClose}
+      footer={
+        <>
+          <ErrorNote error={create.error} />
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="add-content" variant="primary" disabled={create.isPending}>
             Add (live)
           </Button>
-        </form>
-      </Card>
-    </>
+        </>
+      }
+    >
+      <form id="add-content" onSubmit={add} className="grid gap-3 sm:grid-cols-2">
+        <label>
+          <Label>Kind</Label>
+          <Select value={kind} onChange={(event) => setKind(event.target.value as ContentKind)}>
+            {Object.entries(KIND_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label>
+          <Label>Language</Label>
+          <Select name="language" defaultValue="AS">
+            <option value="AS">অসমীয়া</option>
+            <option value="EN">English</option>
+          </Select>
+        </label>
+        <label className="sm:col-span-2">
+          <Label hint={`up to ${limit(kind)} characters`}>Message</Label>
+          <Textarea name="body" required minLength={5} maxLength={limit(kind)} rows={4} />
+        </label>
+        <label className="sm:col-span-2">
+          <Label hint="comma separated">Tags</Label>
+          <Input name="tags" placeholder="exam_near, morning" />
+        </label>
+      </form>
+    </Modal>
   );
 }

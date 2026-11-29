@@ -1,621 +1,573 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { CalendarClock, ExternalLink, Pencil, Plus } from "lucide-react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
 
-import { PaperPicker, usePaper } from "@/components/paper-picker";
-import {
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  ErrorNote,
-  Input,
-  Label,
-  PageHeader,
-  Select,
-  Textarea,
-} from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
-import type { Level, Subject, SyllabusDetail, SyllabusSummary, Topic } from "@/lib/types";
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { Details, Progress, Section, StatStrip, Tabs, When } from "@/components/display";
+import { Modal } from "@/components/modal";
+import { Badge, Button, ErrorNote, PageHeader, cx } from "@/components/ui";
+import { api } from "@/lib/api";
+import type { SyllabusDetail, SyllabusOverviewRow, SyllabusSummary } from "@/lib/types";
 
-const LEVELS: Level[] = ["EASY", "MEDIUM", "HARD"];
+type Status = "live" | "live+draft" | "draft" | "none";
+type View = "all" | Status | "off";
 
-interface TopicRow {
-  topicId: string;
-  weight: number;
-  maxDifficulty: Level;
-  includeDescendants: boolean;
-}
+const STATUS: Record<Status, { label: string; tone: "good" | "warn" | "neutral" | "bad" }> = {
+  live: { label: "Published", tone: "good" },
+  "live+draft": { label: "Published, draft waiting", tone: "warn" },
+  draft: { label: "Draft only", tone: "warn" },
+  none: { label: "No syllabus", tone: "bad" },
+};
 
-interface SubjectRow {
-  subjectId: string;
-  questionCount: number | null;
-  marks: number | null;
-  weightagePct: number | null;
-  titleEn: string | null;
-  titleAs: string | null;
-  topics: TopicRow[];
-}
+const statusOf = (row: SyllabusOverviewRow): Status =>
+  row.live ? (row.draft ? "live+draft" : "live") : row.draft ? "draft" : "none";
 
-const statusTone = { DRAFT: "warn", PUBLISHED: "good", ARCHIVED: "neutral" } as const;
+/** Practice-ready when switched on and a syllabus is live. */
+const isOn = (row: SyllabusOverviewRow) => row.paperActive && row.exam.isActive;
 
-/** Problems the API reports when publishing (422 with a list of reasons). */
-function details(error: unknown): string[] {
-  if (error instanceof ApiError && Array.isArray((error.body as { details?: unknown }).details)) {
-    return (error.body as { details: string[] }).details;
-  }
-  return [];
-}
+const pattern = (s: SyllabusOverviewRow["live"]) =>
+  s
+    ? [
+        s.totalQuestions ? `${s.totalQuestions} Q` : null,
+        s.totalMarks ? `${s.totalMarks} marks` : null,
+        s.durationMinutes ? `${s.durationMinutes} min` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "—"
+    : "—";
+
+const col = columnHelper<SyllabusOverviewRow>();
 
 export default function SyllabusPage() {
-  const queryClient = useQueryClient();
-  const [paperId, setPaperId] = usePaper();
-  const [openId, setOpenId] = useState("");
-  const versions = useQuery({
-    queryKey: ["syllabi", paperId],
-    queryFn: () => api<SyllabusSummary[]>(`/papers/${paperId}/syllabi`),
-    enabled: Boolean(paperId),
+  const overview = useQuery({
+    queryKey: ["syllabus-overview"],
+    queryFn: () => api<SyllabusOverviewRow[]>("/syllabus-overview"),
   });
-  // Open the newest version (the draft being worked on, or the live one) unless one was chosen.
-  const shownId = versions.data?.some((v) => v.id === openId)
-    ? openId
-    : (versions.data?.[0]?.id ?? "");
+  const [view, setView] = useState<View>("all");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const rows = useMemo(() => overview.data ?? [], [overview.data]);
+  const selected = rows.find((row) => row.paperId === openId) ?? null;
 
-  const create = useMutation({
-    mutationFn: (copyFromId?: string) =>
-      api<{ id: string }>(`/papers/${paperId}/syllabi`, {
-        method: "POST",
-        body: copyFromId ? { copyFromId } : {},
-      }),
-    onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: ["syllabi", paperId] });
-      setOpenId(created.id);
-    },
+  const counts = useMemo(() => {
+    const by = (test: (row: SyllabusOverviewRow) => boolean) => rows.filter(test).length;
+    return {
+      all: rows.length,
+      live: by((r) => Boolean(r.live)),
+      drafts: by((r) => Boolean(r.draft)),
+      none: by((r) => !r.live && !r.draft),
+      off: by((r) => !isOn(r)),
+      ready: by((r) => isOn(r) && Boolean(r.live)),
+    };
+  }, [rows]);
+
+  const shown = rows.filter((row) => {
+    if (view === "all") return true;
+    if (view === "off") return !isOn(row);
+    if (view === "draft") return Boolean(row.draft);
+    if (view === "live") return Boolean(row.live);
+    return statusOf(row) === view;
   });
-  const hasDraft = versions.data?.some((v) => v.status === "DRAFT");
-  const published = versions.data?.find((v) => v.status === "PUBLISHED");
+
+  const columns = useMemo<DataTableColumn<SyllabusOverviewRow>[]>(
+    () => [
+      col.accessor((row) => row.exam.nameEn, {
+        id: "exam",
+        header: "Exam",
+        meta: { filter: "select", alwaysVisible: true },
+        cell: ({ row }) => (
+          <div className="min-w-36">
+            <p className="font-semibold">{row.original.exam.nameEn}</p>
+            <p className="text-xs text-text-muted">{row.original.exam.body}</p>
+          </div>
+        ),
+      }),
+      col.accessor("paperName", {
+        header: "Paper",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div className="min-w-32">
+            <p>{row.original.paperName}</p>
+            {row.original.qualificationLevel ? (
+              <p className="text-xs text-text-muted">
+                {row.original.qualificationLevel.replaceAll("_", " ").toLowerCase()} qualification
+              </p>
+            ) : null}
+          </div>
+        ),
+      }),
+      col.accessor(statusOf, {
+        id: "status",
+        header: "Syllabus",
+        meta: {
+          filter: "select",
+          filterOptions: (Object.keys(STATUS) as Status[]).map((value) => ({
+            value,
+            label: STATUS[value].label,
+          })),
+          csv: (value) => STATUS[value as Status].label,
+        },
+        cell: ({ row }) => {
+          const status = statusOf(row.original);
+          const version = row.original.live?.version ?? row.original.draft?.version;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={STATUS[status].tone}>{STATUS[status].label}</Badge>
+              {version ? <span className="text-xs text-text-muted">v{version}</span> : null}
+            </div>
+          );
+        },
+      }),
+      col.accessor((row) => (isOn(row) ? "On" : "Off"), {
+        id: "students",
+        header: "Students",
+        meta: { filter: "select" },
+        cell: ({ row }) =>
+          isOn(row.original) ? (
+            <Badge tone="good">On</Badge>
+          ) : (
+            <Badge>{row.original.exam.isActive ? "Paper off" : "Exam off"}</Badge>
+          ),
+      }),
+      col.accessor((row) => pattern(row.live ?? row.draft), {
+        id: "pattern",
+        header: "Pattern",
+        enableSorting: false,
+        cell: ({ getValue }) => <span className="whitespace-nowrap">{getValue()}</span>,
+      }),
+      col.accessor((row) => (row.live ?? row.draft)?.negativeMarkPerWrong ?? null, {
+        id: "negative",
+        header: "Wrong answer",
+        meta: { align: "end" },
+        cell: ({ getValue }) => {
+          const value = getValue();
+          return value === null ? "—" : value === 0 ? "no penalty" : `−${value}`;
+        },
+      }),
+      col.accessor((row) => (row.live ?? row.draft)?.subjects ?? 0, {
+        id: "subjects",
+        header: "Sections",
+        meta: { align: "end" },
+      }),
+      col.accessor("bankQuestions", {
+        header: "Questions",
+        meta: { align: "end" },
+        cell: ({ row }) => {
+          const paperLength = row.original.live?.totalQuestions ?? 0;
+          return (
+            <div className="flex flex-col items-end">
+              <span className="font-semibold">{row.original.bankQuestions}</span>
+              {paperLength ? (
+                <span className="text-xs text-text-muted">
+                  {(row.original.bankQuestions / paperLength).toFixed(1)}× a paper
+                </span>
+              ) : null}
+            </div>
+          );
+        },
+      }),
+      col.accessor("pyqQuestions", { header: "Past-paper Qs", meta: { align: "end" } }),
+      col.accessor((row) => row.nextExam?.startsAt ?? null, {
+        id: "nextExam",
+        header: "Next exam",
+        sortFn: "datetime",
+        cell: ({ row }) =>
+          row.original.nextExam ? (
+            <span className="whitespace-nowrap">
+              {new Date(row.original.nextExam.startsAt).toLocaleDateString()}
+              {row.original.nextExam.isTentative ? " (tentative)" : ""}
+            </span>
+          ) : (
+            <span className="text-text-muted">Not announced</span>
+          ),
+      }),
+      col.accessor((row) => (row.draft ?? row.live)?.updatedAt ?? null, {
+        id: "updated",
+        header: "Updated",
+        sortFn: "datetime",
+        cell: ({ getValue }) => <When value={getValue()} />,
+      }),
+    ],
+    [],
+  );
+
+  const stat = (
+    label: string,
+    value: number,
+    target: View,
+    hint: string,
+    tone?: "good" | "warn" | "bad",
+  ) => ({
+    label,
+    value,
+    hint,
+    tone,
+    active: view === target,
+    onClick: () => setView(view === target ? "all" : target),
+  });
 
   return (
     <>
       <PageHeader
         title="Syllabus"
-        description="Each paper's pattern and the subjects and topics it covers. Mock tests, daily quizzes and progress tracking all follow the published version; edits happen in a new draft version."
+        description="Every exam paper, its syllabus and whether students can practise it. Choose a paper to see its pattern, sections and topics, publish a draft or open the editor."
       />
-      <Card className="mb-6 flex flex-wrap items-end gap-3 p-4">
-        <PaperPicker value={paperId} onChange={setPaperId} className="min-w-72 flex-1" />
-        {paperId && !hasDraft ? (
-          <Button
-            variant="primary"
-            disabled={create.isPending}
-            onClick={() => create.mutate(published?.id)}
+      <StatStrip
+        items={[
+          stat("Exam papers", counts.all, "all", "in the catalogue"),
+          stat("Ready to practise", counts.ready, "live", "switched on, syllabus live", "good"),
+          stat(
+            "Drafts waiting",
+            counts.drafts,
+            "draft",
+            "to review and publish",
+            counts.drafts ? "warn" : undefined,
+          ),
+          stat(
+            "No syllabus",
+            counts.none,
+            "none",
+            "nothing to practise",
+            counts.none ? "bad" : undefined,
+          ),
+          stat("Switched off", counts.off, "off", "hidden from students"),
+        ]}
+      />
+      {view !== "all" ? (
+        <p className="mb-3 text-sm text-text-muted">
+          Showing {shown.length} of {rows.length} papers.{" "}
+          <button
+            type="button"
+            className="font-semibold text-accent"
+            onClick={() => setView("all")}
           >
-            <Plus size={16} aria-hidden />
-            {published ? `New version from v${published.version}` : "Start a syllabus"}
-          </Button>
-        ) : null}
-      </Card>
-      <ErrorNote error={versions.error ?? create.error} />
-      {paperId && versions.data?.length === 0 ? (
-        <EmptyState title="No syllabus yet">
-          Start one, then add the subjects and topics from the official notification.
-        </EmptyState>
+            Show all
+          </button>
+        </p>
       ) : null}
-      {versions.data?.length ? (
-        <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Versions">
-          {versions.data.map((version) => (
-            <button
-              key={version.id}
-              type="button"
-              role="tab"
-              aria-selected={version.id === shownId}
-              onClick={() => setOpenId(version.id)}
-              className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${version.id === shownId ? "border-accent bg-surface" : "border-border text-text-muted hover:bg-surface-muted"}`}
-            >
-              v{version.version}
-              <Badge tone={statusTone[version.status]}>{version.status.toLowerCase()}</Badge>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {shownId ? <SyllabusEditor key={shownId} id={shownId} paperId={paperId} /> : null}
+      <DataTable
+        tableId="syllabus-overview"
+        columns={columns}
+        data={shown}
+        getRowId={(row) => row.paperId}
+        onRowClick={(row) => setOpenId(row.paperId)}
+        rowLabel={(row) => `${row.exam.nameEn}, ${row.paperName}`}
+        searchPlaceholder="Search exams and papers"
+        isLoading={overview.isLoading}
+        error={overview.error}
+        onRetry={() => void overview.refetch()}
+        exportName="syllabus-overview"
+        rowClassName={(row) => (isOn(row) ? undefined : "text-text-muted")}
+        empty={{ title: "No exam papers", description: "Add exams and papers on the Exams page." }}
+      />
+      {selected ? <PaperModal row={selected} onClose={() => setOpenId(null)} /> : null}
     </>
   );
 }
 
-function SyllabusEditor({ id, paperId }: { id: string; paperId: string }) {
-  const queryClient = useQueryClient();
-  const syllabus = useQuery({
-    queryKey: ["syllabus", id],
-    queryFn: () => api<SyllabusDetail>(`/syllabi/${id}`),
-  });
-  const subjects = useQuery({ queryKey: ["subjects"], queryFn: () => api<Subject[]>("/subjects") });
-  // Unsaved edits; null means "showing what is saved".
-  const [edited, setEdited] = useState<SubjectRow[] | null>(null);
-  const dirty = edited !== null;
-  const rows: SubjectRow[] | null =
-    edited ??
-    syllabus.data?.subjects.map((s) => ({
-      subjectId: s.subjectId,
-      questionCount: s.questionCount,
-      marks: s.marks,
-      weightagePct: s.weightagePct,
-      titleEn: s.titleEn,
-      titleAs: s.titleAs,
-      topics: s.topics.map(({ topicId, weight, maxDifficulty, includeDescendants }) => ({
-        topicId,
-        weight,
-        maxDifficulty,
-        includeDescendants,
-      })),
-    })) ??
-    null;
+type ModalTab = "overview" | "sections" | "versions";
 
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["syllabus", id] }),
-      queryClient.invalidateQueries({ queryKey: ["syllabi", paperId] }),
-    ]);
-  const savePattern = useMutation({
-    mutationFn: (body: Record<string, unknown>) => api(`/syllabi/${id}`, { method: "PATCH", body }),
-    onSuccess: refresh,
+function PaperModal({ row, onClose }: { row: SyllabusOverviewRow; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<ModalTab>("overview");
+  const shownId = row.live?.id ?? row.draft?.id ?? null;
+  const detail = useQuery({
+    queryKey: ["syllabus", shownId],
+    queryFn: () => api<SyllabusDetail>(`/syllabi/${shownId}`),
+    enabled: Boolean(shownId),
   });
-  const saveStructure = useMutation({
-    mutationFn: () =>
-      api(`/syllabi/${id}/structure`, { method: "PUT", body: { subjects: rows ?? [] } }),
-    onSuccess: async () => {
-      await refresh();
-      setEdited(null);
-    },
+  const draftDetail = useQuery({
+    queryKey: ["syllabus", row.draft?.id],
+    queryFn: () => api<SyllabusDetail>(`/syllabi/${row.draft?.id}`),
+    enabled: Boolean(row.draft && row.draft.id !== shownId),
   });
+  const versions = useQuery({
+    queryKey: ["syllabi", row.paperId],
+    queryFn: () => api<SyllabusSummary[]>(`/papers/${row.paperId}/syllabi`),
+  });
+  const draftProblems =
+    row.draft && row.draft.id === shownId ? detail.data?.problems : draftDetail.data?.problems;
   const publish = useMutation({
-    mutationFn: () => api(`/syllabi/${id}/publish`, { method: "POST" }),
-    onSuccess: refresh,
+    mutationFn: (id: string) => api(`/syllabi/${id}/publish`, { method: "POST" }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["syllabus-overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["syllabi", row.paperId] }),
+        queryClient.invalidateQueries({ queryKey: ["syllabus"] }),
+      ]),
   });
-
-  if (!syllabus.data || !rows) return <ErrorNote error={syllabus.error} />;
-  const editable = syllabus.data.status === "DRAFT";
-  const update = (next: SubjectRow[]) => setEdited(next);
-  const used = new Set(rows.map((r) => r.subjectId));
-  const subjectName = (subjectId: string) =>
-    subjects.data?.find((s) => s.id === subjectId)?.nameEn ?? "Subject";
-  const countSum = rows.reduce((sum, r) => sum + (r.questionCount ?? 0), 0);
+  const status = statusOf(row);
+  const s = detail.data;
+  const sectionQuestions = s?.subjects.reduce((sum, x) => sum + (x.questionCount ?? 0), 0) ?? 0;
+  const editHref = `/syllabus/edit?paper=${row.paperId}${row.draft ? `&version=${row.draft.id}` : ""}`;
 
   return (
-    <div className="space-y-4">
-      <Pattern
-        syllabus={syllabus.data}
-        editable={editable}
-        onSave={(body) => savePattern.mutate(body)}
-        pending={savePattern.isPending}
-      />
-      <ErrorNote error={savePattern.error} />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">
-          Subjects{" "}
-          <span className="text-sm font-normal text-text-muted">
-            {countSum} questions across {rows.length} subjects
-            {syllabus.data.totalQuestions ? ` · paper has ${syllabus.data.totalQuestions}` : ""}
-          </span>
-        </h2>
-        {editable ? (
-          <div className="flex items-center gap-2">
-            <Select
-              aria-label="Add a subject"
-              className="w-56"
-              value=""
-              onChange={(event) =>
-                update([
-                  ...rows,
-                  {
-                    subjectId: event.target.value,
-                    questionCount: null,
-                    marks: null,
-                    weightagePct: null,
-                    titleEn: null,
-                    titleAs: null,
-                    topics: [],
-                  },
-                ])
-              }
-            >
-              <option value="">Add a subject…</option>
-              {subjects.data
-                ?.filter((s) => !used.has(s.id))
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nameEn}
-                  </option>
-                ))}
-            </Select>
+    <Modal
+      size="xl"
+      title={`${row.exam.nameEn} — ${row.paperName}`}
+      subtitle={`${row.exam.body} · ${row.exam.category.replaceAll("_", " ").toLowerCase()}`}
+      badges={
+        <>
+          <Badge tone={STATUS[status].tone}>{STATUS[status].label}</Badge>
+          {isOn(row) ? <Badge tone="good">On for students</Badge> : <Badge>Off for students</Badge>}
+        </>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          <ErrorNote error={publish.error} />
+          {row.draft ? (
             <Button
-              variant="primary"
-              disabled={!dirty || saveStructure.isPending}
-              onClick={() => saveStructure.mutate()}
+              variant="secondary"
+              disabled={publish.isPending || Boolean(draftProblems?.length)}
+              title={draftProblems?.length ? draftProblems.join("; ") : undefined}
+              onClick={() => row.draft && publish.mutate(row.draft.id)}
             >
-              {dirty ? "Save subjects" : "Saved"}
+              Publish draft v{row.draft.version}
             </Button>
-          </div>
-        ) : null}
-      </div>
-      <ErrorNote error={saveStructure.error} />
-
-      {rows.length === 0 ? (
-        <EmptyState title="No subjects yet">
-          Add each subject the paper tests, with its question count and the topics it covers.
-        </EmptyState>
-      ) : null}
-      {rows.map((row, index) => (
-        <SubjectCard
-          key={row.subjectId}
-          row={row}
-          name={subjectName(row.subjectId)}
-          editable={editable}
-          onChange={(next) => update(rows.map((r, i) => (i === index ? next : r)))}
-          onRemove={() => update(rows.filter((_, i) => i !== index))}
-        />
-      ))}
-
-      {editable ? (
-        <Card className="space-y-3 p-4">
-          <h2 className="font-semibold">Publish</h2>
-          {syllabus.data.problems.length ? (
-            <ul className="list-disc space-y-1 pl-5 text-sm text-caution">
-              {syllabus.data.problems.map((problem) => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-text-muted">
-              Ready. Publishing replaces the current version for students; the old one is archived.
-            </p>
-          )}
-          {details(publish.error).length ? null : <ErrorNote error={publish.error} />}
-          <Button
-            variant="primary"
-            disabled={dirty || syllabus.data.problems.length > 0 || publish.isPending}
-            onClick={() => publish.mutate()}
-            title={dirty ? "Save the subjects first" : undefined}
+          ) : null}
+          <Link
+            href={editHref}
+            className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3.5 text-sm font-semibold text-on-accent hover:opacity-90"
           >
-            Publish v{syllabus.data.version}
-          </Button>
-        </Card>
-      ) : null}
-      {syllabus.data.status === "PUBLISHED" ? <CreateTargets syllabusId={id} /> : null}
-    </div>
-  );
-}
+            {row.live || row.draft ? (
+              <Pencil size={15} aria-hidden />
+            ) : (
+              <Plus size={15} aria-hidden />
+            )}
+            {row.draft ? "Edit draft" : row.live ? "Open editor" : "Start a syllabus"}
+          </Link>
+        </>
+      }
+    >
+      <Tabs<ModalTab>
+        label="Syllabus details"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "sections", label: "Sections", count: s?.subjects.length },
+          { id: "versions", label: "Versions", count: versions.data?.length },
+        ]}
+      />
+      <ErrorNote error={detail.error} />
 
-function numberOrNull(value: FormDataEntryValue | null) {
-  const text = String(value ?? "").trim();
-  return text === "" ? null : Number(text);
-}
-
-function Pattern({
-  syllabus,
-  editable,
-  onSave,
-  pending,
-}: {
-  syllabus: SyllabusDetail;
-  editable: boolean;
-  onSave: (body: Record<string, unknown>) => void;
-  pending: boolean;
-}) {
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    onSave({
-      totalQuestions: numberOrNull(form.get("totalQuestions")),
-      totalMarks: numberOrNull(form.get("totalMarks")),
-      durationMinutes: numberOrNull(form.get("durationMinutes")),
-      negativeMarkPerWrong: numberOrNull(form.get("negativeMarkPerWrong")) ?? 0,
-      notes: String(form.get("notes") ?? "").trim() || null,
-    });
-  }
-  return (
-    <Card className="p-4">
-      <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <fieldset disabled={!editable} className="contents">
-          <label>
-            <Label>Questions</Label>
-            <Input
-              name="totalQuestions"
-              type="number"
-              min={1}
-              max={500}
-              defaultValue={syllabus.totalQuestions ?? ""}
-            />
-          </label>
-          <label>
-            <Label>Total marks</Label>
-            <Input
-              name="totalMarks"
-              type="number"
-              min={1}
-              step="0.5"
-              defaultValue={syllabus.totalMarks ?? ""}
-            />
-          </label>
-          <label>
-            <Label hint="minutes">Duration</Label>
-            <Input
-              name="durationMinutes"
-              type="number"
-              min={5}
-              max={360}
-              defaultValue={syllabus.durationMinutes ?? ""}
-            />
-          </label>
-          <label>
-            <Label hint="marks per wrong answer">Negative marking</Label>
-            <Input
-              name="negativeMarkPerWrong"
-              type="number"
-              min={0}
-              max={5}
-              step="0.01"
-              defaultValue={syllabus.negativeMarkPerWrong}
-            />
-          </label>
-          <label className="sm:col-span-2 lg:col-span-3">
-            <Label>Notes</Label>
-            <Textarea
-              name="notes"
-              defaultValue={syllabus.notes ?? ""}
-              placeholder="Where this comes from, e.g. ADRE notification 2025, page 12"
-              className="min-h-9"
-            />
-          </label>
-          {editable ? (
-            <div className="flex items-end">
-              <Button type="submit" disabled={pending} className="w-full">
-                Save pattern
-              </Button>
+      {tab === "overview" ? (
+        <>
+          {!shownId ? (
+            <p className="rounded-lg bg-wrong-surface px-3 py-2 text-sm text-wrong">
+              This paper has no syllabus yet, so students can’t practise it. Start one from the
+              official notification.
+            </p>
+          ) : null}
+          {row.draft && row.live ? (
+            <p className="mb-4 rounded-lg bg-caution-surface px-3 py-2 text-sm text-caution">
+              Draft v{row.draft.version} is waiting. Students still see v{row.live.version} until
+              it’s published.
+              {draftProblems?.length ? ` To fix first: ${draftProblems.join("; ")}.` : ""}
+            </p>
+          ) : null}
+          {s ? (
+            <Section title={`Pattern${row.live ? "" : " (draft)"}`}>
+              <Details
+                columns={4}
+                items={[
+                  { label: "Questions", value: s.totalQuestions ?? "—" },
+                  { label: "Total marks", value: s.totalMarks ?? "—" },
+                  {
+                    label: "Duration",
+                    value: s.durationMinutes ? `${s.durationMinutes} min` : "—",
+                  },
+                  {
+                    label: "Wrong answer",
+                    value: s.negativeMarkPerWrong
+                      ? `−${s.negativeMarkPerWrong} marks`
+                      : "No penalty",
+                  },
+                  { label: "Version", value: `v${s.version} (${s.status.toLowerCase()})` },
+                  { label: "Published", value: <When value={s.publishedAt} /> },
+                  { label: "Sections", value: s.subjects.length },
+                  {
+                    label: "Topics",
+                    value: s.subjects.reduce((sum, x) => sum + x.topics.length, 0),
+                  },
+                ]}
+              />
+            </Section>
+          ) : null}
+          <Section
+            title="Question bank"
+            description="Published questions on this paper's topics, within each topic's difficulty ceiling."
+          >
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Fact label="Questions to practise" value={row.bankQuestions} />
+              <Fact label="From real past papers" value={row.pyqQuestions} />
+              <Fact
+                label="Next exam"
+                value={
+                  row.nextExam
+                    ? new Date(row.nextExam.startsAt).toLocaleDateString()
+                    : "Not announced"
+                }
+                icon={<CalendarClock size={15} aria-hidden />}
+              />
             </div>
+            {s?.totalQuestions ? (
+              <div className="mt-3">
+                <p className="mb-1 text-xs text-text-muted">
+                  Towards 10 full papers’ worth ({s.totalQuestions * 10} questions)
+                </p>
+                <Progress value={row.bankQuestions} max={s.totalQuestions * 10} />
+              </div>
+            ) : null}
+          </Section>
+          {s?.notes ? (
+            <Section title="Source and notes">
+              <p className="text-sm whitespace-pre-line text-text-muted">{s.notes}</p>
+            </Section>
           ) : null}
-        </fieldset>
-      </form>
-    </Card>
-  );
-}
+        </>
+      ) : null}
 
-function SubjectCard({
-  row,
-  name,
-  editable,
-  onChange,
-  onRemove,
-}: {
-  row: SubjectRow;
-  name: string;
-  editable: boolean;
-  onChange: (row: SubjectRow) => void;
-  onRemove: () => void;
-}) {
-  const topics = useQuery({
-    queryKey: ["topics", row.subjectId],
-    queryFn: () => api<Topic[]>(`/subjects/${row.subjectId}/topics`),
-  });
-  const chosen = new Map(row.topics.map((t) => [t.topicId, t]));
-  const setTopic = (topicId: string, next: TopicRow | null) =>
-    onChange({
-      ...row,
-      topics: next
-        ? chosen.has(topicId)
-          ? row.topics.map((t) => (t.topicId === topicId ? next : t))
-          : [...row.topics, next]
-        : row.topics.filter((t) => t.topicId !== topicId),
-    });
-  const num = (value: string) => (value.trim() === "" ? null : Number(value));
-  // Topics under a chosen topic that includes its sub-topics are covered already.
-  const coveredBy = (topic: Topic) =>
-    topics.data?.find(
-      (other) =>
-        other.id !== topic.id &&
-        topic.path.startsWith(`${other.path}/`) &&
-        chosen.get(other.id)?.includeDescendants,
-    );
-
-  return (
-    <Card className="p-4">
-      <fieldset disabled={!editable} className="contents">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-40 flex-1">
-            <p className="font-semibold">{name}</p>
-            <p className="text-xs text-text-muted">{row.topics.length} topics chosen</p>
-          </div>
-          <label className="w-28">
-            <Label>Questions</Label>
-            <Input
-              type="number"
-              min={1}
-              value={row.questionCount ?? ""}
-              onChange={(e) => onChange({ ...row, questionCount: num(e.target.value) })}
-            />
-          </label>
-          <label className="w-28">
-            <Label>Marks</Label>
-            <Input
-              type="number"
-              min={0}
-              step="0.5"
-              value={row.marks ?? ""}
-              onChange={(e) => onChange({ ...row, marks: num(e.target.value) })}
-            />
-          </label>
-          <label className="w-56">
-            <Label hint="optional">Section title</Label>
-            <Input
-              value={row.titleEn ?? ""}
-              placeholder={name}
-              onChange={(e) => onChange({ ...row, titleEn: e.target.value || null })}
-            />
-          </label>
-          {editable ? (
-            <Button variant="ghost" onClick={onRemove} title={`Remove ${name}`}>
-              <Trash2 size={16} aria-hidden />
-              <span className="sr-only">Remove {name}</span>
-            </Button>
-          ) : null}
-        </div>
-        <ul className="mt-4 divide-y divide-border border-t border-border">
-          {topics.data
-            ?.filter((topic) => topic.isActive || chosen.has(topic.id))
-            .map((topic) => {
-              const picked = chosen.get(topic.id);
-              const parent = coveredBy(topic);
-              if (!picked && !editable) return null;
-              return (
-                <li
-                  key={topic.id}
-                  className="flex flex-wrap items-center gap-3 py-2"
-                  style={{ paddingLeft: `${(topic.depth - 1) * 1.25}rem` }}
-                >
-                  <label className="flex min-w-48 flex-1 items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(picked)}
-                      onChange={(e) =>
-                        setTopic(
-                          topic.id,
-                          e.target.checked
-                            ? {
-                                topicId: topic.id,
-                                weight: 1,
-                                maxDifficulty: "HARD",
-                                includeDescendants: true,
-                              }
-                            : null,
-                        )
-                      }
-                    />
-                    <span className={parent && !picked ? "text-text-muted" : ""}>
-                      {topic.nameEn}
-                    </span>
-                    {parent && !picked ? (
-                      <span className="text-xs text-text-muted">covered by {parent.nameEn}</span>
-                    ) : null}
-                  </label>
-                  {picked ? (
-                    <>
-                      <label className="flex items-center gap-2 text-xs text-text-muted">
-                        Weight
-                        <Input
-                          type="number"
-                          min={0.01}
-                          max={100}
-                          step="0.5"
-                          className="w-20"
-                          value={picked.weight}
-                          onChange={(e) =>
-                            setTopic(topic.id, { ...picked, weight: Number(e.target.value) || 1 })
-                          }
-                        />
-                      </label>
-                      <label className="flex items-center gap-2 text-xs text-text-muted">
-                        Up to
-                        <Select
-                          className="w-28"
-                          value={picked.maxDifficulty}
-                          onChange={(e) =>
-                            setTopic(topic.id, {
-                              ...picked,
-                              maxDifficulty: e.target.value as Level,
-                            })
-                          }
-                        >
-                          {LEVELS.map((level) => (
-                            <option key={level} value={level}>
-                              {level.toLowerCase()}
-                            </option>
+      {tab === "sections" ? (
+        s ? (
+          <>
+            <p className="mb-3 text-sm text-text-muted">
+              {sectionQuestions
+                ? `${sectionQuestions} of ${s.totalQuestions ?? "?"} questions are assigned to sections. `
+                : ""}
+              Practice time follows each section’s share; topics carry a weight and the hardest
+              level allowed.
+            </p>
+            <div className="overflow-x-auto rounded-card border border-border">
+              <table className="w-full text-sm">
+                <thead className="bg-surface-muted/60 text-left text-xs tracking-wide text-text-muted uppercase">
+                  <tr>
+                    <th className="px-3 py-2">Section</th>
+                    <th className="px-3 py-2 text-right">Questions</th>
+                    <th className="px-3 py-2 text-right">Marks</th>
+                    <th className="px-3 py-2">Share of practice</th>
+                    <th className="px-3 py-2">Topics</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {s.subjects.map((section) => (
+                    <tr key={section.subjectId} className="border-t border-border align-top">
+                      <td className="px-3 py-2.5">
+                        <p className="font-semibold">{section.titleEn ?? section.subject.nameEn}</p>
+                        {section.titleEn && section.titleEn !== section.subject.nameEn ? (
+                          <p className="text-xs text-text-muted">{section.subject.nameEn}</p>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {section.questionCount ?? "—"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {section.marks ?? "—"}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {section.weightagePct !== null ? (
+                          <Progress value={section.weightagePct} max={100} tone="accent" />
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {section.topics.map((topic) => (
+                            <span
+                              key={topic.topicId}
+                              title={`weight ${topic.weight} · up to ${topic.maxDifficulty.toLowerCase()}`}
+                              className="rounded-full bg-surface-muted px-2 py-0.5 text-xs"
+                            >
+                              {topic.topic.nameEn}
+                              {topic.weight !== 1 ? ` ×${topic.weight}` : ""}
+                              {topic.maxDifficulty !== "HARD" ? (
+                                <span className="text-text-muted">
+                                  {" "}
+                                  · ≤{topic.maxDifficulty.toLowerCase()}
+                                </span>
+                              ) : null}
+                            </span>
                           ))}
-                        </Select>
-                      </label>
-                      <label className="flex items-center gap-2 text-xs text-text-muted">
-                        <input
-                          type="checkbox"
-                          checked={picked.includeDescendants}
-                          onChange={(e) =>
-                            setTopic(topic.id, {
-                              ...picked,
-                              includeDescendants: e.target.checked,
-                            })
-                          }
-                        />
-                        with sub-topics
-                      </label>
-                    </>
-                  ) : null}
-                </li>
-              );
-            })}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-text-muted">No syllabus yet.</p>
+        )
+      ) : null}
+
+      {tab === "versions" ? (
+        <ul className="divide-y divide-border rounded-card border border-border">
+          {versions.data?.length === 0 ? (
+            <li className="px-4 py-6 text-center text-sm text-text-muted">No versions yet.</li>
+          ) : null}
+          {versions.data?.map((version) => (
+            <li key={version.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <span className="font-semibold tabular-nums">v{version.version}</span>
+              <Badge
+                tone={
+                  version.status === "PUBLISHED"
+                    ? "good"
+                    : version.status === "DRAFT"
+                      ? "warn"
+                      : "neutral"
+                }
+              >
+                {version.status.toLowerCase()}
+              </Badge>
+              <span className="text-sm text-text-muted">
+                {version._count.subjects} sections ·{" "}
+                {version.publishedAt ? (
+                  <>
+                    published <When value={version.publishedAt} />
+                  </>
+                ) : (
+                  <>
+                    created <When value={version.createdAt} />
+                  </>
+                )}
+              </span>
+              <Link
+                href={`/syllabus/edit?paper=${row.paperId}&version=${version.id}`}
+                className={cx(
+                  "ml-auto inline-flex items-center gap-1 text-sm font-semibold text-accent",
+                )}
+              >
+                Open <ExternalLink size={13} aria-hidden />
+              </Link>
+            </li>
+          ))}
         </ul>
-        {topics.data?.length === 0 ? (
-          <p className="mt-3 text-sm text-text-muted">
-            This subject has no topics yet: add them on the Subjects &amp; topics page.
-          </p>
-        ) : null}
-      </fieldset>
-    </Card>
+      ) : null}
+    </Modal>
   );
 }
 
-function CreateTargets({ syllabusId }: { syllabusId: string }) {
-  const queryClient = useQueryClient();
-  const create = useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      api<{ saved: number }>(`/syllabi/${syllabusId}/targets`, { method: "POST", body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["targets"] }),
-  });
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    create.mutate({
-      counts: {
-        EASY: Number(form.get("EASY")),
-        MEDIUM: Number(form.get("MEDIUM")),
-        HARD: Number(form.get("HARD")),
-      },
-      priority: Number(form.get("priority")),
-      scope: String(form.get("scope")),
-    });
-  }
+function Fact({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: React.ReactNode;
+  icon?: React.ReactNode;
+}) {
   return (
-    <Card className="p-4">
-      <h2 className="font-semibold">Fill the question bank</h2>
-      <p className="mt-1 text-sm text-text-muted">
-        Sets a generation target for every topic in this syllabus (never lowering an existing one).
-        Levels above a topic’s difficulty ceiling are skipped.
+    <div className="rounded-lg border border-border px-3 py-2">
+      <p className="flex items-center gap-1 text-xs text-text-muted">
+        {icon}
+        {label}
       </p>
-      <form onSubmit={submit} className="mt-3 flex flex-wrap items-end gap-3">
-        {LEVELS.map((level, i) => (
-          <label key={level} className="w-28">
-            <Label hint="per topic">{level.toLowerCase()}</Label>
-            <Input name={level} type="number" min={0} defaultValue={[150, 100, 50][i]} />
-          </label>
-        ))}
-        <label className="w-24">
-          <Label>Priority</Label>
-          <Input name="priority" type="number" min={0} max={100} defaultValue={60} />
-        </label>
-        <label className="w-64">
-          <Label>For</Label>
-          <Select name="scope" defaultValue="all">
-            <option value="all">every paper using the topic</option>
-            <option value="paper">this paper only</option>
-          </Select>
-        </label>
-        <Button type="submit" variant="primary" disabled={create.isPending}>
-          Create targets
-        </Button>
-        {create.data ? (
-          <span className="text-sm text-correct">{create.data.saved} targets saved</span>
-        ) : null}
-      </form>
-      <ErrorNote error={create.error} />
-    </Card>
+      <p className="text-lg font-bold tabular-nums">{value}</p>
+    </div>
   );
 }

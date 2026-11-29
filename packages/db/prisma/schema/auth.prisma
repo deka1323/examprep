@@ -72,6 +72,12 @@ model User {
   adRewards          AdRewardGrant[]
   leaderboardEntries LeaderboardEntry[]
 
+  fitnessProfile    FitnessProfile?
+  fitnessActivities FitnessActivity[]
+  fitnessLogs       FitnessLog[]
+  fitnessGoals      FitnessGoal[]
+  fitnessMilestones FitnessMilestone[]
+
   @@index([kind, createdAt])
   @@map("users")
 }

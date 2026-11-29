@@ -2,13 +2,15 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw, Trash2, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 
+import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import { Details, StatStrip, Tabs, When } from "@/components/display";
+import { Modal } from "@/components/modal";
 import { PaperPicker, usePaper } from "@/components/paper-picker";
 import {
   Badge,
   Button,
-  Card,
   EmptyState,
   ErrorNote,
   Input,
@@ -58,16 +60,48 @@ function toLocalInput(iso: string | null) {
 const fromLocalInput = (value: FormDataEntryValue | null) =>
   value ? new Date(String(value)).toISOString() : null;
 
+type Tab = "tests" | "blueprints" | "series";
+const STATUS_LABEL: Record<TestStatus, string> = {
+  DRAFT: "Draft",
+  SCHEDULED: "Scheduled",
+  LIVE: "Live",
+  CLOSED: "Closed",
+  RESULTS_PUBLISHED: "Results out",
+};
+const kindLabel = (kind: string) => kind.replace("_", " ").toLowerCase();
+const sumQuestions = (b: Blueprint) => b.config.sections.reduce((n, s) => n + s.questionCount, 0);
+const sumMarks = (b: Blueprint) =>
+  b.config.sections.reduce((n, s) => n + s.questionCount * s.marksPerQuestion, 0);
+
 export default function TestsPage() {
   const [paperId, setPaperId] = usePaper();
+  const [tab, setTab] = useState<Tab>("tests");
   const [openTest, setOpenTest] = useState("");
+  const blueprints = useQuery({
+    queryKey: ["blueprints", paperId],
+    queryFn: () => api<Blueprint[]>(`/papers/${paperId}/blueprints`),
+    enabled: Boolean(paperId),
+  });
+  const tests = useQuery({
+    queryKey: ["tests", paperId],
+    queryFn: () => api<TestRow[]>(`/papers/${paperId}/tests`),
+    enabled: Boolean(paperId),
+  });
+  const series = useQuery({
+    queryKey: ["series", paperId],
+    queryFn: () => api<TestSeries[]>(`/papers/${paperId}/test-series`),
+    enabled: Boolean(paperId),
+  });
+  const t = tests.data ?? [];
+  const count = (...statuses: TestStatus[]) => t.filter((x) => statuses.includes(x.status)).length;
+
   return (
     <>
       <PageHeader
         title="Mock tests"
         description="Blueprints follow the paper’s published syllabus. Assembly picks published questions to the blueprint’s difficulty mix, weighted by topic, and avoids questions used in this paper’s recent tests."
       />
-      <Card className="mb-6 p-4">
+      <div className="mb-5 max-w-xl">
         <PaperPicker
           value={paperId}
           onChange={(id) => {
@@ -75,13 +109,79 @@ export default function TestsPage() {
             setOpenTest("");
           }}
         />
-      </Card>
+      </div>
       {paperId ? (
-        <div className="space-y-8">
-          <Blueprints paperId={paperId} onAssembled={setOpenTest} />
-          <Tests paperId={paperId} openId={openTest} onOpen={setOpenTest} />
-          <Series paperId={paperId} />
-        </div>
+        <>
+          <StatStrip
+            items={[
+              {
+                label: "Drafts",
+                value: count("DRAFT"),
+                hint: "schedule to open them",
+                tone: count("DRAFT") ? "warn" : undefined,
+                onClick: () => setTab("tests"),
+              },
+              {
+                label: "Scheduled or live",
+                value: count("SCHEDULED", "LIVE"),
+                hint: "students can see these",
+                tone: "good",
+                onClick: () => setTab("tests"),
+              },
+              {
+                label: "Closed",
+                value: count("CLOSED", "RESULTS_PUBLISHED"),
+                hint: "finished tests",
+                onClick: () => setTab("tests"),
+              },
+              {
+                label: "Blueprints",
+                value: blueprints.data?.length ?? 0,
+                hint: "recipes for new tests",
+                tone: blueprints.data?.length === 0 ? "bad" : undefined,
+                onClick: () => setTab("blueprints"),
+              },
+              {
+                label: "Series",
+                value: series.data?.length ?? 0,
+                hint: "groups of tests",
+                onClick: () => setTab("series"),
+              },
+            ]}
+          />
+          <Tabs<Tab>
+            label="Mock tests"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { id: "tests", label: "Tests", count: t.length },
+              { id: "blueprints", label: "Blueprints", count: blueprints.data?.length ?? 0 },
+              { id: "series", label: "Series", count: series.data?.length ?? 0 },
+            ]}
+          />
+          {tab === "tests" ? (
+            <Tests query={tests} onOpen={setOpenTest} onNoBlueprint={() => setTab("blueprints")} />
+          ) : null}
+          {tab === "blueprints" ? (
+            <Blueprints
+              paperId={paperId}
+              query={blueprints}
+              onAssembled={(id) => {
+                setTab("tests");
+                setOpenTest(id);
+              }}
+            />
+          ) : null}
+          {tab === "series" ? <Series paperId={paperId} query={series} /> : null}
+          {openTest ? (
+            <TestPanel
+              key={openTest}
+              id={openTest}
+              paperId={paperId}
+              onClose={() => setOpenTest("")}
+            />
+          ) : null}
+        </>
       ) : (
         <EmptyState title="Choose a paper">
           Blueprints, tests and series are kept per paper.
@@ -93,19 +193,22 @@ export default function TestsPage() {
 
 // ---- Blueprints ---------------------------------------------------------------------------------
 
+const bpCol = columnHelper<Blueprint>();
+
 function Blueprints({
   paperId,
+  query,
   onAssembled,
 }: {
   paperId: string;
+  query: ReturnType<typeof useQuery<Blueprint[]>>;
   onAssembled: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const blueprints = useQuery({
-    queryKey: ["blueprints", paperId],
-    queryFn: () => api<Blueprint[]>(`/papers/${paperId}/blueprints`),
-  });
   const [draft, setDraft] = useState<BlueprintConfig | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const rows = useMemo(() => query.data ?? [], [query.data]);
+  const selected = rows.find((b) => b.id === openId) ?? null;
   const suggest = useMutation({
     mutationFn: () => api<BlueprintConfig>(`/papers/${paperId}/blueprint-suggestion`),
     onSuccess: setDraft,
@@ -118,88 +221,157 @@ function Blueprints({
       await queryClient.invalidateQueries({ queryKey: ["blueprints", paperId] });
     },
   });
-  const [assembling, setAssembling] = useState("");
+
+  const columns = useMemo<DataTableColumn<Blueprint>[]>(
+    () => [
+      bpCol.accessor("name", {
+        header: "Blueprint",
+        meta: { alwaysVisible: true },
+        cell: ({ getValue }) => <span className="font-semibold">{getValue()}</span>,
+      }),
+      bpCol.accessor(sumQuestions, {
+        id: "questions",
+        header: "Questions",
+        meta: { align: "end" },
+      }),
+      bpCol.accessor(sumMarks, { id: "marks", header: "Marks", meta: { align: "end" } }),
+      bpCol.accessor((b) => b.config.durationMinutes, {
+        id: "duration",
+        header: "Minutes",
+        meta: { align: "end" },
+      }),
+      bpCol.accessor(
+        (b) =>
+          `${b.config.difficultyMix.EASY}/${b.config.difficultyMix.MEDIUM}/${b.config.difficultyMix.HARD}`,
+        { id: "mix", header: "Easy/medium/hard %" },
+      ),
+      bpCol.accessor((b) => (b.syllabus.status === "PUBLISHED" ? "Current" : "Older"), {
+        id: "syllabus",
+        header: "Syllabus",
+        meta: { filter: "select" },
+        cell: ({ row }) => (
+          <Badge tone={row.original.syllabus.status === "PUBLISHED" ? "good" : "warn"}>
+            v{row.original.syllabus.version}
+            {row.original.syllabus.status === "PUBLISHED" ? "" : " · not current"}
+          </Badge>
+        ),
+      }),
+      bpCol.accessor((b) => b._count.tests, {
+        id: "tests",
+        header: "Tests made",
+        meta: { align: "end" },
+      }),
+      bpCol.accessor("createdAt", {
+        header: "Created",
+        sortFn: "datetime",
+        cell: ({ getValue }) => <When value={getValue()} />,
+      }),
+    ],
+    [],
+  );
 
   return (
-    <section>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Blueprints</h2>
-        {draft ? null : (
-          <Button onClick={() => suggest.mutate()} disabled={suggest.isPending}>
+    <>
+      <ErrorNote error={suggest.error} />
+      <DataTable
+        tableId="blueprints"
+        columns={columns}
+        data={rows}
+        getRowId={(b) => b.id}
+        onRowClick={(b) => setOpenId(b.id)}
+        rowLabel={(b) => b.name}
+        searchPlaceholder="Search blueprints"
+        isLoading={query.isLoading}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        actions={
+          <Button variant="primary" onClick={() => suggest.mutate()} disabled={suggest.isPending}>
             <Plus size={16} aria-hidden />
             New blueprint
           </Button>
-        )}
-      </div>
-      <ErrorNote error={blueprints.error ?? suggest.error} />
+        }
+        empty={{
+          title: "No blueprints yet",
+          description:
+            "A blueprint says how a mock is built: sections, marks and the difficulty mix. New ones start from the published syllabus.",
+        }}
+      />
       {draft ? (
-        <BlueprintForm
-          initial={draft}
-          pending={save.isPending}
-          error={save.error}
-          onCancel={() => setDraft(null)}
-          onSave={(body) => save.mutate(body)}
-        />
+        <Modal
+          size="xl"
+          title="New blueprint"
+          subtitle="Started from the published syllabus: adjust the sections, marks and mix."
+          onClose={() => setDraft(null)}
+        >
+          <BlueprintForm
+            initial={draft}
+            pending={save.isPending}
+            error={save.error}
+            onCancel={() => setDraft(null)}
+            onSave={(body) => save.mutate(body)}
+          />
+        </Modal>
       ) : null}
-      {blueprints.data?.length === 0 && !draft ? (
-        <EmptyState title="No blueprints yet">
-          A blueprint says how a mock is built: sections, marks and the difficulty mix. New ones
-          start from the published syllabus.
-        </EmptyState>
+      {selected ? (
+        <Modal
+          size="xl"
+          title={selected.name}
+          subtitle={`${plural(sumQuestions(selected), "question")} · ${plural(sumMarks(selected), "mark")} · ${selected.config.durationMinutes} min`}
+          badges={
+            <Badge tone={selected.syllabus.status === "PUBLISHED" ? "good" : "warn"}>
+              syllabus v{selected.syllabus.version}
+            </Badge>
+          }
+          onClose={() => setOpenId(null)}
+        >
+          <Details
+            columns={4}
+            items={[
+              { label: "Easy", value: `${selected.config.difficultyMix.EASY}%` },
+              { label: "Medium", value: `${selected.config.difficultyMix.MEDIUM}%` },
+              { label: "Hard", value: `${selected.config.difficultyMix.HARD}%` },
+              {
+                label: "Don't reuse from the last",
+                value: `${selected.config.avoidRecentDays} days`,
+              },
+            ]}
+          />
+          <table className="mt-4 w-full text-sm">
+            <thead className="text-left text-xs tracking-wide text-text-muted uppercase">
+              <tr>
+                <th className="py-1.5 pr-3">Section</th>
+                <th className="py-1.5 pr-3 text-right">Questions</th>
+                <th className="py-1.5 pr-3 text-right">Marks each</th>
+                <th className="py-1.5 text-right">Negative</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selected.config.sections.map((section) => (
+                <tr key={section.subjectId} className="border-t border-border">
+                  <td className="py-1.5 pr-3">{section.titleEn}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{section.questionCount}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">
+                    {section.marksPerQuestion}
+                  </td>
+                  <td className="py-1.5 text-right tabular-nums">
+                    {section.negativeMark ? `−${section.negativeMark}` : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h3 className="mt-6 font-semibold">Assemble a test</h3>
+          <Assemble
+            blueprint={selected}
+            paperId={paperId}
+            onDone={(testId) => {
+              setOpenId(null);
+              onAssembled(testId);
+            }}
+          />
+        </Modal>
       ) : null}
-      <div className="space-y-3">
-        {blueprints.data?.map((blueprint) => {
-          const questions = blueprint.config.sections.reduce((n, s) => n + s.questionCount, 0);
-          const marks = blueprint.config.sections.reduce(
-            (n, s) => n + s.questionCount * s.marksPerQuestion,
-            0,
-          );
-          const mix = blueprint.config.difficultyMix;
-          return (
-            <Card key={blueprint.id} className="p-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">{blueprint.name}</p>
-                  <p className="text-sm text-text-muted">
-                    {plural(questions, "question")} · {plural(marks, "mark")} ·{" "}
-                    {blueprint.config.durationMinutes} min · mix {mix.EASY}/{mix.MEDIUM}/{mix.HARD}{" "}
-                    · syllabus v{blueprint.syllabus.version}
-                    {blueprint.syllabus.status === "PUBLISHED" ? "" : " (not current)"} ·{" "}
-                    {blueprint._count.tests} tests
-                  </p>
-                </div>
-                <Button
-                  variant={assembling === blueprint.id ? "ghost" : "primary"}
-                  onClick={() => setAssembling(assembling === blueprint.id ? "" : blueprint.id)}
-                >
-                  {assembling === blueprint.id ? "Cancel" : "Assemble a test"}
-                </Button>
-              </div>
-              <ul className="mt-2 flex flex-wrap gap-2">
-                {blueprint.config.sections.map((section) => (
-                  <li key={section.subjectId}>
-                    <Badge>
-                      {section.titleEn}: {section.questionCount} × {section.marksPerQuestion}
-                      {section.negativeMark ? ` (−${section.negativeMark})` : ""}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-              {assembling === blueprint.id ? (
-                <Assemble
-                  blueprint={blueprint}
-                  paperId={paperId}
-                  onDone={(testId) => {
-                    setAssembling("");
-                    onAssembled(testId);
-                  }}
-                />
-              ) : null}
-            </Card>
-          );
-        })}
-      </div>
-    </section>
+    </>
   );
 }
 
@@ -226,7 +398,7 @@ function BlueprintForm({
     });
 
   return (
-    <Card className="mb-4 space-y-4 p-4">
+    <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]">
         <label>
           <Label>Name</Label>
@@ -363,7 +535,7 @@ function BlueprintForm({
           Cancel
         </Button>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -412,7 +584,7 @@ function Assemble({
   }
   const missing = shortfalls(assemble.error);
   return (
-    <form onSubmit={submit} className="mt-4 space-y-3 border-t border-border pt-4">
+    <form onSubmit={submit} className="mt-2 space-y-3">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="lg:col-span-2">
           <Label>Title</Label>
@@ -472,77 +644,101 @@ function Assemble({
 
 // ---- Tests --------------------------------------------------------------------------------------
 
+const testCol = columnHelper<TestRow>();
+
 function Tests({
-  paperId,
-  openId,
+  query,
   onOpen,
+  onNoBlueprint,
 }: {
-  paperId: string;
-  openId: string;
+  query: ReturnType<typeof useQuery<TestRow[]>>;
   onOpen: (id: string) => void;
+  onNoBlueprint: () => void;
 }) {
-  const tests = useQuery({
-    queryKey: ["tests", paperId],
-    queryFn: () => api<TestRow[]>(`/papers/${paperId}/tests`),
-  });
+  const rows = useMemo(() => query.data ?? [], [query.data]);
+  const columns = useMemo<DataTableColumn<TestRow>[]>(
+    () => [
+      testCol.accessor("titleEn", {
+        header: "Test",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div>
+            <p className="font-semibold">{row.original.titleEn}</p>
+            {row.original.titleAs ? (
+              <p lang="as" className="font-assamese text-xs text-text-muted">
+                {row.original.titleAs}
+              </p>
+            ) : null}
+          </div>
+        ),
+      }),
+      testCol.accessor((x) => STATUS_LABEL[x.status], {
+        id: "status",
+        header: "Status",
+        meta: { filter: "select" },
+        cell: ({ row }) => (
+          <Badge tone={statusTone[row.original.status]}>
+            {STATUS_LABEL[row.original.status].toLowerCase()}
+          </Badge>
+        ),
+      }),
+      testCol.accessor((x) => kindLabel(x.kind), {
+        id: "kind",
+        header: "Kind",
+        meta: { filter: "select" },
+      }),
+      testCol.accessor((x) => x.series?.titleEn ?? "None", {
+        id: "series",
+        header: "Series",
+        meta: { filter: "select" },
+      }),
+      testCol.accessor((x) => (x.isFree ? "Free" : "Paid plans"), {
+        id: "access",
+        header: "Access",
+        meta: { filter: "select" },
+        cell: ({ row }) =>
+          row.original.isFree ? <Badge tone="good">free</Badge> : <Badge>plans</Badge>,
+      }),
+      testCol.accessor((x) => x.opensAt ?? "", {
+        id: "opens",
+        header: "Opens",
+        cell: ({ row }) => <span className="whitespace-nowrap">{when(row.original.opensAt)}</span>,
+      }),
+      testCol.accessor((x) => x._count.questions, {
+        id: "questions",
+        header: "Questions",
+        meta: { align: "end" },
+      }),
+      testCol.accessor("totalMarks", { header: "Marks", meta: { align: "end" } }),
+    ],
+    [],
+  );
   return (
-    <section>
-      <h2 className="mb-3 text-lg font-semibold">Tests</h2>
-      <ErrorNote error={tests.error} />
-      {tests.data?.length === 0 ? (
-        <EmptyState title="No tests yet">Assemble one from a blueprint above.</EmptyState>
-      ) : null}
-      {tests.data?.length ? (
-        <Card className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-border text-left text-xs tracking-wide text-text-muted uppercase">
-              <tr>
-                <th className="px-4 py-2.5">Test</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5">Opens</th>
-                <th className="px-4 py-2.5 text-right">Questions</th>
-                <th className="px-4 py-2.5 text-right">Marks</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tests.data.map((test) => (
-                <tr
-                  key={test.id}
-                  className={`border-b border-border last:border-0 ${test.id === openId ? "bg-surface-muted" : ""}`}
-                >
-                  <td className="px-4 py-2.5">
-                    <button
-                      type="button"
-                      className="text-left font-medium hover:underline"
-                      onClick={() => onOpen(test.id === openId ? "" : test.id)}
-                      aria-expanded={test.id === openId}
-                    >
-                      {test.titleEn}
-                    </button>
-                    <span className="block text-xs text-text-muted">
-                      {test.kind.replace("_", " ").toLowerCase()}
-                      {test.series ? ` · ${test.series.titleEn}` : ""}
-                      {test.isFree ? " · free" : ""}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <Badge tone={statusTone[test.status]}>
-                      {test.status.replace("_", " ").toLowerCase()}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-2.5 text-text-muted">{when(test.opensAt)}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{test._count.questions}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{test.totalMarks}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      ) : null}
-      {openId ? (
-        <TestPanel key={openId} id={openId} paperId={paperId} onClose={() => onOpen("")} />
-      ) : null}
-    </section>
+    <DataTable
+      tableId="mock-tests"
+      columns={columns}
+      data={rows}
+      getRowId={(x) => x.id}
+      onRowClick={(x) => onOpen(x.id)}
+      rowLabel={(x) => x.titleEn}
+      initialSorting={[{ id: "opens", desc: true }]}
+      searchPlaceholder="Search tests"
+      isLoading={query.isLoading}
+      error={query.error}
+      onRetry={() => void query.refetch()}
+      exportName="mock-tests"
+      empty={{
+        title: "No tests yet",
+        description: (
+          <>
+            Tests are assembled from a blueprint.{" "}
+            <button type="button" className="text-accent hover:underline" onClick={onNoBlueprint}>
+              Go to blueprints
+            </button>
+          </>
+        ),
+      }}
+    />
   );
 }
 
@@ -571,7 +767,16 @@ function TestPanel({ id, paperId, onClose }: { id: string; paperId: string; onCl
     },
   });
 
-  if (!test.data) return <ErrorNote error={test.error} />;
+  if (!test.data)
+    return (
+      <Modal title="Test" onClose={onClose}>
+        {test.error ? (
+          <ErrorNote error={test.error} />
+        ) : (
+          <p className="py-6 text-center text-sm text-text-muted">Loading…</p>
+        )}
+      </Modal>
+    );
   const data = test.data;
   const draft = data.status === "DRAFT";
   const editable = draft || data.status === "SCHEDULED";
@@ -592,16 +797,16 @@ function TestPanel({ id, paperId, onClose }: { id: string; paperId: string; onCl
   }
 
   return (
-    <Card className="mt-4 p-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-lg font-semibold">{data.titleEn}</h3>
-          <p className="text-sm text-text-muted">
-            {plural(data.questions.length, "question")} · {plural(data.totalMarks, "mark")} ·{" "}
-            {data.durationMinutes} min
-          </p>
-        </div>
-        {draft ? (
+    <Modal
+      size="xl"
+      title={data.titleEn}
+      subtitle={`${plural(data.questions.length, "question")} · ${plural(data.totalMarks, "mark")} · ${data.durationMinutes} min · ${kindLabel(data.kind)}${data.isFree ? " · free" : ""}`}
+      badges={
+        <Badge tone={statusTone[data.status]}>{STATUS_LABEL[data.status].toLowerCase()}</Badge>
+      }
+      onClose={onClose}
+      footer={
+        draft ? (
           <Button
             variant="danger"
             onClick={() => {
@@ -611,15 +816,22 @@ function TestPanel({ id, paperId, onClose }: { id: string; paperId: string; onCl
             <Trash2 size={16} aria-hidden />
             Delete draft
           </Button>
-        ) : null}
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-      </div>
+        ) : undefined
+      }
+    >
+      {!editable ? (
+        <Details
+          items={[
+            { label: "Opened", value: when(data.opensAt) },
+            { label: "Closed", value: when(data.closesAt) },
+            { label: "Results", value: when(data.resultsAt) },
+          ]}
+        />
+      ) : null}
       <ErrorNote error={remove.error} />
 
       {editable ? (
-        <form onSubmit={schedule} className="mt-4 rounded-lg border border-border p-3">
+        <form onSubmit={schedule} className="rounded-lg border border-border p-3">
           <p className="mb-2 text-sm font-semibold">
             Window <span className="font-normal text-text-muted">(your local time)</span>
           </p>
@@ -717,73 +929,131 @@ function TestPanel({ id, paperId, onClose }: { id: string; paperId: string; onCl
           </ol>
         </div>
       ))}
-    </Card>
+    </Modal>
   );
 }
 
 // ---- Series -------------------------------------------------------------------------------------
 
-function Series({ paperId }: { paperId: string }) {
+const seriesCol = columnHelper<TestSeries>();
+
+function Series({
+  paperId,
+  query,
+}: {
+  paperId: string;
+  query: ReturnType<typeof useQuery<TestSeries[]>>;
+}) {
   const queryClient = useQueryClient();
-  const series = useQuery({
-    queryKey: ["series", paperId],
-    queryFn: () => api<TestSeries[]>(`/papers/${paperId}/test-series`),
-  });
+  const [adding, setAdding] = useState(false);
+  const rows = useMemo(() => query.data ?? [], [query.data]);
   const create = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api("/test-series", { method: "POST", body: { examPaperId: paperId, ...body } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["series", paperId] }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["series", paperId] });
+      setAdding(false);
+    },
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const titleEn = String(form.get("titleEn")).trim();
-    create.mutate(
-      {
-        titleEn,
-        titleAs: String(form.get("titleAs")).trim() || null,
-        slug: titleEn
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, ""),
-      },
-      { onSuccess: () => (event.target as HTMLFormElement).reset() },
-    );
+    create.mutate({
+      titleEn,
+      titleAs: String(form.get("titleAs")).trim() || null,
+      slug: titleEn
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, ""),
+    });
   }
+  const columns = useMemo<DataTableColumn<TestSeries>[]>(
+    () => [
+      seriesCol.accessor("titleEn", {
+        header: "Series",
+        meta: { alwaysVisible: true },
+        cell: ({ row }) => (
+          <div>
+            <p className="font-semibold">{row.original.titleEn}</p>
+            {row.original.titleAs ? (
+              <p lang="as" className="font-assamese text-xs text-text-muted">
+                {row.original.titleAs}
+              </p>
+            ) : null}
+          </div>
+        ),
+      }),
+      seriesCol.accessor("slug", { header: "Link name" }),
+      seriesCol.accessor((x) => x.status.toLowerCase(), {
+        id: "status",
+        header: "Status",
+        meta: { filter: "select" },
+        cell: ({ getValue }) => <Badge>{getValue()}</Badge>,
+      }),
+      seriesCol.accessor((x) => x._count.tests, {
+        id: "tests",
+        header: "Tests",
+        meta: { align: "end" },
+      }),
+    ],
+    [],
+  );
   return (
-    <section>
-      <h2 className="mb-3 text-lg font-semibold">Test series</h2>
-      <Card className="p-4">
-        {series.data?.length ? (
-          <ul className="mb-4 flex flex-wrap gap-2">
-            {series.data.map((s) => (
-              <li key={s.id}>
-                <Badge>
-                  {s.titleEn} · {s._count.tests} tests
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mb-3 text-sm text-text-muted">
-            Group tests into a series, e.g. “ADRE Grade III 2026 — 20 full mocks”.
-          </p>
-        )}
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-          <label className="min-w-56 flex-1">
-            <Label>Title</Label>
-            <Input name="titleEn" required minLength={2} />
-          </label>
-          <label className="min-w-56 flex-1">
-            <Label hint="optional">Assamese title</Label>
-            <Input name="titleAs" lang="as" className="font-assamese" />
-          </label>
-          <Button type="submit" disabled={create.isPending}>
+    <>
+      <DataTable
+        tableId="test-series"
+        columns={columns}
+        data={rows}
+        getRowId={(x) => x.id}
+        searchPlaceholder="Search series"
+        isLoading={query.isLoading}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        actions={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            <Plus size={16} aria-hidden />
             Add series
           </Button>
-        </form>
-        <ErrorNote error={series.error ?? create.error} />
-      </Card>
-    </section>
+        }
+        empty={{
+          title: "No series yet",
+          description: "Group tests into a series, e.g. “ADRE Grade III 2026 — 20 full mocks”.",
+        }}
+      />
+      {adding ? (
+        <Modal
+          size="md"
+          title="Add a test series"
+          subtitle="Tests join a series when you assemble them."
+          onClose={() => setAdding(false)}
+          footer={
+            <>
+              <ErrorNote error={create.error} />
+              <Button onClick={() => setAdding(false)}>Cancel</Button>
+              <Button type="submit" form="add-series" variant="primary" disabled={create.isPending}>
+                Add series
+              </Button>
+            </>
+          }
+        >
+          <form id="add-series" onSubmit={submit} className="grid gap-3">
+            <label>
+              <Label>Title</Label>
+              <Input
+                name="titleEn"
+                required
+                minLength={2}
+                placeholder="ADRE Grade III 2026 — 20 full mocks"
+              />
+            </label>
+            <label>
+              <Label hint="optional">Assamese title</Label>
+              <Input name="titleAs" lang="as" className="font-assamese" />
+            </label>
+          </form>
+        </Modal>
+      ) : null}
+    </>
   );
 }

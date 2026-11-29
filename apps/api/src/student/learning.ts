@@ -111,7 +111,7 @@ export interface Streak {
   lastActive: string | null;
 }
 
-/** A day counts once the student answers anything. Freezes cover missed days, one each. */
+/** A day counts once the student answers anything or logs any exercise. Freezes cover missed days, one each. */
 export function nextStreak(streak: Streak, today: string): Streak {
   if (streak.lastActive === today) return streak;
   if (streak.lastActive && daysBetween(streak.lastActive, today) < 0) return streak; // clock skew
