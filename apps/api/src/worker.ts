@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+
 import { createDatabase } from "@examprep/db";
 import { Queue, Worker } from "bullmq";
 import { Redis as IORedis } from "ioredis";
@@ -101,6 +103,16 @@ const eventsWorker = new Worker(
   async (job) => handleEvent(deps, job.name, (job.data.payload ?? {}) as Record<string, unknown>),
   { connection, concurrency: 4 },
 );
+// Heartbeat for the container health check: the outbox relay runs every 5 s and touches the
+// database and Redis, so a fresh file means the whole loop works. No HTTP server needed.
+const HEARTBEAT_FILE = "/tmp/worker-heartbeat";
+maintenanceWorker.on("completed", (job) => {
+  if (job.name === "outbox:relay") {
+    writeFile(HEARTBEAT_FILE, String(Date.now())).catch((error: unknown) =>
+      logger.warn({ err: error }, "could not write the heartbeat file"),
+    );
+  }
+});
 for (const w of [maintenanceWorker, eventsWorker]) {
   w.on("failed", (job, error) =>
     logger.error({ err: error, job: job?.name, queue: w.name }, "job failed"),

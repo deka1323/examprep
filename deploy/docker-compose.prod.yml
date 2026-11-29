@@ -193,6 +193,20 @@ services:
       - /tmp
     <<: *hardening
     stop_grace_period: 60s
+    # The image's own check calls the API's HTTP port, which the worker doesn't have. Healthy
+    # means the outbox relay (every 5 s) wrote its heartbeat within the last minute.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const t=Number(require('fs').readFileSync('/tmp/worker-heartbeat','utf8'));process.exit(Date.now()-t<60000?0:1)",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
     depends_on:
       pgbouncer:
         condition: service_healthy
