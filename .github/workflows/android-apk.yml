@@ -1,0 +1,114 @@
+# Builds an installable Android APK for testing outside the Play Store (sideloading), pointed at
+# the qa API by default. Run it from Actions → "Android APK" → Run workflow, or push a tag such as
+# android-v0.1.0. The APK is attached to a pre-release named android-preview-<run number> and kept
+# as a workflow artifact.
+#
+# Signing: with the ANDROID_PREVIEW_KEYSTORE secrets set, every build is signed with the same
+# preview key, so a new APK installs over the old one and keeps the student's data. Without them
+# the APK is signed with a throwaway debug key (uninstall before installing the next one).
+# The Play Store release (AAB, upload key, Play App Signing) is a separate, later workflow.
+name: Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: API the app talks to
+        default: https://qa-api.189-72-185-45.sslip.io
+        required: true
+  push:
+    tags: ["android-v*"]
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.QA_API_URL }}
+      NODE_ENV: production
+      CI: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Version code from the run number (newer APKs install over older ones)
+        working-directory: apps/mobile
+        run: |
+          jq --argjson code "$GITHUB_RUN_NUMBER" '.expo.android.versionCode = $code' app.json > app.tmp.json
+          mv app.tmp.json app.json
+          echo "versionCode $GITHUB_RUN_NUMBER, API $EXPO_PUBLIC_API_URL"
+
+      - name: Generate the native Android project
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install --clean
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build the release APK
+        working-directory: apps/mobile/android
+        # Phones in use are ARM; leaving out x86 builds halves the time and the APK size.
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Sign with the preview key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_PREVIEW_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PREVIEW_KEYSTORE_PASSWORD }}
+        run: |
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          OUT="$RUNNER_TEMP/examprep-${GITHUB_RUN_NUMBER}.apk"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/preview.p12"
+            "$BUILD_TOOLS/apksigner" sign --ks "$RUNNER_TEMP/preview.p12" --ks-type PKCS12 \
+              --ks-key-alias examprep --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+              --out "$OUT" "$APK"
+            rm -f "$RUNNER_TEMP/preview.p12"
+          else
+            echo "::warning::No preview key set: the APK keeps the debug signature."
+            cp "$APK" "$OUT"
+          fi
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -3
+          echo "APK=$OUT" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: examprep-apk-${{ github.run_number }}
+          path: ${{ env.APK }}
+          retention-days: 30
+
+      - name: Pre-release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-preview-${GITHUB_RUN_NUMBER}" "$APK" \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Android preview ${GITHUB_RUN_NUMBER}" \
+            --notes "Sideload build from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. API: ${EXPO_PUBLIC_API_URL}. Install: download the APK on the phone, allow installing from this source, open it."

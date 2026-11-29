@@ -67,6 +67,17 @@ pnpm --filter @examprep/mobile typecheck
 pnpm --filter @examprep/mobile doctor          # expo-doctor
 ```
 
+## Installing on a phone (APK, outside the Play Store)
+
+The **Android APK** workflow (`.github/workflows/android-apk.yml`) builds a release APK on GitHub's runners (no Android Studio needed), pointed at the qa API (`https://qa-api.189-72-185-45.sslip.io`) unless another URL is given.
+
+1. **Build:** GitHub → Actions → _Android APK_ → Run workflow (or push a tag: `git tag android-v0.1.1 && git push origin android-v0.1.1`). It takes about 20–30 minutes.
+2. **Download:** the APK is attached to the pre-release _Android preview N_ (Releases) and kept as a workflow artifact for 30 days.
+3. **Install:** open the APK on the phone, allow "Install unknown apps" for the browser or file manager when Android asks, then install. Share the file over WhatsApp or Drive with testers in the same way.
+4. **Updates:** each build has a higher version code. With the preview key set up once (`bash apps/mobile/scripts/preview-key.sh`, which saves the key in `~/.examprep-keys` and sets two repository secrets), a new APK installs over the old one and keeps the data. Without it, uninstall the old APK first.
+
+In a sideloaded APK, Play purchases don't work (Play Billing needs an install from a Play testing track); everything else does, including GPS tracking with the screen off once location is allowed "all the time".
+
 On a phone: a development build (`npx eas-cli build --profile development --platform android`, needs an Expo account) or Android Studio's emulator with `pnpm --filter @examprep/mobile android`. Set `EXPO_PUBLIC_API_URL` per build profile.
 
 ## Not yet
