@@ -3,8 +3,9 @@
 import type { QuestionDraftPayload } from "@examprep/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed, Pencil, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { BulkConfirm, describeBulkResult, SelectionBar, Toast } from "@/components/bulk-review";
 import { StatStrip } from "@/components/display";
 import { DraftEditor } from "@/components/question-editor";
 import { QuestionPreview } from "@/components/question-preview";
@@ -20,7 +21,7 @@ import {
   cx,
 } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { CheckResult, Draft, DraftStatus } from "@/lib/types";
+import type { BulkReviewResult, CheckResult, Draft, DraftStatus } from "@/lib/types";
 
 const CHECK_LABELS: Record<string, string> = {
   contract: "Format",
@@ -32,6 +33,16 @@ const CHECK_LABELS: Record<string, string> = {
   key: "Official answer key",
 };
 
+const STATUS_LABELS: Partial<Record<DraftStatus, string>> = {
+  NEEDS_REVIEW: "Needs review",
+  REJECTED_AUTO: "Auto-rejected",
+};
+
+type BulkAction = "approve" | "reject";
+type BulkRequest = { action: BulkAction; reason?: string } & (
+  { ids: string[] } | { filter: { status: DraftStatus } }
+);
+
 export default function ReviewPage() {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<DraftStatus>("NEEDS_REVIEW");
@@ -40,6 +51,11 @@ export default function ReviewPage() {
   const [rejecting, setRejecting] = useState(false);
   // While editing, the phone preview follows the editor.
   const [edited, setEdited] = useState<QuestionDraftPayload | null>(null);
+  // Bulk review: ticked drafts, the confirmation being asked, and the last result.
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [confirm, setConfirm] = useState<{ action: BulkAction; all: boolean } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const clearToast = useCallback(() => setToast(null), []);
 
   const queue = useQuery({
     queryKey: ["drafts", status],
@@ -89,13 +105,44 @@ export default function ReviewPage() {
     onSuccess: afterDecision,
   });
 
+  const bulk = useMutation({
+    mutationFn: (request: BulkRequest) =>
+      api<BulkReviewResult>("/drafts/bulk", { method: "POST", body: request }),
+    onSuccess: (result) => {
+      setToast(describeBulkResult(result));
+      setChecked(new Set());
+      setConfirm(null);
+      setEditing(false);
+      setEdited(null);
+      setRejecting(false);
+      void queryClient.invalidateQueries({ queryKey: ["drafts"] });
+      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+    },
+  });
+  const bulkPending = bulk.isPending ? (bulk.variables?.action ?? null) : null;
+  const total = queue.data?.total ?? 0;
+  const allVisibleChecked = items.length > 0 && items.every((item) => checked.has(item.id));
+  const toggle = (id: string) =>
+    setChecked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const runBulk = (action: BulkAction, all: boolean, reason?: string) =>
+    bulk.mutate(
+      all
+        ? { action, reason, filter: { status } }
+        : { action, reason, ids: items.filter((item) => checked.has(item.id)).map((d) => d.id) },
+    );
+
   // Shortcuts are off while the editor or the reject field is open. A ref (not state) so the
   // switch takes effect on the very next keystroke, before React re-renders: otherwise letters
   // typed straight after R could land as shortcuts ("a" would approve).
   const shortcutsOff = useRef(false);
   useEffect(() => {
-    shortcutsOff.current = editing || rejecting;
-  }, [editing, rejecting]);
+    shortcutsOff.current = editing || rejecting || confirm !== null;
+  }, [editing, rejecting, confirm]);
 
   const openReject = () => {
     shortcutsOff.current = true;
@@ -125,6 +172,7 @@ export default function ReviewPage() {
       else if (key === "k") setSelectedId(items[Math.max(index - 1, 0)]?.id ?? null);
       else if (key === "a" && !approve.isPending) approve.mutate(undefined);
       else if (key === "e") openEditor();
+      else if (key === "x") toggle(draft.id);
       else if (key === "r") openReject();
       else return;
       event.preventDefault();
@@ -141,7 +189,7 @@ export default function ReviewPage() {
         actions={
           <span className="hidden items-center gap-1.5 text-xs text-text-muted lg:flex">
             <Kbd>J</Kbd>/<Kbd>K</Kbd> move · <Kbd>A</Kbd> approve · <Kbd>E</Kbd> edit · <Kbd>R</Kbd>{" "}
-            reject
+            reject · <Kbd>X</Kbd> select
           </span>
         }
       />
@@ -157,6 +205,7 @@ export default function ReviewPage() {
             onClick: () => {
               setStatus("NEEDS_REVIEW");
               setSelectedId(null);
+              setChecked(new Set());
             },
           },
           {
@@ -167,6 +216,7 @@ export default function ReviewPage() {
             onClick: () => {
               setStatus("REJECTED_AUTO");
               setSelectedId(null);
+              setChecked(new Set());
             },
           },
           {
@@ -205,16 +255,57 @@ export default function ReviewPage() {
       {draft ? (
         <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_minmax(0,380px)]">
           <Card className="max-h-[75dvh] overflow-y-auto p-1.5 xl:sticky xl:top-6 xl:self-start">
+            <div className="sticky top-0 z-10 -mx-1.5 -mt-1.5 mb-1 flex items-center gap-2 border-b border-border bg-surface px-3 py-2 text-xs">
+              <SelectAll
+                checked={allVisibleChecked}
+                partial={!allVisibleChecked && items.some((item) => checked.has(item.id))}
+                disabled={bulk.isPending}
+                onChange={(on) =>
+                  setChecked(on ? new Set(items.map((item) => item.id)) : new Set())
+                }
+              />
+              <span className="flex-1 text-text-muted tabular-nums">
+                {checked.size ? `${checked.size} of ${items.length}` : `${items.length} shown`}
+              </span>
+              <button
+                type="button"
+                className="font-semibold text-correct hover:underline disabled:opacity-50"
+                disabled={bulk.isPending}
+                onClick={() => setConfirm({ action: "approve", all: true })}
+              >
+                Approve all
+              </button>
+              <span className="text-text-muted">·</span>
+              <button
+                type="button"
+                className="font-semibold text-wrong hover:underline disabled:opacity-50"
+                disabled={bulk.isPending}
+                onClick={() => setConfirm({ action: "reject", all: true })}
+              >
+                Reject all
+              </button>
+            </div>
             <ul>
               {items.map((item, itemIndex) => (
-                <li key={item.id}>
+                <li
+                  key={item.id}
+                  className={cx(
+                    "flex items-start rounded-lg",
+                    itemIndex === index ? "bg-surface-muted" : "hover:bg-surface-muted/60",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-3 ml-3 shrink-0"
+                    aria-label={`Select: ${item.payload.translations.en.stem.slice(0, 60)}`}
+                    checked={checked.has(item.id)}
+                    disabled={bulk.isPending}
+                    onChange={() => toggle(item.id)}
+                  />
                   <button
                     type="button"
                     onClick={() => setSelectedId(item.id)}
-                    className={cx(
-                      "w-full rounded-lg px-3 py-2.5 text-left",
-                      itemIndex === index ? "bg-surface-muted" : "hover:bg-surface-muted/60",
-                    )}
+                    className="min-w-0 flex-1 px-2.5 py-2.5 text-left"
                   >
                     <span className="mb-1 flex items-center gap-2">
                       <ConfidenceBadge value={item.confidence} />
@@ -310,7 +401,70 @@ export default function ReviewPage() {
           </div>
         </div>
       ) : null}
+
+      {checked.size > 0 && !confirm ? (
+        <SelectionBar
+          count={checked.size}
+          pending={bulkPending}
+          onApprove={() => runBulk("approve", false)}
+          onReject={() => setConfirm({ action: "reject", all: false })}
+          onClear={() => setChecked(new Set())}
+        />
+      ) : null}
+      {!confirm && bulk.error ? (
+        <div className="fixed inset-x-0 bottom-20 z-40 mx-auto w-fit max-w-md">
+          <ErrorNote error={bulk.error} />
+        </div>
+      ) : null}
+      {confirm ? (
+        <BulkConfirm
+          action={confirm.action}
+          count={confirm.all ? total : checked.size}
+          subtitle={
+            confirm.all
+              ? `Every draft in ${STATUS_LABELS[status] ?? status}` +
+                (total > items.length ? `, not just the ${items.length} on screen.` : ".")
+              : undefined
+          }
+          pending={bulk.isPending}
+          error={bulk.error}
+          onConfirm={(reason) => runBulk(confirm.action, confirm.all, reason)}
+          onClose={() => {
+            bulk.reset();
+            setConfirm(null);
+          }}
+        />
+      ) : null}
+      {toast ? <Toast message={toast} onDone={clearToast} /> : null}
     </>
+  );
+}
+
+/** Ticks every draft on screen; shows a dash when only some are ticked. */
+function SelectAll({
+  checked,
+  partial,
+  disabled,
+  onChange,
+}: {
+  checked: boolean;
+  partial: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = partial;
+  }, [partial]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label="Select all drafts on screen"
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)}
+    />
   );
 }
 

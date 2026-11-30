@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Auth } from "../auth.ts";
 import type { Redis } from "../redis.ts";
 import { audit } from "./audit.ts";
+import { BULK_BATCH_SIZE, bulkReview } from "./bulk-review.ts";
 import { registerBilling } from "./billing.ts";
 import { registerCoupons } from "./coupons.ts";
 import { registerEngineBudget } from "./engine-budget.ts";
@@ -14,7 +15,7 @@ import type { AdminEnv } from "./context.ts";
 import { registerFacts } from "./facts.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
 import { registerPet } from "./pet.ts";
-import { promoteDraft, PromoteError } from "./promote.ts";
+import { promoteDraft, PromoteError, REVIEWABLE_STATUSES } from "./promote.ts";
 import { registerProposals } from "./proposals.ts";
 import { registerPyq } from "./pyq.ts";
 import { registerQuestions } from "./questions.ts";
@@ -532,6 +533,45 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
       });
     });
     return c.json({ ok: true });
+  });
+
+  // Bulk review: the same rules and side effects as the single actions, for a list of drafts
+  // (at most BULK_BATCH_SIZE, one transaction) or for every draft in a pending list (the server
+  // pages through it, one transaction per batch). Drafts no longer pending are skipped.
+  const bulkBody = z
+    .object({
+      action: z.enum(["approve", "reject"]),
+      ids: z.array(uuid).min(1).max(BULK_BATCH_SIZE).optional(),
+      filter: z
+        .object({ status: z.enum(REVIEWABLE_STATUSES) })
+        .strict()
+        .optional(),
+      reason: z.string().trim().min(3).max(500).optional(),
+    })
+    .strict()
+    .refine((body) => (body.ids === undefined) !== (body.filter === undefined), {
+      message: "send either ids or filter",
+    })
+    .refine((body) => body.action === "reject" || body.reason === undefined, {
+      message: "a reason goes with reject only",
+      path: ["reason"],
+    });
+
+  app.post("/drafts/bulk", async (c) => {
+    const body = await readBody(c, bulkBody);
+    if (!body.ok) return body.response;
+    try {
+      const result = await bulkReview(db, { ...body.data, reviewerId: c.get("staff").id });
+      return c.json(result);
+    } catch (error) {
+      // A draft published by someone else between our check and the insert.
+      if (isUniqueViolation(error))
+        return c.json(
+          { error: "CONFLICT", message: "another reviewer changed these drafts; try again" },
+          409,
+        );
+      throw error;
+    }
   });
 
   registerSources(app, { db });

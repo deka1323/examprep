@@ -582,3 +582,18 @@ export interface EngineJobs {
   } | null;
   jobs: EngineJob[];
 }
+
+/** What POST /drafts/bulk did: drafts left as they were are counted by reason. */
+export interface BulkReviewResult {
+  matched: number;
+  approved: number;
+  rejected: number;
+  skipped: number;
+  skippedBy: Partial<
+    Record<
+      "NOT_FOUND" | "NOT_REVIEWABLE" | "INVALID_PAYLOAD" | "UNKNOWN_TOPIC" | "DUPLICATE",
+      number
+    >
+  >;
+  failures: Array<{ id: string; code: string; message: string }>;
+}
