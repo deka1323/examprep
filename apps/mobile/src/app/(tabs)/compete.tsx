@@ -4,7 +4,19 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
-import { Button, Card, Chip, Loading, Message, Row, Screen, Text } from "@/components/ui.tsx";
+import {
+  Avatar,
+  Button,
+  Card,
+  Chip,
+  HeroCard,
+  IconBadge,
+  Loading,
+  Message,
+  Row,
+  Screen,
+  Text,
+} from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
 import { api, ApiError, Offline } from "@/lib/api.ts";
 import { usePrimaryPaper } from "@/lib/paper.ts";
@@ -26,7 +38,7 @@ const MEDAL = ["#C9A227", "#9AA3AE", "#B07A4A"];
 
 /** Live quizzes with friends, and leaderboards. */
 export default function CompeteScreen() {
-  const { c, space, radius } = useTheme();
+  const { c, space, radius, onHero } = useTheme();
   const { t, pick } = useT();
   const paperId = usePrimaryPaper();
   const [period, setPeriod] = useState<BoardPeriod>("WEEKLY");
@@ -87,26 +99,21 @@ export default function CompeteScreen() {
     <Row
       key={`${r.rank}-${r.userId}`}
       style={{
-        minHeight: 52,
+        minHeight: 56,
         paddingHorizontal: space[3],
-        borderRadius: radius.md,
-        backgroundColor: highlight ? c.surfaceMuted : "transparent",
+        gap: space[3],
+        borderRadius: radius.lg,
+        backgroundColor: highlight ? c.accentSoft : "transparent",
       }}
     >
-      <View style={{ width: 36, alignItems: "center" }}>
-        {r.rank <= 3 ? (
-          <Ionicons
-            name="medal"
-            size={22}
-            color={MEDAL[r.rank - 1]}
-            accessibilityLabel={String(r.rank)}
-          />
-        ) : (
-          <Text weight="semibold" color={c.textMuted}>
-            {String(r.rank)}
-          </Text>
-        )}
-      </View>
+      <Text
+        weight="bold"
+        color={highlight ? c.onAccentSoft : c.textMuted}
+        style={{ width: 28, textAlign: "center", fontVariant: ["tabular-nums"] }}
+      >
+        {String(r.rank)}
+      </Text>
+      <Avatar name={r.name} size={36} ring={r.rank <= 3 ? MEDAL[r.rank - 1] : undefined} />
       <View style={{ flex: 1 }}>
         <Text weight={highlight ? "bold" : "medium"} numberOfLines={1}>
           {r.name}
@@ -117,7 +124,50 @@ export default function CompeteScreen() {
           </Text>
         ) : null}
       </View>
-      <Text weight="semibold">{t("pointsShort", { n: r.points })}</Text>
+      <Text weight="bold" style={{ fontVariant: ["tabular-nums"] }}>
+        {t("pointsShort", { n: r.points })}
+      </Text>
+    </Row>
+  );
+
+  /** The top three on steps: second, first, third. */
+  const podium = (rows: BoardRow[]) => (
+    <Row style={{ alignItems: "flex-end", gap: space[2], paddingTop: space[4] }}>
+      {[rows[1], rows[0], rows[2]].map((r, i) => {
+        if (!r) return <View key={i} style={{ flex: 1 }} />;
+        const first = r.rank === 1;
+        const step = [64, 92, 48][i]!;
+        const medal = MEDAL[r.rank - 1]!;
+        return (
+          <View key={r.userId} style={{ flex: 1, alignItems: "center", gap: space[1] }}>
+            {first ? <Ionicons name="trophy" size={22} color={medal} /> : null}
+            <Avatar name={r.name} size={first ? 64 : 52} ring={medal} />
+            <Text variant="caption" weight="bold" numberOfLines={1} style={{ maxWidth: "100%" }}>
+              {r.name}
+            </Text>
+            <Text variant="caption" color={c.textMuted} style={{ fontVariant: ["tabular-nums"] }}>
+              {t("pointsShort", { n: r.points })}
+            </Text>
+            <View
+              style={{
+                alignSelf: "stretch",
+                height: step,
+                borderTopLeftRadius: radius.md,
+                borderTopRightRadius: radius.md,
+                backgroundColor: r.userId === myId ? c.accentSoft : c.surfaceMuted,
+                borderTopWidth: 4,
+                borderTopColor: medal,
+                alignItems: "center",
+                paddingTop: space[2],
+              }}
+            >
+              <Text variant="title" weight="bold">
+                {String(r.rank)}
+              </Text>
+            </View>
+          </View>
+        );
+      })}
     </Row>
   );
 
@@ -129,28 +179,42 @@ export default function CompeteScreen() {
       <Text variant="title" weight="bold" style={{ marginTop: space[2] }}>
         {t("competeTitle")}
       </Text>
-      <Card>
-        <Row>
-          <Ionicons name="flash" size={24} color={c.accent} />
+      <HeroCard style={{ gap: space[3] }}>
+        <Row style={{ gap: space[3] }}>
+          <View
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: radius.md,
+              backgroundColor: "rgba(255,255,255,0.18)",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Ionicons name="flash" size={24} color={onHero} />
+          </View>
           <View style={{ flex: 1 }}>
-            <Text variant="heading" weight="semibold">
+            <Text variant="heading" weight="bold">
               {t("liveTitle")}
             </Text>
-            <Text variant="caption" color={c.textMuted}>
+            <Text variant="caption" style={{ opacity: 0.85 }}>
               {t("liveBody")}
             </Text>
           </View>
         </Row>
-        <Button title={t("hostLive")} icon="people" onPress={() => router.push("/live-host")} />
-        <Button
-          title={t("joinLive")}
-          variant="secondary"
-          onPress={() => router.push("/live-join")}
-        />
-      </Card>
+        <View style={{ gap: space[2] }}>
+          <Button
+            title={t("hostLive")}
+            icon="people"
+            variant="inverse"
+            onPress={() => router.push("/live-host")}
+          />
+          <Button title={t("joinLive")} variant="glass" onPress={() => router.push("/live-join")} />
+        </View>
+      </HeroCard>
       <Card>
         <Row>
-          <Ionicons name="trophy-outline" size={24} color={c.accent} />
+          <IconBadge icon="trophy" tone="highlight" size={44} />
           <View style={{ flex: 1 }}>
             <Text variant="heading" weight="semibold">
               {t("challengeTitle")}
@@ -233,7 +297,7 @@ export default function CompeteScreen() {
 
       <Card>
         <Row>
-          <Ionicons name="people-outline" size={24} color={c.accent} />
+          <IconBadge icon="people" category="groups" size={44} />
           <View style={{ flex: 1 }}>
             <Text variant="heading" weight="semibold">
               {t("groupsTitle")}
@@ -352,6 +416,12 @@ export default function CompeteScreen() {
             <Text color={c.textMuted} style={{ padding: space[3] }}>
               {t("emptyBoard")}
             </Text>
+          ) : data.rows.length >= 3 ? (
+            <>
+              {podium(data.rows)}
+              <View style={{ height: space[2] }} />
+              {data.rows.slice(3).map((r) => row(r, r.userId === myId))}
+            </>
           ) : (
             data.rows.map((r) => row(r, r.userId === myId))
           )}

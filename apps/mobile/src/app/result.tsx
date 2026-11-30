@@ -6,7 +6,18 @@ import { Pressable, View } from "react-native";
 
 import { QuestionView, textsFor } from "@/components/question-view.tsx";
 import { ShareButton } from "@/components/share-card.tsx";
-import { Button, Card, ProgressBar, Row, Screen, Text } from "@/components/ui.tsx";
+import { Confetti, ScoreRing } from "@/components/celebrate.tsx";
+import {
+  Button,
+  Card,
+  Chip,
+  HeroCard,
+  ProgressBar,
+  Row,
+  Screen,
+  StatTile,
+  Text,
+} from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { plainText } from "@/lib/plain-text.ts";
 import { useResult } from "@/lib/result.ts";
@@ -14,7 +25,10 @@ import { useSettings } from "@/lib/settings.ts";
 import { startRevision } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
-/** Encouraging, never shaming: what went well first, then a clear next step. */
+/**
+ * Encouraging, never shaming: what went well first (a hero with the score ring, confetti only for
+ * a strong set), then a clear next step.
+ */
 export default function ResultScreen() {
   const { c, space } = useTheme();
   const { t } = useT();
@@ -44,60 +58,55 @@ export default function ResultScreen() {
     return a?.selected !== null && a?.selected !== undefined && a.selected !== q.correctOption;
   }).length;
   const skipped = reached - right - wrongCount;
+  const accuracy = (summary?.correct ?? right) / Math.max(1, reached);
+  const great = accuracy >= 0.8 && (summary?.correct ?? right) > 0;
 
   return (
     <Screen edges={["top", "bottom"]}>
-      <View style={{ alignItems: "center", gap: space[2], marginTop: space[6] }}>
-        <Ionicons name="ribbon-outline" size={44} color={c.accent} />
-        <Text variant="title" weight="bold">
-          {t("resultTitle")}
-        </Text>
-        <Text color={c.textMuted}>{session.title}</Text>
-      </View>
-
-      <Row style={{ alignItems: "stretch" }}>
-        {[
-          {
-            label: t("correct"),
-            value: summary?.correct ?? right,
-            color: c.correct,
-            icon: "checkmark-circle" as const,
-          },
-          {
-            label: t("wrong"),
-            value: summary?.wrong ?? wrongCount,
-            color: c.wrong,
-            icon: "close-circle" as const,
-          },
-          {
-            label: t("skipped"),
-            value: summary?.skipped ?? skipped,
-            color: c.textMuted,
-            icon: "remove-circle" as const,
-          },
-        ].map((item) => (
-          <Card key={item.label} style={{ flex: 1, alignItems: "center" }}>
-            <Ionicons name={item.icon} size={22} color={item.color} />
+      <HeroCard style={{ marginTop: space[4], paddingVertical: space[6] }}>
+        {great ? <Confetti height={260} /> : null}
+        <Row style={{ gap: space[5] }}>
+          <ScoreRing value={accuracy} label={t("accuracy")} />
+          <View style={{ flex: 1, gap: space[1] }}>
+            <Text variant="caption" weight="semibold" style={{ opacity: 0.85 }}>
+              {t("resultTitle")}
+            </Text>
             <Text variant="title" weight="bold">
-              {String(item.value)}
+              {t(great ? "resultGreat" : accuracy >= 0.5 ? "resultGood" : "resultKeepGoing")}
             </Text>
-            <Text variant="caption" color={c.textMuted}>
-              {item.label}
+            <Text variant="caption" numberOfLines={2} style={{ opacity: 0.85 }}>
+              {session.title}
             </Text>
-          </Card>
-        ))}
+          </View>
+        </Row>
+      </HeroCard>
+
+      <Row style={{ alignItems: "stretch", gap: space[3] }}>
+        <StatTile
+          value={summary?.correct ?? right}
+          label={t("correct")}
+          icon="checkmark-circle"
+          tone="good"
+        />
+        <StatTile
+          value={summary?.wrong ?? wrongCount}
+          label={t("wrong")}
+          icon="close-circle"
+          tone="bad"
+        />
+        <StatTile
+          value={summary?.skipped ?? skipped}
+          label={t("skipped")}
+          icon="remove-circle"
+          tone="neutral"
+        />
       </Row>
 
       {summary ? (
         <Card>
-          <Row style={{ justifyContent: "space-between" }}>
-            <Text weight="semibold" color={c.accent}>
-              {t("points", { n: summary.points })}
-            </Text>
-            <Row>
-              <Ionicons name="flame" size={18} color={c.caution} />
-              <Text weight="semibold">{t("streakDays", { n: summary.streak })}</Text>
-            </Row>
+          <Row style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+            <Chip tone="accent" icon="sparkles" label={t("points", { n: summary.points })} />
+            <Chip tone="highlight" icon="flame" label={t("streakDays", { n: summary.streak })} />
           </Row>
           <Text variant="caption" color={c.textMuted}>
             {`${t("todayGoal")}: ${t("goalProgress", { n: summary.today.answered, goal: summary.today.goal })}`}

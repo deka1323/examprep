@@ -3,11 +3,12 @@ import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
+import Animated, { ZoomIn } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { QuestionView } from "@/components/question-view.tsx";
 import { Sheet } from "@/components/sheet.tsx";
-import { Button, IconButton, ProgressBar, Row, Text } from "@/components/ui.tsx";
+import { Button, Chip, IconButton, ProgressBar, Row, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
 import { api } from "@/lib/api.ts";
 import { submitAttempt } from "@/lib/outbox.ts";
@@ -27,11 +28,12 @@ const REASONS = [
 ] as const;
 
 /**
- * The question screen. Nothing competes with the question: no ads, no animation. Navigation
- * sits at the bottom in thumb reach; language and text size are one tap away.
+ * The question screen. Nothing competes with the question: no ads, and motion only answers the
+ * student's own tap (the option's pop or shake, the explanation sliding in, the streak pill).
+ * Navigation sits at the bottom in thumb reach; language and text size are one tap away.
  */
 export default function SessionScreen() {
-  const { c, space } = useTheme();
+  const { c, space, radius, shadow } = useTheme();
   const { t } = useT();
   const session = useSession((s) => s.current);
   const { answer, toggleGuess, goTo, clear, markBookmarked } = useSession.getState();
@@ -111,6 +113,19 @@ export default function SessionScreen() {
     setReported(question.id);
   }
 
+  // Correct answers in a row, counting back from the latest question answered.
+  let inARow = 0;
+  for (let i = session.index; i >= 0; i--) {
+    const q = session.questions[i];
+    const a = q ? session.answers[q.id] : undefined;
+    if (a?.selected == null) {
+      if (i === session.index) continue;
+      break;
+    }
+    if (a.selected !== q?.correctOption) break;
+    inARow++;
+  }
+
   const languageLabel = settings.showBilingual ? t("both") : lang === "as" ? "অ" : "EN";
 
   return (
@@ -118,10 +133,43 @@ export default function SessionScreen() {
       <View style={{ paddingHorizontal: space[2], paddingTop: space[1], gap: space[1] }}>
         <Row>
           <IconButton icon="close" label={t("close")} onPress={() => setConfirmEnd(true)} />
-          <View style={{ flex: 1, alignItems: "center" }}>
-            <Text variant="label" weight="semibold" color={c.textMuted}>
-              {t("questionOf", { n: session.index + 1, total: session.questions.length })}
-            </Text>
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: space[2],
+            }}
+          >
+            <View
+              style={{
+                backgroundColor: c.surface,
+                borderRadius: radius.pill,
+                paddingHorizontal: space[3],
+                paddingVertical: space[1],
+                boxShadow: shadow.sm,
+              }}
+            >
+              <Text
+                variant="label"
+                weight="bold"
+                color={c.text}
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {t("questionOf", { n: session.index + 1, total: session.questions.length })}
+              </Text>
+            </View>
+            {inARow >= 2 ? (
+              <Animated.View
+                key={inARow}
+                entering={ZoomIn.springify().damping(12)}
+                accessible
+                accessibilityLabel={t("inARow", { n: inARow })}
+              >
+                <Chip tone="highlight" icon="flame" label={String(inARow)} />
+              </Animated.View>
+            ) : null}
           </View>
           <Pressable
             onPress={() => {
@@ -151,7 +199,8 @@ export default function SessionScreen() {
           />
         </Row>
         <View style={{ paddingHorizontal: space[2] }}>
-          <ProgressBar value={(session.index + 1) / session.questions.length} />
+          <ProgressBar value={(session.index + 1) / session.questions.length} height={10} />
+
           {session.offline && session.index === 0 ? (
             <Text variant="caption" color={c.caution} style={{ marginTop: space[1] }}>
               {t("offlineSet")}
@@ -211,9 +260,10 @@ export default function SessionScreen() {
         style={{
           padding: space[3],
           gap: space[3],
-          borderTopWidth: 1,
-          borderTopColor: c.border,
           backgroundColor: c.surface,
+          borderTopLeftRadius: radius.sheet,
+          borderTopRightRadius: radius.sheet,
+          boxShadow: shadow.lg,
         }}
       >
         <Button

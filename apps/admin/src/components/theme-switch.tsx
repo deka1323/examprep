@@ -3,14 +3,14 @@
 import { Monitor, Moon, ScrollText, Sun } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
-const themes = [
+export const themes = [
   { value: "system", label: "System", Icon: Monitor },
   { value: "light", label: "Light", Icon: Sun },
   { value: "dark", label: "Dark", Icon: Moon },
   { value: "sepia", label: "Sepia", Icon: ScrollText },
 ] as const;
 
-type Theme = (typeof themes)[number]["value"];
+export type Theme = (typeof themes)[number]["value"];
 
 function read(): Theme {
   try {
@@ -22,7 +22,8 @@ function read(): Theme {
 
 const listeners = new Set<() => void>();
 
-function apply(theme: Theme) {
+/** Switches the panel theme and remembers it on this browser. */
+export function applyTheme(theme: Theme) {
   try {
     localStorage.setItem("admin-theme", theme);
   } catch {
@@ -55,7 +56,7 @@ export function ThemeSwitch() {
           role="radio"
           aria-checked={current === value}
           title={label}
-          onClick={() => apply(value)}
+          onClick={() => applyTheme(value)}
           className={`flex h-7 flex-1 items-center justify-center rounded-md ${current === value ? "bg-surface shadow-sm" : "text-text-muted hover:text-text"}`}
         >
           <Icon size={14} aria-hidden />

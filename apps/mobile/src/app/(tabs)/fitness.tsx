@@ -10,8 +10,11 @@ import {
   Button,
   Card,
   Chip,
+  Gradient,
+  IconBadge,
   Loading,
   Message,
+  PressableScale,
   ProgressBar,
   Row,
   Screen,
@@ -29,6 +32,18 @@ const KIND_ICON: Record<"RUN" | "WALK" | "CYCLE", ComponentProps<typeof Ionicons
   RUN: "flash-outline",
   WALK: "walk-outline",
   CYCLE: "bicycle-outline",
+};
+
+/** An icon for each kind of logged exercise, shown on its tinted badge. */
+const LOG_ICON: Record<string, ComponentProps<typeof Ionicons>["name"]> = {
+  PULL_UPS: "barbell",
+  PUSH_UPS: "body",
+  SIT_UPS: "fitness",
+  SQUATS: "accessibility",
+  SKIPPING: "infinite",
+  LONG_JUMP: "resize",
+  HIGH_JUMP: "arrow-up-circle",
+  PLANK: "timer",
 };
 
 function Ring({ value, size = 76, color }: { value: number; size?: number; color: string }) {
@@ -70,7 +85,7 @@ function Ring({ value, size = 76, color }: { value: number; size?: number; color
  * milestones. For exams with a physical test, readiness against the official standard comes first.
  */
 export default function FitnessScreen() {
-  const { c, space, radius } = useTheme();
+  const { c, space, radius, shadow, gradient, onHero, palette } = useTheme();
   const { t, lang } = useT();
   const format = useFormatValue();
   const queryClient = useQueryClient();
@@ -119,12 +134,11 @@ export default function FitnessScreen() {
           {t("fitnessTitle")}
         </Text>
         {data ? (
-          <Row style={{ gap: 4 }}>
-            <Ionicons name="flame" size={20} color={data.streak ? c.caution : c.textMuted} />
-            <Text weight="bold" color={data.streak ? c.caution : c.textMuted}>
-              {String(data.streak)}
-            </Text>
-          </Row>
+          <Chip
+            icon="flame"
+            tone={data.streak ? "highlight" : "neutral"}
+            label={String(data.streak)}
+          />
         ) : null}
       </Row>
 
@@ -229,46 +243,51 @@ export default function FitnessScreen() {
 
       {data && data.pet.length === 0 ? <Text color={c.textMuted}>{t("fitNoPet")}</Text> : null}
 
-      <Row style={{ alignItems: "stretch" }}>
-        <Pressable
+      <Row style={{ alignItems: "stretch", gap: space[2] }}>
+        <PressableScale
           onPress={() => router.push({ pathname: "/run", params: { kind: "RUN" } })}
+          haptics="light"
           accessibilityRole="button"
-          style={({ pressed }) => ({
+          style={{
             flex: 1,
-            minHeight: 56,
+            minHeight: 60,
             borderRadius: radius.card,
-            backgroundColor: c.correct,
-            opacity: pressed ? 0.85 : 1,
+            overflow: "hidden",
+            boxShadow: shadow.md,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
             gap: space[2],
-          })}
+          }}
         >
-          <Ionicons name="play" size={20} color={c.surface} />
-          <Text weight="bold" color={c.surface} style={{ fontSize: 16 }}>
+          <Gradient colors={gradient.fit} />
+          <Ionicons name="play" size={20} color={onHero} />
+          <Text weight="bold" color={onHero} style={{ fontSize: 16 }}>
             {t("fitStartRun")}
           </Text>
-        </Pressable>
+        </PressableScale>
         {(["CYCLE", "WALK"] as const).map((kind) => (
-          <Pressable
+          <PressableScale
             key={kind}
             onPress={() => router.push({ pathname: "/run", params: { kind } })}
+            haptics="light"
             accessibilityRole="button"
             accessibilityLabel={t(`kind${kind}`)}
             style={{
-              width: 56,
-              minHeight: 56,
+              width: 60,
+              minHeight: 60,
               borderRadius: radius.card,
-              borderWidth: 1,
-              borderColor: c.border,
-              backgroundColor: c.surface,
+              backgroundColor: (kind === "CYCLE" ? palette.sky : palette.teal).soft,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <Ionicons name={KIND_ICON[kind]} size={24} color={c.text} />
-          </Pressable>
+            <Ionicons
+              name={KIND_ICON[kind]}
+              size={26}
+              color={(kind === "CYCLE" ? palette.sky : palette.teal).onSoft}
+            />
+          </PressableScale>
         ))}
       </Row>
 
@@ -291,12 +310,17 @@ export default function FitnessScreen() {
                       : day.active
                         ? 8
                         : 4,
-                    borderRadius: 6,
-                    backgroundColor: day.distanceM ? c.correct : day.active ? c.accent : c.border,
+                    borderRadius: 8,
+                    backgroundColor: day.distanceM
+                      ? palette.green.solid
+                      : day.active
+                        ? palette.teal.solid
+                        : c.surfaceMuted,
                   }}
                 />
                 <Text
                   variant="caption"
+                  weight={day.date === data.today ? "bold" : "regular"}
                   color={day.date === data.today ? c.text : c.textMuted}
                   style={{ fontSize: 11 }}
                 >
@@ -333,21 +357,25 @@ export default function FitnessScreen() {
             const goal = data?.goals.find((g) => g.kind === kind);
             const today = data?.todayLogs[kind];
             return (
-              <Pressable
+              <PressableScale
                 key={kind}
                 onPress={() => router.push({ pathname: "/fitness-log", params: { kind } })}
+                haptics="light"
                 accessibilityRole="button"
-                style={({ pressed }) => ({
+                style={{
                   width: "31.5%",
-                  minHeight: 84,
+                  minHeight: 112,
                   padding: space[3],
-                  gap: 2,
-                  borderRadius: radius.md,
+                  gap: 4,
+                  borderRadius: radius.lg,
                   borderWidth: 1,
                   borderColor: c.border,
-                  backgroundColor: pressed ? c.surfaceMuted : c.surface,
-                })}
+                  backgroundColor: c.surface,
+                  boxShadow: shadow.sm,
+                }}
+                pressedStyle={{ backgroundColor: c.surfaceMuted }}
               >
+                <IconBadge icon={LOG_ICON[kind] ?? "fitness"} category={kind} size={32} />
                 <Text variant="caption" weight="semibold" numberOfLines={1}>
                   {t(`kind${kind}` as Key)}
                 </Text>
@@ -362,7 +390,7 @@ export default function FitnessScreen() {
                 >
                   {goal ? t("fitGoal", { v: format(kind, goal.target) }) : " "}
                 </Text>
-              </Pressable>
+              </PressableScale>
             );
           })}
         </View>
@@ -393,19 +421,19 @@ export default function FitnessScreen() {
               <View
                 key={m.code}
                 style={{
-                  width: 128,
+                  width: 132,
                   padding: space[3],
-                  gap: space[1],
-                  borderRadius: radius.md,
+                  gap: space[2],
+                  borderRadius: radius.lg,
                   borderWidth: 1,
-                  borderColor: c.border,
-                  backgroundColor: m.progress >= 1 ? c.correctSurface : c.surface,
+                  borderColor: m.progress >= 1 ? c.highlightSoft : c.border,
+                  backgroundColor: m.progress >= 1 ? c.highlightSoft : c.surface,
                 }}
               >
-                <Ionicons
-                  name={m.progress >= 1 ? "checkmark-circle" : "ellipse-outline"}
-                  size={22}
-                  color={m.progress >= 1 ? c.correct : c.accent}
+                <IconBadge
+                  icon={m.progress >= 1 ? "trophy" : "lock-closed"}
+                  tone={m.progress >= 1 ? "highlight" : "neutral"}
+                  size={36}
                 />
                 <Text variant="caption" weight="bold">
                   {t(`ms${m.code}` as Key)}
@@ -428,7 +456,7 @@ export default function FitnessScreen() {
               onPress={() => router.push({ pathname: "/run-summary", params: { id: a.id } })}
             >
               <Row>
-                <Ionicons name={KIND_ICON[a.kind]} size={22} color={c.correct} />
+                <IconBadge icon={KIND_ICON[a.kind]} tone="good" />
                 <View style={{ flex: 1 }}>
                   <Text weight="semibold">{`${t(`kind${a.kind}`)} · ${t("unitKm", { n: km(a.distanceM) })}`}</Text>
                   <Text variant="caption" color={c.textMuted}>

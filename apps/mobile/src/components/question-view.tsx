@@ -1,12 +1,13 @@
-import { Ionicons } from "@expo/vector-icons";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
 
 import { useT } from "@/i18n/index.ts";
 import type { Lang, Question, QuestionText } from "@/lib/types.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 import { RichText } from "./rich-text.tsx";
-import { Chip, Row, Text } from "./ui.tsx";
+import { OptionTile, type OptionState } from "./option-tile.tsx";
+import { Chip, IconBadge, Row, Text } from "./ui.tsx";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -19,7 +20,7 @@ export function textsFor(question: Question, lang: Lang, bilingual: boolean): Qu
 }
 
 /**
- * One question: topic chip, stem, full-width option cards, and (once answered in practice)
+ * One question: topic chip (in its category colour), stem, full-width option tiles, and (once answered in practice)
  * the correct answer and explanation. Right and wrong always show an icon, not colour alone.
  */
 export function QuestionView({
@@ -38,16 +39,31 @@ export function QuestionView({
   revealed: boolean;
   onSelect: (index: number) => void;
 }) {
-  const { c, space, radius } = useTheme();
+  const { c, space, radius, category } = useTheme();
   const { t, pick } = useT();
   const texts = textsFor(question, lang, bilingual);
   const main = texts[0];
   if (!main) return null;
+  // Colour by subject (the path's first segment), so every Maths topic shares one colour.
+  const topicColor = category(question.topic?.path.split("/")[0] ?? "");
 
   return (
     <View style={{ gap: space[4] }}>
       <Row style={{ flexWrap: "wrap" }}>
-        {question.topic ? <Chip label={pick(question.topic)} /> : null}
+        {question.topic ? (
+          <View
+            style={{
+              backgroundColor: topicColor.soft,
+              borderRadius: radius.pill,
+              paddingHorizontal: space[3],
+              paddingVertical: space[1],
+            }}
+          >
+            <Text variant="caption" weight="semibold" color={topicColor.onSoft}>
+              {pick(question.topic)}
+            </Text>
+          </View>
+        ) : null}
         {question.pyqYear ? (
           <Chip label={t("pyq", { year: question.pyqYear })} tone="warn" />
         ) : null}
@@ -70,7 +86,7 @@ export function QuestionView({
         {main.options.map((_, index) => {
           const isCorrect = index === question.correctOption;
           const isChosen = index === selected;
-          const state = !revealed
+          const state: OptionState = !revealed
             ? isChosen
               ? "chosen"
               : "idle"
@@ -78,103 +94,46 @@ export function QuestionView({
               ? "correct"
               : isChosen
                 ? "wrong"
-                : "idle";
-          const palette = {
-            idle: {
-              bg: c.surface,
-              border: c.border,
-              marker: c.surfaceMuted,
-              markerText: c.textMuted,
-            },
-            chosen: {
-              bg: c.surfaceMuted,
-              border: c.accent,
-              marker: c.accent,
-              markerText: c.onAccent,
-            },
-            correct: {
-              bg: c.correctSurface,
-              border: c.correct,
-              marker: c.correct,
-              markerText: c.surface,
-            },
-            wrong: { bg: c.wrongSurface, border: c.wrong, marker: c.wrong, markerText: c.surface },
-          }[state];
+                : "dim";
           return (
-            <Pressable
+            <OptionTile
               key={index}
+              letter={LETTERS[index] ?? ""}
+              state={state}
               onPress={() => onSelect(index)}
               disabled={revealed}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: isChosen, disabled: revealed }}
+              checked={isChosen}
               accessibilityLabel={`${LETTERS[index]}. ${texts.map((x) => x.options[index]).join(" / ")}${
                 revealed && isCorrect ? `, ${t("correctAnswer")}` : ""
               }`}
-              style={({ pressed }) => ({
-                minHeight: 56,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space[3],
-                paddingHorizontal: space[4],
-                paddingVertical: space[3],
-                borderRadius: radius.md,
-                borderWidth: state === "idle" ? 1 : 2,
-                borderColor: palette.border,
-                backgroundColor: pressed && !revealed ? c.surfaceMuted : palette.bg,
-              })}
             >
-              <View
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  backgroundColor: palette.marker,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {state === "correct" || state === "wrong" ? (
-                  <Ionicons
-                    name={state === "correct" ? "checkmark" : "close"}
-                    size={20}
-                    color={palette.markerText}
-                  />
-                ) : (
-                  <Text variant="label" weight="semibold" color={palette.markerText}>
-                    {LETTERS[index]}
-                  </Text>
-                )}
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
-                {texts.map((text, which) => (
-                  <RichText
-                    key={which}
-                    text={text.options[index] ?? ""}
-                    variant="option"
-                    color={which > 0 ? c.textMuted : undefined}
-                    math={text.math}
-                  />
-                ))}
-              </View>
-            </Pressable>
+              {texts.map((text, which) => (
+                <RichText
+                  key={which}
+                  text={text.options[index] ?? ""}
+                  variant="option"
+                  color={which > 0 || state === "dim" ? c.textMuted : undefined}
+                  math={text.math}
+                />
+              ))}
+            </OptionTile>
           );
         })}
       </View>
 
       {revealed && main.explanation ? (
-        <View
+        <Animated.View
+          entering={FadeInDown.duration(260)}
           style={{
-            backgroundColor: c.surface,
+            backgroundColor: c.accentSoft,
             borderRadius: radius.card,
-            borderWidth: 1,
-            borderColor: c.border,
             padding: space[4],
             gap: space[2],
           }}
         >
           <Row>
-            <Ionicons name="bulb-outline" size={18} color={c.accent} />
-            <Text variant="label" weight="semibold" color={c.accent}>
+            <IconBadge icon="bulb" tone="highlight" size={30} />
+            <Text variant="label" weight="bold" color={c.onAccentSoft}>
               {t("explanation")}
             </Text>
           </Row>
@@ -186,7 +145,7 @@ export function QuestionView({
               {`${LETTERS[selected]}: ${main.optionRationales[selected]}`}
             </Text>
           ) : null}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );

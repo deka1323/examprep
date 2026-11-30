@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { memo, useRef, useState, type ComponentProps } from "react";
 import { Pressable, View } from "react-native";
 import * as Haptics from "expo-haptics";
+import Animated, { FadeInDown, ZoomIn } from "react-native-reanimated";
 
 import { useT, type Key } from "@/i18n/index.ts";
 import { api } from "@/lib/api.ts";
@@ -13,7 +14,8 @@ import type { FeedItem, Lang } from "@/lib/types.ts";
 
 import { textsFor } from "./question-view.tsx";
 import { RichText } from "./rich-text.tsx";
-import { Text } from "./ui.tsx";
+import { OptionTile, type OptionState } from "./option-tile.tsx";
+import { Chip, Row, Text } from "./ui.tsx";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 const POINTS = { EASY: 2, MEDIUM: 3, HARD: 5 } as const;
@@ -67,7 +69,8 @@ function Action({
 }
 
 /**
- * A question as a post: what it's for (exam, subject › topic), the stem in full at reading size,
+ * A question as a post: why it's here (a coloured band for revision, a past mistake or a weak
+ * topic), what it's for (exam, subject › topic), the stem in full at reading size,
  * options as a 2×2 grid when short or a list otherwise, and the answer with its explanation right
  * inside the card once tapped. Quiet actions underneath.
  */
@@ -84,9 +87,10 @@ export const FeedCard = memo(function FeedCard({
   primaryPaperId: string | null;
   onReport: (questionId: string) => void;
 }) {
-  const { c, space, radius } = useTheme();
+  const { c, space, radius, shadow, category } = useTheme();
   const { t, pick } = useT();
   const question = item.question;
+  const topicColor = category(question.topic?.path.split("/")[0] ?? "");
   const appLang = useSettings((s) => s.questionLanguage);
   const [lang, setLang] = useState<Lang>(appLang);
   const [bookmarked, setBookmarked] = useState(question.bookmarked);
@@ -113,6 +117,14 @@ export const FeedCard = memo(function FeedCard({
             .join(" · ");
   const dot = { EASY: c.correct, MEDIUM: c.caution, HARD: c.wrong }[question.difficulty];
   const reason = REASON[item.reason];
+  // Why this card is here, as a coloured band across its top.
+  const band = reason
+    ? {
+        REVISION: { bg: c.accentSoft, fg: c.onAccentSoft, icon: "refresh" as const },
+        MISTAKE: { bg: c.wrongSurface, fg: c.wrong, icon: "alert-circle" as const },
+        WEAK: { bg: c.highlightSoft, fg: c.onHighlightSoft, icon: "trending-up" as const },
+      }[item.reason as "REVISION" | "MISTAKE" | "WEAK"]
+    : null;
 
   function choose(index: number) {
     if (answered) return;
@@ -150,14 +162,35 @@ export const FeedCard = memo(function FeedCard({
       style={{
         backgroundColor: c.surface,
         borderWidth: 1,
-        borderColor: c.border,
         borderRadius: radius.card,
+        boxShadow: shadow.sm,
         paddingTop: space[4],
         paddingHorizontal: space[4],
         paddingBottom: space[1],
         gap: space[3],
+        overflow: "hidden",
+        borderColor: band ? band.bg : c.border,
       }}
     >
+      {band && reason ? (
+        <View
+          style={{
+            marginTop: -space[4],
+            marginHorizontal: -space[4],
+            paddingHorizontal: space[4],
+            paddingVertical: space[2],
+            backgroundColor: band.bg,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: space[2],
+          }}
+        >
+          <Ionicons name={band.icon} size={16} color={band.fg} />
+          <Text variant="caption" weight="bold" color={band.fg}>
+            {t(reason)}
+          </Text>
+        </View>
+      ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2] }}>
         {badge ? (
           <View
@@ -179,9 +212,18 @@ export const FeedCard = memo(function FeedCard({
             accessibilityRole="button"
             hitSlop={6}
           >
-            <Text variant="caption" weight="medium" color={c.textMuted}>
-              {pick(question.topic)}
-            </Text>
+            <View
+              style={{
+                backgroundColor: topicColor.soft,
+                borderRadius: radius.pill,
+                paddingHorizontal: space[2],
+                paddingVertical: 2,
+              }}
+            >
+              <Text variant="caption" weight="semibold" color={topicColor.onSoft}>
+                {pick(question.topic)}
+              </Text>
+            </View>
           </Pressable>
         ) : null}
         {question.pyqYear ? (
@@ -197,11 +239,6 @@ export const FeedCard = memo(function FeedCard({
               {t("pyq", { year: question.pyqYear })}
             </Text>
           </View>
-        ) : null}
-        {reason ? (
-          <Text variant="caption" weight="semibold" color={c.wrong}>
-            {t(reason)}
-          </Text>
         ) : null}
         <View style={{ marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 5 }}>
           <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot }} />
@@ -220,101 +257,56 @@ export const FeedCard = memo(function FeedCard({
         {main.options.map((option, index) => {
           const isCorrect = index === question.correctOption;
           const isChosen = answered?.selected === index;
-          const state = !answered ? "idle" : isCorrect ? "correct" : isChosen ? "wrong" : "dim";
-          const palette = {
-            idle: {
-              bg: c.surface,
-              border: c.border,
-              fg: c.text,
-              mark: c.surfaceMuted,
-              markFg: c.textMuted,
-            },
-            dim: {
-              bg: c.surface,
-              border: c.border,
-              fg: c.textMuted,
-              mark: c.surfaceMuted,
-              markFg: c.textMuted,
-            },
-            correct: {
-              bg: c.correctSurface,
-              border: c.correct,
-              fg: c.text,
-              mark: c.correct,
-              markFg: c.surface,
-            },
-            wrong: {
-              bg: c.wrongSurface,
-              border: c.wrong,
-              fg: c.text,
-              mark: c.wrong,
-              markFg: c.surface,
-            },
-          }[state];
+          const state: OptionState = !answered
+            ? "idle"
+            : isCorrect
+              ? "correct"
+              : isChosen
+                ? "wrong"
+                : "dim";
           return (
-            <Pressable
+            <OptionTile
               key={index}
+              compact
+              width={grid ? "48.5%" : "100%"}
+              letter={LETTERS[index] ?? ""}
+              state={state}
               onPress={() => choose(index)}
               disabled={Boolean(answered)}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: isChosen, disabled: Boolean(answered) }}
+              checked={isChosen}
               accessibilityLabel={`${LETTERS[index]}. ${option}${
                 answered && isCorrect ? `, ${t("correctAnswer")}` : ""
               }`}
-              style={({ pressed }) => ({
-                width: grid ? "48.5%" : "100%",
-                minHeight: 48,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space[2],
-                paddingHorizontal: space[3],
-                paddingVertical: space[2],
-                borderRadius: radius.md,
-                borderWidth: state === "correct" || state === "wrong" ? 2 : 1,
-                borderColor: palette.border,
-                backgroundColor: pressed && !answered ? c.surfaceMuted : palette.bg,
-              })}
             >
-              <View
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 13,
-                  backgroundColor: palette.mark,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {state === "correct" || state === "wrong" ? (
-                  <Ionicons
-                    name={state === "correct" ? "checkmark" : "close"}
-                    size={16}
-                    color={palette.markFg}
-                  />
-                ) : (
-                  <Text variant="caption" weight="semibold" color={palette.markFg}>
-                    {LETTERS[index]}
-                  </Text>
-                )}
-              </View>
-              <View style={{ flex: 1 }}>
-                <RichText text={option} variant="option" color={palette.fg} math={main.math} />
-              </View>
-            </Pressable>
+              <RichText
+                text={option}
+                variant="option"
+                color={state === "dim" ? c.textMuted : c.text}
+                math={main.math}
+              />
+            </OptionTile>
           );
         })}
       </View>
 
       {answered ? (
-        <View style={{ gap: space[2] }}>
+        <Animated.View entering={FadeInDown.duration(240)} style={{ gap: space[2] }}>
           <View
             style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
           >
-            <Text weight="bold" color={answered.correct ? c.correct : c.wrong}>
-              {answered.correct
-                ? t("feedCorrect", { n: POINTS[question.difficulty] })
-                : t("feedWrong", { letter: LETTERS[question.correctOption] ?? "" })}
-            </Text>
+            {answered.correct ? (
+              <Animated.View entering={ZoomIn.springify().damping(14)}>
+                <Chip
+                  tone="highlight"
+                  icon="sparkles"
+                  label={t("feedCorrect", { n: POINTS[question.difficulty] })}
+                />
+              </Animated.View>
+            ) : (
+              <Text weight="bold" color={c.wrong}>
+                {t("feedWrong", { letter: LETTERS[question.correctOption] ?? "" })}
+              </Text>
+            )}
             {item.correctPct !== null ? (
               <Text variant="caption" color={c.textMuted}>
                 {t("feedPct", { n: item.correctPct })}
@@ -324,15 +316,18 @@ export const FeedCard = memo(function FeedCard({
           {main.explanation ? (
             <View
               style={{
-                backgroundColor: c.surfaceMuted,
-                borderRadius: radius.md,
+                backgroundColor: c.accentSoft,
+                borderRadius: radius.lg,
                 padding: space[3],
                 gap: space[1],
               }}
             >
-              <Text variant="caption" weight="bold" color={c.textMuted}>
-                {t("explanation")}
-              </Text>
+              <Row>
+                <Ionicons name="bulb" size={15} color={c.onAccentSoft} />
+                <Text variant="caption" weight="bold" color={c.onAccentSoft}>
+                  {t("explanation")}
+                </Text>
+              </Row>
               <RichText text={main.explanation} variant="explanation" math={main.math} />
               {!answered.correct && main.optionRationales?.[answered.selected] ? (
                 <Text variant="explanation" color={c.textMuted}>
@@ -341,7 +336,7 @@ export const FeedCard = memo(function FeedCard({
               ) : null}
             </View>
           ) : null}
-        </View>
+        </Animated.View>
       ) : null}
 
       <View

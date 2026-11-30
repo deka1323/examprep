@@ -14,9 +14,11 @@ export function Button({
       type="button"
       {...props}
       className={cx(
-        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        variant === "primary" && "bg-accent text-on-accent hover:opacity-90",
-        variant === "secondary" && "border border-border bg-surface hover:bg-surface-muted",
+        "inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition-[color,background-color,filter,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
+        variant === "primary" &&
+          "bg-(image:--ep-gradient-hero) text-white shadow-raised hover:brightness-110 active:brightness-95",
+        variant === "secondary" &&
+          "border border-border bg-surface shadow-card hover:bg-surface-muted",
         variant === "danger" &&
           "border border-wrong/40 bg-wrong-surface text-wrong hover:opacity-90",
         variant === "ghost" && "text-text-muted hover:bg-surface-muted hover:text-text",
@@ -28,7 +30,9 @@ export function Button({
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <div className={cx("rounded-card border border-border bg-surface", className)}>{children}</div>
+    <div className={cx("rounded-card border border-border bg-surface shadow-card", className)}>
+      {children}
+    </div>
   );
 }
 

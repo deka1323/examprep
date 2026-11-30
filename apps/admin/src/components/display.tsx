@@ -2,7 +2,7 @@
  * Building blocks for briefing first, then detail: a strip of key numbers at the top of a page,
  * tabs inside detail views, label–value lists, and progress bars.
  */
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 
 import { cx } from "./ui";
 
@@ -16,12 +16,22 @@ const toneText: Record<Tone, string> = {
   accent: "text-accent",
 };
 
+const toneTint: Record<Tone, string> = {
+  neutral: "bg-surface-muted text-text-muted",
+  good: "bg-correct-surface text-correct",
+  warn: "bg-caution-surface text-caution",
+  bad: "bg-wrong-surface text-wrong",
+  accent: "bg-accent-soft text-on-accent-soft",
+};
+
 export interface StatItem {
   label: string;
   value: ReactNode;
   /** One short line under the number. */
   hint?: ReactNode;
   tone?: Tone;
+  /** An icon on a tinted square beside the label. */
+  Icon?: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
   /** Makes the stat a filter shortcut (e.g. "3 drafts" shows the drafts). */
   onClick?: () => void;
   active?: boolean;
@@ -34,9 +44,21 @@ export function StatStrip({ items }: { items: StatItem[] }) {
       {items.map((item) => {
         const body = (
           <>
-            <p className="text-xs font-semibold tracking-wide text-text-muted uppercase">
-              {item.label}
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-semibold tracking-wide text-text-muted uppercase">
+                {item.label}
+              </p>
+              {item.Icon ? (
+                <span
+                  className={cx(
+                    "grid size-7 shrink-0 place-items-center rounded-md",
+                    toneTint[item.tone ?? "accent"],
+                  )}
+                >
+                  <item.Icon size={15} aria-hidden />
+                </span>
+              ) : null}
+            </div>
             <p
               className={cx(
                 "mt-1 text-2xl font-bold tabular-nums",
@@ -48,7 +70,7 @@ export function StatStrip({ items }: { items: StatItem[] }) {
             {item.hint ? <p className="mt-0.5 text-xs text-text-muted">{item.hint}</p> : null}
           </>
         );
-        const base = "rounded-card border bg-surface px-4 py-3 text-left";
+        const base = "rounded-card border bg-surface px-4 py-3 text-left shadow-card";
         return item.onClick ? (
           <button
             key={item.label}

@@ -1,7 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2 } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  ClipboardCheck,
+  Cpu,
+  FileQuestion,
+  GraduationCap,
+  MessageSquareWarning,
+} from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -112,23 +120,32 @@ export default function OverviewPage() {
                 value: published,
                 hint: `${suspended} flagged`,
                 tone: "good",
+                Icon: FileQuestion,
               },
-              { label: "In review", value: data.drafts.NEEDS_REVIEW ?? 0, hint: "drafts waiting" },
+              {
+                label: "In review",
+                value: data.drafts.NEEDS_REVIEW ?? 0,
+                hint: "drafts waiting",
+                Icon: ClipboardCheck,
+              },
               {
                 label: "Open reports",
                 value: data.openReports,
                 hint: "from students",
                 tone: data.openReports ? "warn" : undefined,
+                Icon: MessageSquareWarning,
               },
               {
                 label: "Active exams",
                 value: data.activeExams,
                 hint: `${data.activeTopics} topics`,
+                Icon: GraduationCap,
               },
               {
                 label: "Engine, last 24 h",
                 value: `$${data.llmCostUsd24h.toFixed(2)}`,
                 hint: `${data.pipelineRuns24h.SUCCEEDED ?? 0} runs ok`,
+                Icon: Cpu,
               },
             ]}
           />
@@ -149,7 +166,15 @@ export default function OverviewPage() {
                       href={todo.href}
                       className="group flex items-center gap-4 px-4 py-3 hover:bg-surface-muted/60"
                     >
-                      <span className="w-12 text-right text-2xl font-bold tabular-nums">
+                      <span
+                        className={`grid h-11 min-w-11 place-items-center rounded-xl px-2 text-lg font-bold tabular-nums ${
+                          todo.tone === "bad"
+                            ? "bg-wrong-surface text-wrong"
+                            : todo.tone === "warn"
+                              ? "bg-caution-surface text-caution"
+                              : "bg-accent-soft text-on-accent-soft"
+                        }`}
+                      >
                         {todo.count}
                       </span>
                       <span className="min-w-0 flex-1">
@@ -173,7 +198,9 @@ export default function OverviewPage() {
                 </Card>
               ) : (
                 <Card className="flex items-center gap-3 px-4 py-6">
-                  <CheckCircle2 size={22} className="text-correct" aria-hidden />
+                  <span className="grid size-11 place-items-center rounded-xl bg-correct-surface text-correct">
+                    <CheckCircle2 size={22} aria-hidden />
+                  </span>
                   <div>
                     <p className="font-semibold">All caught up</p>
                     <p className="text-sm text-text-muted">

@@ -1,9 +1,18 @@
 import {
+  categories,
+  categoryFor,
   colors,
+  gradients,
+  motion,
+  onHero,
   radius,
+  shadows,
   spacing,
   typography,
+  type CategoryColor,
+  type CategoryName,
   type ThemeColors,
+  type ThemeGradients,
   type ThemeName,
 } from "@examprep/ui-tokens";
 import { useColorScheme } from "react-native";
@@ -15,6 +24,16 @@ export type TextStyleName = keyof typeof typography;
 export interface Theme {
   name: ThemeName;
   c: ThemeColors;
+  /** Two-stop gradients (hero, warm, progress) and the text colour on hero. */
+  gradient: ThemeGradients;
+  onHero: string;
+  /** Box-shadow strings: sm for cards, md for raised, lg for sheets, glow for primary buttons. */
+  shadow: (typeof shadows)[ThemeName];
+  /** A stable category colour for a subject, topic or exam key. */
+  category: (key: string) => CategoryColor;
+  /** The category colours by name, for fixed uses (the daily quiz is always amber). */
+  palette: Record<CategoryName, CategoryColor>;
+  motion: typeof motion;
   space: typeof spacing;
   radius: typeof radius;
   /** Font size and line height for a style; reading styles follow the A− / A+ scale. */
@@ -38,6 +57,12 @@ export function useTheme(): Theme {
   return {
     name,
     c: colors[name],
+    gradient: gradients[name],
+    onHero: onHero[name],
+    shadow: shadows[name],
+    category: (key) => categories[name][categoryFor(key)],
+    palette: categories[name],
+    motion,
     space: spacing,
     radius,
     fontScale,
