@@ -234,6 +234,34 @@ describe("review queue", () => {
     expect(body.total).toBe(2);
     expect(body.items.map((item) => item.confidence)).toEqual([0.9, 0.3]);
   });
+
+  it("pages through the queue and picks drafts by id", async () => {
+    const low = await createDraft(draftPayload("Low?"), 0.3);
+    await createDraft(draftPayload("Mid?"), 0.6);
+    const high = await createDraft(draftPayload("High?"), 0.9);
+    type Page = { total: number; items: Array<{ id: string; confidence: number }> };
+    const page = async (query: string) =>
+      (await (
+        await jsonRequest(runtime, "GET", `/admin/v1/drafts?${query}`, undefined, staffCookie)
+      ).json()) as Page;
+
+    const second = await page("limit=2&offset=2");
+    expect(second.total).toBe(3);
+    expect(second.items.map((item) => item.confidence)).toEqual([0.3]);
+
+    const picked = await page(`ids=${high.id},${low.id}`);
+    expect(picked.total).toBe(2);
+    expect(picked.items.map((item) => item.id)).toEqual([high.id, low.id]);
+
+    const bad = await jsonRequest(
+      runtime,
+      "GET",
+      "/admin/v1/drafts?ids=nope",
+      undefined,
+      staffCookie,
+    );
+    expect(bad.status).toBe(400);
+  });
 });
 
 describe("generation targets", () => {

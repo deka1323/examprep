@@ -442,10 +442,21 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
     const status = draftStatus.safeParse(c.req.query("status") ?? undefined);
     if (!status.success) return c.json({ error: "VALIDATION" }, 400);
     const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 200);
+    const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
+    // `ids` (comma-separated, at most 200) picks drafts in any status, e.g. for an export.
+    const ids = c.req.query("ids")?.split(",").filter(Boolean);
+    if (ids && (ids.length > 200 || !ids.every((id) => uuid.safeParse(id).success)))
+      return c.json({ error: "VALIDATION" }, 400);
+    const where = ids ? { id: { in: ids } } : { status: status.data };
     const [items, total] = await Promise.all([
       db.questionDraft.findMany({
-        where: { status: status.data },
-        orderBy: [{ confidence: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }],
+        where,
+        orderBy: [
+          { confidence: { sort: "desc", nulls: "last" } },
+          { createdAt: "asc" },
+          { id: "asc" },
+        ],
+        skip: offset,
         take: limit,
         select: {
           id: true,
@@ -460,7 +471,7 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
           run: { select: { flow: true, createdAt: true } },
         },
       }),
-      db.questionDraft.count({ where: { status: status.data } }),
+      db.questionDraft.count({ where }),
     ]);
     return c.json({ items, total });
   });

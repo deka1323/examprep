@@ -13,6 +13,12 @@
   --color-border: var(--ep-border);
   --color-accent: var(--ep-accent);
   --color-on-accent: var(--ep-on-accent);
+  --color-accent-soft: var(--ep-accent-soft);
+  --color-on-accent-soft: var(--ep-on-accent-soft);
+  --color-highlight: var(--ep-highlight);
+  --color-on-highlight: var(--ep-on-highlight);
+  --color-highlight-soft: var(--ep-highlight-soft);
+  --color-on-highlight-soft: var(--ep-on-highlight-soft);
   --color-correct: var(--ep-correct);
   --color-correct-surface: var(--ep-correct-surface);
   --color-wrong: var(--ep-wrong);
@@ -21,6 +27,9 @@
   --color-caution-surface: var(--ep-caution-surface);
   --color-focus: var(--ep-focus-ring);
   --radius-card: var(--ep-radius-card);
+  --shadow-card: var(--ep-shadow-sm);
+  --shadow-raised: var(--ep-shadow-md);
+  --shadow-overlay: var(--ep-shadow-lg);
   --font-sans: "Inter Variable", "Noto Sans Bengali Variable", ui-sans-serif, system-ui, sans-serif;
   --font-assamese: "Noto Sans Bengali Variable", "Inter Variable", sans-serif;
 }
@@ -45,5 +54,19 @@ body {
   * {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+/* Exports (Review queue → Export PDF): A4 pages, and keep the answer colours on paper. */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm 14mm 16mm;
+  }
+  html,
+  body {
+    background: #fff;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }
