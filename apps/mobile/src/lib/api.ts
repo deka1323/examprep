@@ -14,12 +14,24 @@ export class ApiError extends Error {
 /** Thrown when the API says this build is too old (HTTP 426). */
 export class UpgradeRequired extends ApiError {}
 
-/** Thrown when the student's plan doesn't cover it (HTTP 402): the paywall opens. */
-export class PaymentRequired extends ApiError {}
+/** The body of a 402: PRO_REQUIRED (with the feature and its details) or DAILY_LIMIT. */
+export type PaymentBody = { error?: string; feature?: string } & Record<string, unknown>;
 
-let paymentRequired: ((code: string) => void) | null = null;
-/** Registers what happens on a 402 (the billing module opens the paywall). */
-export function onPaymentRequired(handler: (code: string) => void) {
+/** Thrown when the student's plan doesn't cover it (HTTP 402): the "This is in Pro" sheet opens. */
+export class PaymentRequired extends ApiError {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    readonly body: PaymentBody,
+  ) {
+    super(status, code, message);
+  }
+}
+
+let paymentRequired: ((body: PaymentBody) => void) | null = null;
+/** Registers what happens on a 402 (the billing module opens the Pro sheet). */
+export function onPaymentRequired(handler: (body: PaymentBody) => void) {
   paymentRequired = handler;
 }
 
@@ -52,17 +64,26 @@ export function ensureSession(): Promise<string> {
   return tokenPromise;
 }
 
-/** Replaces the session (after phone sign-in) and forgets the old one. */
+/** Forgets this install's session (after the account is deleted): the next call starts a guest. */
+export async function forgetSession(): Promise<void> {
+  await writeToken(null);
+  tokenPromise = null;
+}
+
+/** Replaces the session (after sign-in) and forgets the old one. */
 export async function replaceSession(token: string): Promise<void> {
   await writeToken(token);
   tokenPromise = Promise.resolve(token);
 }
 
-async function request(
-  path: string,
-  init: { method?: string; body?: unknown },
-  token: string | null,
-): Promise<Response> {
+interface RequestInit {
+  method?: string;
+  body?: unknown;
+  /** The caller explains a 402 itself (no Pro sheet). */
+  quiet?: boolean;
+}
+
+async function request(path: string, init: RequestInit, token: string | null): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${API_URL}${path}`, {
@@ -74,18 +95,21 @@ async function request(
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
-  } catch {
+  } catch (error) {
+    // eslint-disable-next-line no-console -- development only: why a request failed
+    if (__DEV__) console.warn(`[api] ${init.method ?? "GET"} ${API_URL}${path} failed:`, error);
     throw new Offline("no connection");
   }
   if (response.status === 426) throw new UpgradeRequired(426, "UPGRADE_REQUIRED", "please update");
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+    const body = (await response.json().catch(() => ({}))) as PaymentBody & { message?: string };
     if (response.status === 402) {
-      paymentRequired?.(body.error ?? "PAYMENT_REQUIRED");
+      if (!init.quiet) paymentRequired?.(body);
       throw new PaymentRequired(
         402,
         body.error ?? "PAYMENT_REQUIRED",
-        body.message ?? "needs a plan",
+        body.message ?? "needs Pro",
+        body,
       );
     }
     throw new ApiError(
@@ -97,22 +121,24 @@ async function request(
   return response;
 }
 
+/** The body as JSON; nothing for an empty reply (204). */
+async function json<T>(response: Response): Promise<T> {
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
 /** Calls the student API (/v1) with this install's session. */
-export async function api<T>(
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-): Promise<T> {
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await ensureSession();
   try {
-    const response = await request(`/v1${path}`, init, token);
-    return (await response.json()) as T;
+    return await json<T>(await request(`/v1${path}`, init, token));
   } catch (error) {
     // The session was removed on the server (e.g. account deleted): start a fresh one once.
     if (error instanceof ApiError && error.status === 401) {
       await writeToken(null);
       tokenPromise = null;
       const fresh = await ensureSession();
-      return (await (await request(`/v1${path}`, init, fresh)).json()) as T;
+      return await json<T>(await request(`/v1${path}`, init, fresh));
     }
     throw error;
   }

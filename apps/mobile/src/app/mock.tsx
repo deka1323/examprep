@@ -52,7 +52,7 @@ export default function MockScreen() {
       // Could not reach the server: the checkpoint is there, and the worker ends the attempt
       // with it when the time is up. The result shows on the Tests tab once it is in.
       end();
-      router.replace({ pathname: "/(tabs)/study", params: { tab: "tests" } });
+      router.replace("/(tabs)/tests");
     }
   }
 
@@ -82,8 +82,7 @@ export default function MockScreen() {
   }, [remaining <= 0]);
 
   useEffect(() => {
-    if (!state && !leaving.current)
-      router.replace({ pathname: "/(tabs)/study", params: { tab: "tests" } });
+    if (!state && !leaving.current) router.replace("/(tabs)/tests");
   }, [state]);
 
   const question = state?.questions[state.index];

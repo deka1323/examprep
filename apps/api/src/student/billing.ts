@@ -5,7 +5,7 @@ import { readBody } from "../admin/http.ts";
 import { accessOf, readTiers } from "../billing/access.ts";
 import { BillingUnavailable, type PlayApi } from "../billing/play.ts";
 import { CouponError, recordAttribution, redeemCoupon } from "../billing/coupons.ts";
-import { PurchaseError, syncPurchase } from "../billing/sync.ts";
+import { examPassEnd, PurchaseError, syncPurchase } from "../billing/sync.ts";
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
 import type { StudentApp } from "./context.ts";
@@ -15,6 +15,7 @@ const ERROR_STATUS: Record<PurchaseError["code"], 400 | 403 | 404 | 409 | 422> =
   UNKNOWN_PLAN: 422,
   WRONG_ACCOUNT: 403,
   TOKEN_IN_USE: 409,
+  ACCOUNT_DELETED: 409,
   PAPER_REQUIRED: 422,
   UNKNOWN_PAPER: 422,
 };
@@ -65,7 +66,7 @@ export function registerBilling(
     const now = new Date();
     const student = c.get("student");
     const paperId = z.uuid().safeParse(c.req.query("paperId")).data ?? null;
-    const [plans, tiers, mine] = await Promise.all([
+    const [plans, tiers, mine, passEndsOn] = await Promise.all([
       db.plan.findMany({
         where: { isActive: true },
         orderBy: [{ sortOrder: "asc" }, { displayPricePaise: "asc" }],
@@ -87,9 +88,12 @@ export function registerBilling(
       }),
       readTiers(db, redis),
       planSummary(db, redis, student.id, paperId, now),
+      // What an all-exams pass bought now would last until (from the student's target exams).
+      examPassEnd(db, null, now, student.id),
     ]);
     return c.json({
       plans: plans.filter((p) => !p.examPaperId || !paperId || p.examPaperId === paperId),
+      passEndsOn: passEndsOn.toISOString(),
       tiers,
       current: mine,
       // Purchases need a verified phone so the plan can follow the student to a new phone.

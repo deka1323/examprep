@@ -1,12 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
 // Types only: the module itself is loaded lazily (no native module on the web).
 import type * as ExpoIap from "expo-iap";
-import { router } from "expo-router";
 import { Platform } from "react-native";
 import { create } from "zustand";
 
 import { api, ApiError, onPaymentRequired } from "./api.ts";
 import { isExpoGo } from "./expo-go.ts";
+import { useProSheet } from "./pro.ts";
 import { readJson, writeJson } from "./storage.ts";
 import type { PlansView, PlanView } from "./types.ts";
 
@@ -239,10 +239,9 @@ export async function manageSubscriptions() {
   await store.deepLinkToSubscriptions({});
 }
 
-// Any "needs a plan" answer from the API (daily limit reached, a paid test) opens the paywall.
-onPaymentRequired((code) => {
-  router.push({ pathname: "/plans", params: { reason: code } });
-});
+// Any "needs Pro" answer from the API (daily limit reached, a mock test, a locked topic) opens
+// the "This is in Pro" sheet, which explains it and offers the plans page.
+onPaymentRequired((body) => useProSheet.getState().show(body));
 
 /**
  * Where this install came from (Play's install referrer: UTM parameters and a creator's code),

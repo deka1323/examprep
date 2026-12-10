@@ -5,6 +5,7 @@ interface KeyValueStore {
   getString(key: string): string | undefined;
   set(key: string, value: string): void;
   remove(key: string): boolean | void;
+  clearAll(): void;
 }
 
 /**
@@ -18,6 +19,7 @@ function memoryStore(): KeyValueStore {
     getString: (key) => map.get(key),
     set: (key, value) => void map.set(key, value),
     remove: (key) => map.delete(key),
+    clearAll: () => map.clear(),
   };
 }
 

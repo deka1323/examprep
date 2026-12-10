@@ -5,6 +5,8 @@ import type { Auth } from "../auth.ts";
 import type { PlayApi } from "../billing/play.ts";
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
+import { registerAccount } from "./account.ts";
+import { registerAds } from "./ads.ts";
 import { registerBilling } from "./billing.ts";
 import { registerCatalog } from "./catalog.ts";
 import type { StudentEnv } from "./context.ts";
@@ -12,10 +14,13 @@ import { registerFeed } from "./feed.ts";
 import { registerFitness } from "./fitness.ts";
 import { registerHome } from "./home.ts";
 import { registerLeaderboards } from "./leaderboards.ts";
+import { registerLibrary } from "./library.ts";
 import { registerLive } from "./live.ts";
 import { registerPractice } from "./practice.ts";
 import { registerProfile } from "./profile.ts";
+import { registerProgress } from "./progress.ts";
 import { registerSocial } from "./social.ts";
+import { registerStudy } from "./study.ts";
 import { registerTests } from "./tests.ts";
 
 /**
@@ -52,15 +57,20 @@ export function createStudentRouter({
   });
 
   registerProfile(app, { db });
+  registerAccount(app, { db, auth, redis, logger });
   registerCatalog(app, { db });
+  registerProgress(app, { db, redis });
   registerPractice(app, { db, redis });
   registerHome(app, { db, redis });
   registerFeed(app, { db, redis });
   registerFitness(app, { db });
   registerTests(app, { db, redis });
+  registerLibrary(app, { db, redis });
+  registerStudy(app, { db, redis });
   registerLeaderboards(app, { db, redis });
   registerLive(app, { db, redis });
-  registerSocial(app, { db });
+  registerSocial(app, { db, redis });
   registerBilling(app, { db, redis, play, logger });
+  registerAds(app, { db, redis });
   return app;
 }

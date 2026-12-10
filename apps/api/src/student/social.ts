@@ -2,6 +2,9 @@ import type { Database } from "@examprep/db";
 import { z } from "zod";
 
 import { readBody } from "../admin/http.ts";
+import { accessOf } from "../billing/access.ts";
+import { proRequired, quizLimitDetail, quizLimitHit, quizUsage } from "../billing/limits.ts";
+import type { Redis } from "../redis.ts";
 import { periodOf } from "../worker/leaderboards.ts";
 import type { StudentApp } from "./context.ts";
 import { loadQuestions } from "./questions.ts";
@@ -61,7 +64,7 @@ async function scoreboard(db: Database, quizId: string, userId: string, total: n
     }));
 }
 
-export function registerSocial(app: StudentApp, { db }: { db: Database }) {
+export function registerSocial(app: StudentApp, { db, redis }: { db: Database; redis: Redis }) {
   // ---- Challenges: "beat my score" ------------------------------------------------------------
 
   app.post("/challenges", async (c) => {
@@ -79,6 +82,11 @@ export function registerSocial(app: StudentApp, { db }: { db: Database }) {
     );
     if (!body.ok) return body.response;
     const userId = c.get("student").id;
+    // Challenges count as quizzes for the Basic plan's limits.
+    const { limits } = await accessOf(db, redis, userId, null);
+    const usage = await quizUsage(db, userId);
+    const hit = quizLimitHit(limits, usage, "create");
+    if (hit) return proRequired(c, "QUIZ_LIMIT", quizLimitDetail(limits, usage, hit));
     if (body.data.groupId) {
       const member = await db.groupMember.findUnique({
         where: { groupId_userId: { groupId: body.data.groupId, userId } },
@@ -159,12 +167,22 @@ export function registerSocial(app: StudentApp, { db }: { db: Database }) {
     const open = challenge.status === "OPEN" && challenge.expiresAt > new Date();
     const board = await scoreboard(db, challenge.quizId, userId, challenge.quiz.questionCount);
     const played = board.some((row) => row.isMe);
+    const isMine = challenge.creatorId === userId;
+    // Playing someone else's challenge counts toward the Basic plan's quizzes a week.
+    let limited: ReturnType<typeof quizLimitDetail> | null = null;
+    if (open && !played && !isMine) {
+      const { limits } = await accessOf(db, redis, userId, null);
+      const usage = await quizUsage(db, userId);
+      const hit = quizLimitHit(limits, usage, "join");
+      if (hit) limited = quizLimitDetail(limits, usage, hit);
+    }
     return c.json({
       inviteCode: challenge.inviteCode,
       quizId: challenge.quizId,
       examPaperId: challenge.quiz.examPaperId,
       creator: challenge.creator.profile?.displayName ?? "Aspirant",
-      isMine: challenge.creatorId === userId,
+      isMine,
+      limited,
       expiresAt: challenge.expiresAt,
       open,
       played,
@@ -172,7 +190,7 @@ export function registerSocial(app: StudentApp, { db }: { db: Database }) {
       board,
       // Questions come only to someone who can still play: one go each, while it is open.
       questions:
-        open && !played
+        open && !played && !limited
           ? await loadQuestions(
               db,
               challenge.quiz.questions.map((q) => q.questionId),

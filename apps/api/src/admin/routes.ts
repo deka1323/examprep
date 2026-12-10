@@ -6,7 +6,11 @@ import type { Auth } from "../auth.ts";
 import type { Redis } from "../redis.ts";
 import { audit } from "./audit.ts";
 import { BULK_BATCH_SIZE, bulkReview } from "./bulk-review.ts";
+import type { PlayApi } from "../billing/play.ts";
+import type { Logger } from "../logger.ts";
 import { registerBilling } from "./billing.ts";
+import { registerAdsAdmin } from "./ads.ts";
+import { registerPayments } from "./payments.ts";
 import { registerCoupons } from "./coupons.ts";
 import { registerEngineBudget } from "./engine-budget.ts";
 import { registerEngineJobs } from "./engine-jobs.ts";
@@ -17,6 +21,7 @@ import { isUniqueViolation, readBody } from "./http.ts";
 import { registerPet } from "./pet.ts";
 import { promoteDraft, PromoteError, REVIEWABLE_STATUSES } from "./promote.ts";
 import { registerProposals } from "./proposals.ts";
+import { registerNotes } from "./notes.ts";
 import { registerPyq } from "./pyq.ts";
 import { registerQuestions } from "./questions.ts";
 import { registerReferences } from "./references.ts";
@@ -28,6 +33,8 @@ interface AdminDeps {
   db: Database;
   auth: Auth;
   redis: Redis;
+  play: PlayApi;
+  logger: Logger;
 }
 
 const uuid = z.uuid();
@@ -39,7 +46,7 @@ const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joine
  * session (cookie from /api/auth sign-in); every change is written to the audit log in the same
  * transaction.
  */
-export function createAdminRouter({ db, auth, redis }: AdminDeps) {
+export function createAdminRouter({ db, auth, redis, play, logger }: AdminDeps) {
   const app = new Hono<AdminEnv>();
 
   app.use(async (c, next) => {
@@ -593,8 +600,11 @@ export function createAdminRouter({ db, auth, redis }: AdminDeps) {
   registerSyllabus(app, { db });
   registerTests(app, { db });
   registerBilling(app, { db, redis });
+  registerPayments(app, { db, redis, play, logger });
+  registerAdsAdmin(app, { db, redis });
   registerCoupons(app, { db });
   registerPyq(app, { db });
+  registerNotes(app, { db });
   registerReferences(app, { db });
   registerEngineBudget(app, { db });
   registerEngineJobs(app, { db });

@@ -4,6 +4,8 @@ import type { JWTVerifyGetKey } from "jose";
 import { createAdminRouter } from "./admin/routes.ts";
 import { createApp } from "./app.ts";
 import { playFromEnv, type PlayApi } from "./billing/play.ts";
+import type { FetchKeys } from "./billing/ads.ts";
+import { createEmailSender, type EmailSender } from "./mail.ts";
 import { createRtdnRouter } from "./billing/rtdn.ts";
 import { createStudentRouter } from "./student/routes.ts";
 import { consoleOtpSender, createAuth, disabledOtpSender, type OtpSender } from "./auth.ts";
@@ -15,10 +17,14 @@ import { createRedis } from "./redis.ts";
 export interface RuntimeOverrides {
   /** Integration tests capture OTP codes instead of logging them. */
   otp?: OtpSender;
+  /** Integration tests capture emailed codes instead of sending them. */
+  email?: EmailSender;
   /** Integration tests stand in for Google Play. */
   play?: PlayApi;
   /** Integration tests sign Play notifications with their own key. */
   rtdnKeys?: JWTVerifyGetKey;
+  /** Integration tests sign AdMob reward callbacks with their own key. */
+  rewardKeys?: FetchKeys;
 }
 
 /** Wires the real dependencies together. Used by the server and by integration tests. */
@@ -38,6 +44,8 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
     otp:
       overrides.otp ??
       (env.OTP_DELIVERY === "disabled" ? disabledOtpSender : consoleOtpSender(logger)),
+    email: overrides.email ?? createEmailSender(env, logger),
+    logger,
   });
 
   const play = overrides.play ?? playFromEnv(env);
@@ -60,9 +68,17 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
       redis: () => redis.ping(),
     },
     minSupportedBuild: cachedMinSupportedBuild(db),
-    admin: createAdminRouter({ db, auth, redis }),
+    admin: createAdminRouter({ db, auth, redis, play, logger }),
     student: createStudentRouter({ db, auth, redis, play, logger }),
-    billing: createRtdnRouter({ db, redis, play, logger, config: rtdn, keys: overrides.rtdnKeys }),
+    billing: createRtdnRouter({
+      db,
+      redis,
+      play,
+      logger,
+      config: rtdn,
+      keys: overrides.rtdnKeys,
+      rewardKeys: overrides.rewardKeys,
+    }),
   });
 
   async function close() {

@@ -50,6 +50,8 @@ export interface Me {
   id: string;
   isAnonymous: boolean;
   phoneNumber: string | null;
+  phoneNumberVerified?: boolean;
+  email?: string | null;
   profile: Profile | null;
   targets: Array<{ examPaperId: string; isPrimary: boolean }>;
   stats: {
@@ -281,6 +283,8 @@ export interface ChallengeView {
   expiresAt: string;
   open: boolean;
   played: boolean;
+  /** Basic: the week's quizzes are used up, so this one can't be played now (no questions). */
+  limited: Record<string, unknown> | null;
   questionCount: number;
   board: Array<{
     rank: number;
@@ -330,7 +334,14 @@ export type Tier = "FREE" | "BASIC" | "PRO";
 
 export interface TierLimits {
   dailyQuestions: number | null;
-  paidTests: boolean;
+  studyOneTopic: boolean;
+  notesOneSubject: boolean;
+  switchAfterDays: number;
+  mockTests: boolean;
+  progress: boolean;
+  quizCreatesPerDay: number | null;
+  quizCreatesPerWeek: number | null;
+  quizzesPerWeek: number | null;
   ads: boolean;
 }
 
@@ -366,6 +377,8 @@ export interface PlanSummary {
 
 export interface PlansView {
   plans: PlanView[];
+  /** When an all-exams pass bought now would end (15 days after the student's last exam). */
+  passEndsOn: string;
   tiers: Record<Tier, TierLimits>;
   current: PlanSummary;
   canBuy: boolean;

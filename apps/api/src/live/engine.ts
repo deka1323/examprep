@@ -39,6 +39,7 @@ export class LiveError extends Error {
   constructor(
     readonly code:
       | "NOT_FOUND"
+      | "QUIZ_LIMIT"
       | "FINISHED"
       | "FULL"
       | "NOT_HOST"
@@ -224,7 +225,12 @@ export async function joinLive(
   db: Database,
   redis: Redis,
   emit: Emitter,
-  input: { code: string; userId: string },
+  input: {
+    code: string;
+    userId: string;
+    /** May this student join one more quiz? Asked only for a first join of someone else's game. */
+    mayJoin?: () => Promise<boolean>;
+  },
   now = new Date(),
 ) {
   const session = await findByCode(db, input.code);
@@ -233,6 +239,14 @@ export async function joinLive(
   if (!state || state.phase === "finished" || state.phase === "cancelled")
     throw new LiveError("FINISHED", "this game has ended");
   const already = await redis.hexists(k.players(session.id), input.userId);
+  if (
+    !already &&
+    input.mayJoin &&
+    session.hostId !== input.userId &&
+    !session.isPublicEvent &&
+    !(await input.mayJoin())
+  )
+    throw new LiveError("QUIZ_LIMIT", "this week's quizzes are used up");
   if (!already) {
     if ((await redis.hlen(k.players(session.id))) >= session.maxPlayers)
       throw new LiveError("FULL", "this game is full");

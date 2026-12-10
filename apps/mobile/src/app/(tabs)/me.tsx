@@ -11,7 +11,6 @@ import {
   Card,
   Chip,
   HeroCard,
-  IconBadge,
   Message,
   PressableScale,
   Row,
@@ -24,18 +23,6 @@ import { api } from "@/lib/api.ts";
 import { startRevision } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { Home, Me, RevisionCounts } from "@/lib/types.ts";
-
-const SOURCES: Array<{
-  source: keyof RevisionCounts;
-  key: Key;
-  icon: "time" | "close-circle" | "help-circle" | "bookmark";
-  tone: "accent" | "bad" | "highlight" | "neutral";
-}> = [
-  { source: "due", key: "revisionDueToday", icon: "time", tone: "accent" },
-  { source: "mistakes", key: "mistakes", icon: "close-circle", tone: "bad" },
-  { source: "guesses", key: "guesses", icon: "help-circle", tone: "highlight" },
-  { source: "bookmarks", key: "bookmarks", icon: "bookmark", tone: "neutral" },
-];
 
 /** One row of a grouped list: a tinted icon square, a label, an optional value, a chevron. */
 function ListRow({
@@ -98,11 +85,11 @@ function ListRow({
 }
 
 /**
- * The student's own page: who they are, their XP and streak, lifetime numbers, revision piles,
- * and a grouped list for the plan, exams and settings.
+ * The student's own page: who they are, their XP and streak, lifetime numbers, and a grouped
+ * list for saved questions, the plan, exams and settings.
  */
 export default function MeScreen() {
-  const { c, space, palette } = useTheme();
+  const { space, palette } = useTheme();
   const { t } = useT();
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
   const revision = useQuery({
@@ -187,40 +174,20 @@ export default function MeScreen() {
         />
       </Row>
 
-      <Text variant="heading" weight="semibold">
-        {t("revision")}
-      </Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[3] }}>
-        {SOURCES.map(({ source, key, icon, tone }) => {
-          const count = revision.data?.[source] ?? 0;
-          return (
-            <Card
-              key={source}
-              onPress={async () => setEmpty(!(await startRevision(source, t(key))))}
-              accessibilityLabel={`${t(key)}: ${count}`}
-              style={{ width: "47.5%", gap: space[2] }}
-            >
-              <Row style={{ justifyContent: "space-between" }}>
-                <IconBadge icon={icon} tone={tone} size={36} />
-                <Text
-                  variant="title"
-                  weight="bold"
-                  color={count ? c.text : c.textMuted}
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {String(count)}
-                </Text>
-              </Row>
-              <Text weight="medium" numberOfLines={2}>
-                {t(key)}
-              </Text>
-            </Card>
-          );
-        })}
-      </View>
-      {empty ? <Message title={t("nothingToRevise")} /> : null}
-
       <Card style={{ padding: 0, gap: 0, overflow: "hidden" }}>
+        <ListRow
+          icon="stats-chart"
+          tint={palette.violet}
+          label={t("progTitle")}
+          onPress={() => router.push("/progress")}
+        />
+        <ListRow
+          icon="bookmark"
+          tint={palette.pink}
+          label={t("bookmarks")}
+          value={revision.data?.bookmarks ? String(revision.data.bookmarks) : undefined}
+          onPress={async () => setEmpty(!(await startRevision("bookmarks", t("bookmarks"))))}
+        />
         <ListRow
           icon="star"
           tint={palette.amber}
@@ -239,9 +206,16 @@ export default function MeScreen() {
           tint={palette.sky}
           label={t("settings")}
           onPress={() => router.push("/settings")}
+        />
+        <ListRow
+          icon="document-text"
+          tint={palette.teal}
+          label={t("legalTitle")}
+          onPress={() => router.push("/legal")}
           last
         />
       </Card>
+      {empty ? <Message title={t("nothingToRevise")} /> : null}
       <View style={{ height: space[4] }} />
     </Screen>
   );

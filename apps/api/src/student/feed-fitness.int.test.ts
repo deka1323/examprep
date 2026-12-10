@@ -172,9 +172,10 @@ describe("feed", () => {
 
   it("mixes all the student's exams and says which each question counts for", async () => {
     const token = await student([ids.pc!, ids.ad!]);
+    // Basic (free) students answer 15 a day, so a bigger feed is cut to 15.
     const feed = await json<Feed>("POST", "/v1/feed", { count: 20 }, token);
-    expect(feed.items).toHaveLength(20);
-    expect(new Set(feed.items.map((i) => i.question.id)).size).toBe(20);
+    expect(feed.items).toHaveLength(15);
+    expect(new Set(feed.items.map((i) => i.question.id)).size).toBe(15);
     expect(feed.papers.map((p) => p.id).sort()).toEqual([ids.pc, ids.ad].sort());
     const paths = new Set(feed.items.map((i) => i.question.topic!.path));
     expect(paths).toEqual(new Set(["maths/percentage", "gk/assam", "english/grammar"]));

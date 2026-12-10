@@ -81,6 +81,7 @@ model ExamPaper {
   entitlements         Entitlement[]
   purchases            Purchase[]
   contentItems         ContentItem[]
+  notes                Note[]
   leaderboardSnapshots LeaderboardSnapshot[]
   pyqImports           PyqImport[]
   referenceCollections ReferenceCollection[]
@@ -186,6 +187,7 @@ model Subject {
 
   topics               Topic[]
   syllabusSubjects     SyllabusSubject[]
+  notes                Note[]
   quizzes              Quiz[]
   testSections         TestSection[]
   attempts             Attempt[]

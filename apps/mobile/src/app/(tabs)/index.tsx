@@ -1,604 +1,429 @@
 import { Ionicons } from "@expo/vector-icons";
-import { FlashList } from "@shopify/flash-list";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Circle } from "react-native-svg";
-import type { CategoryColor } from "@examprep/ui-tokens";
 
-import { ExamChips } from "@/components/exam-chips.tsx";
-import { FeedCard } from "@/components/feed-card.tsx";
-import { Sheet } from "@/components/sheet.tsx";
-import { HomeHero } from "@/components/home-hero.tsx";
+import { Backdrop } from "@/components/backdrop.tsx";
+import { ExamSwitcher } from "@/components/exam-switcher.tsx";
+import { FeatureShortcut } from "@/components/feature-tile.tsx";
+import { AdBanner } from "@/components/ad-banner.tsx";
+import { ProBadge } from "@/components/pro-badge.tsx";
+import { Icon3D } from "@/components/icon3d.tsx";
+import { GoalScene } from "@/components/illustration.tsx";
+import { Rise, useMinute } from "@/components/motion.tsx";
 import {
-  Button,
-  Card,
-  Chip,
-  IconBadge,
-  Loading,
-  Message,
+  Avatar,
+  Gradient,
+  HeroCard,
   PressableScale,
   ProgressBar,
   Row,
   Text,
 } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
-import { api, ApiError, Offline, PaymentRequired } from "@/lib/api.ts";
-import { useMyExams } from "@/lib/exams.ts";
-import { activeFilterCount, feedRequest, useFeed } from "@/lib/feed.ts";
+import { api, Offline } from "@/lib/api.ts";
+import { useDaily } from "@/lib/daily.ts";
+import { useCurrentExam } from "@/lib/exams.ts";
+import { useMock } from "@/lib/mock.ts";
 import { refreshPack } from "@/lib/pack.ts";
+import { usePlan } from "@/lib/pro.ts";
 import { useSession } from "@/lib/session.ts";
 import { useSettings } from "@/lib/settings.ts";
-import { startDailyQuiz, startRevision } from "@/lib/start.ts";
+import { startDailyPractice } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
-import type { FeedItem, FeedPage, Home } from "@/lib/types.ts";
+import type { Home, Me } from "@/lib/types.ts";
 
-const GOALS = [10, 20, 30, 50, 100];
-const BREAK_AFTER_MS = 40 * 60 * 1000;
-const REASONS = [
-  "WRONG_ANSWER",
-  "WRONG_EXPLANATION",
-  "TYPO",
-  "UNCLEAR",
-  "TRANSLATION",
-  "OUTDATED",
-  "OTHER",
-] as const;
+const QUOTES: Key[] = [
+  "quote1",
+  "quote2",
+  "quote3",
+  "quote4",
+  "quote5",
+  "quote6",
+  "quote7",
+  "quote8",
+];
 
-type Row =
-  | { type: "question"; key: string; item: FeedItem }
-  | { type: "goal"; key: string }
-  | { type: "break"; key: string };
-
-function GoalRing({ done, goal }: { done: number; goal: number }) {
-  const { c } = useTheme();
-  const r = 16;
-  const circumference = 2 * Math.PI * r;
-  const share = Math.min(1, done / Math.max(1, goal));
-  return (
-    <View style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
-      <Svg width={40} height={40} style={{ position: "absolute" }}>
-        <Circle cx={20} cy={20} r={r} stroke={c.surfaceMuted} strokeWidth={4} fill="none" />
-        <Circle
-          cx={20}
-          cy={20}
-          r={r}
-          stroke={share >= 1 ? c.correct : c.accent}
-          strokeWidth={4}
-          fill="none"
-          strokeLinecap="round"
-          strokeDasharray={`${circumference * share} ${circumference}`}
-          transform="rotate(-90 20 20)"
-        />
-      </Svg>
-      <Text variant="caption" weight="bold" style={{ fontSize: 11 }}>
-        {String(done)}
-      </Text>
-    </View>
-  );
+function greetingKey(hour: number) {
+  if (hour < 12) return "greetMorning" as const;
+  if (hour < 17) return "greetAfternoon" as const;
+  return "greetEvening" as const;
 }
 
-/** A shortcut tile: an icon on its own tinted square, a label under it, an optional count. */
-function Shortcut({
-  icon,
-  label,
-  onPress,
-  tint,
-  badge,
-  done,
-}: {
-  icon: ComponentProps<typeof Ionicons>["name"];
-  label: string;
-  onPress: () => void;
-  tint: CategoryColor;
-  badge?: number;
-  /** Already done today: shown with a check, muted. */
-  done?: boolean;
-}) {
-  const { c, radius } = useTheme();
-  return (
-    <PressableScale
-      onPress={onPress}
-      haptics="light"
-      accessibilityRole="button"
-      accessibilityLabel={badge ? `${label}, ${badge}` : label}
-      style={{ width: 76, alignItems: "center", gap: 6 }}
-    >
-      <View
-        style={{
-          width: 60,
-          height: 60,
-          borderRadius: radius.lg,
-          backgroundColor: done ? c.surfaceMuted : tint.soft,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Ionicons
-          name={done ? "checkmark-circle" : icon}
-          size={26}
-          color={done ? c.textMuted : tint.onSoft}
-        />
-        {badge ? (
-          <View
-            style={{
-              position: "absolute",
-              right: -6,
-              top: -6,
-              minWidth: 22,
-              height: 22,
-              borderRadius: 11,
-              paddingHorizontal: 5,
-              backgroundColor: c.wrong,
-              borderWidth: 2,
-              borderColor: c.background,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text variant="caption" weight="bold" color={c.surface} style={{ fontSize: 11 }}>
-              {String(badge)}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      <Text
-        variant="caption"
-        weight="semibold"
-        numberOfLines={1}
-        color={done ? c.textMuted : c.text}
-        style={{ fontSize: 12 }}
-      >
-        {label}
-      </Text>
-    </PressableScale>
-  );
+/** The same thought all day, a new one each day. */
+function quoteOfDay(now: number): Key {
+  const day = Math.floor((now + 5.5 * 3600_000) / 86_400_000);
+  return QUOTES[day % QUOTES.length]!;
 }
 
 /**
- * Home: a feed of questions from all the student's exams, answered right in the card. The top
- * bar keeps the exams, streak and today's goal in view; the hero greets, shows the goal, streak
- * and exam countdown, and offers one next step; the shortcut row holds the daily quiz, revision,
- * mocks and a workout; chips narrow the feed in one tap.
+ * Home: a greeting and the exam, a thought for the day with today's goal, one big button for
+ * today's practice, and every feature as a large tile. Plain on purpose: everything the app
+ * does is one tap from here.
  */
 export default function HomeScreen() {
-  const { c, space, radius, palette } = useTheme();
-  const { t, pick } = useT();
-  const exams = useMyExams();
-  const filters = useFeed((s) => s.filters);
-  const setFilters = useFeed((s) => s.setFilters);
-  const answers = useFeed((s) => s.answers);
-  const breakShown = useFeed((s) => s.breakShown);
-  const sessionStartedAt = useFeed((s) => s.sessionStartedAt);
-  const dismissBreak = useFeed((s) => s.dismissBreak);
-  const dailyGoal = useSettings((s) => s.dailyGoal);
-  const updateSettings = useSettings((s) => s.update);
+  const { isPro } = usePlan();
+  const { c, space, radius, shadow } = useTheme();
+  const { t } = useT();
+  const now = useMinute();
+  const exams = useCurrentExam();
   const packSize = useSettings((s) => s.packSize);
-  const current = useSession((s) => s.current);
-  const [reporting, setReporting] = useState<string | null>(null);
-  const [reported, setReported] = useState(false);
-  const [goalOpen, setGoalOpen] = useState(false);
+  const dailyGoal = useSettings((s) => s.dailyGoal);
+  const session = useSession((s) => s.current);
+  const mock = useMock((s) => s.current);
   const [starting, setStarting] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [notice, setNotice] = useState<string | null>(null);
 
   const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
-  const primary = exams.papers.find((p) => p.isPrimary) ?? exams.papers[0] ?? null;
-  const scopeKey = filters.paperIds?.join(",") ?? "all";
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
+  const primaryId = exams.papers.find((p) => p.isPrimary)?.id ?? exams.papers[0]?.id;
 
-  // Keep questions on the phone for when there is no connection.
+  // Keep questions on the phone for practice without a connection.
   useEffect(() => {
-    if (primary?.id) refreshPack(primary.id, packSize).catch(() => undefined);
-  }, [primary?.id, packSize]);
+    if (primaryId) refreshPack(primaryId, packSize).catch(() => undefined);
+  }, [primaryId, packSize]);
 
-  // The "take a break" card checks the clock once a minute.
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const loaded = useRef<string[]>([]);
-  const feed = useInfiniteQuery({
-    queryKey: ["feed", scopeKey, filters, exams.ids.join(",")],
-    enabled: exams.ids.length > 0,
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      api<FeedPage>("/feed", {
-        method: "POST",
-        body: feedRequest(filters, pageParam === 0 ? [] : loaded.current),
-      }),
-    getNextPageParam: (last, pages) => (last.items.length > 0 ? pages.length : undefined),
-    staleTime: 10 * 60 * 1000,
-  });
-
-  const items = useMemo(() => {
-    const seen = new Set<string>();
-    return (feed.data?.pages ?? [])
-      .flatMap((p) => p.items)
-      .filter((item) => (seen.has(item.question.id) ? false : (seen.add(item.question.id), true)));
-  }, [feed.data]);
-  loaded.current = items.map((i) => i.question.id);
-  const papers = feed.data?.pages[0]?.papers ?? [];
-
-  // Answers given since the home numbers were fetched (the server already counts older ones).
-  const answeredToday =
-    (home.data?.today.answered ?? 0) +
-    Object.values(answers).filter((a) => a.at > home.dataUpdatedAt).length;
-  const goal = home.data?.today.goal ?? dailyGoal;
+  const name = me.data?.isAnonymous ? null : me.data?.profile?.displayName?.split(" ")[0] || null;
+  const daily = useDaily();
+  const answered = daily.data?.answered ?? home.data?.today.answered ?? 0;
+  const goal = daily.data?.goal ?? home.data?.today.goal ?? dailyGoal;
+  const done = answered >= goal;
   const streak = home.data?.streak.current ?? 0;
-  const nearest = papers
-    .filter((p) => p.daysLeft !== null && p.daysLeft >= 0)
-    .sort((a, b) => a.daysLeft! - b.daysLeft!)[0];
-  const labels = Object.fromEntries(exams.papers.map((p) => [p.id, p.label]));
-  const showBreak = !breakShown && now - sessionStartedAt > BREAK_AFTER_MS;
+  const several = exams.papers.length > 1;
 
-  const rows: Row[] = [];
-  items.forEach((item, index) => {
-    rows.push({ type: "question", key: item.question.id, item });
-    if (index === 5) rows.push({ type: "goal", key: "goal" });
-    if (index === 11 && showBreak) rows.push({ type: "break", key: "break" });
-  });
-
-  const limitHit = feed.error instanceof PaymentRequired;
-  const noExams =
-    (!exams.loading && exams.ids.length === 0) ||
-    (feed.error instanceof ApiError && feed.error.code === "NO_EXAMS");
-  const filterCount = activeFilterCount(filters);
-
-  async function report(reason: (typeof REASONS)[number]) {
-    const id = reporting;
-    setReporting(null);
-    if (!id) return;
-    await api(`/questions/${id}/report`, {
-      method: "POST",
-      body: { reason, language: useSettings.getState().questionLanguage === "as" ? "AS" : "EN" },
-    }).catch(() => undefined);
-    setReported(true);
-    setTimeout(() => setReported(false), 2500);
+  function say(text: string) {
+    setNotice(text);
+    setTimeout(() => setNotice(null), 3000);
   }
 
-  const dailyOpen = Boolean(home.data?.dailyQuiz && home.data.paper && !home.data.dailyQuiz.done);
-  async function startDaily() {
-    if (!home.data?.paper || home.data.dailyQuiz?.done || starting) return;
+  async function practise() {
+    if (starting) return;
     setStarting(true);
     try {
-      await startDailyQuiz(home.data.paper.id, t("dailyQuiz"));
+      const ok = await startDailyPractice(exams.ids.length ? exams.ids : null, t("dailyTitle"));
+      if (!ok) say(t("practiceNone"));
+    } catch (error) {
+      say(error instanceof Offline ? t("offline") : t("somethingWrong"));
     } finally {
       setStarting(false);
     }
   }
-  // One clear next step: finish the open set, else today's quiz, else practice.
-  const action = current
-    ? {
-        title: t("continue"),
-        subtitle: `${t("continueCard")} · ${current.title}`,
-        icon: "play" as const,
-        onPress: () => router.push("/session"),
-      }
-    : dailyOpen
-      ? {
-          title: t("homeStartDaily"),
-          icon: "sunny" as const,
-          onPress: () => void startDaily(),
-          loading: starting,
-        }
-      : {
-          title: t("homePractise"),
-          icon: "book" as const,
-          onPress: () => router.push("/(tabs)/study"),
-        };
 
-  const header = (
-    <View style={{ gap: space[4], paddingBottom: space[3] }}>
-      <HomeHero
-        answered={answeredToday}
-        goal={goal}
-        streak={streak}
-        exam={
-          nearest
-            ? {
-                label: labels[nearest.id] ?? pick(nearest.exam),
-                daysLeft: nearest.daysLeft!,
-                onPress: () => router.push("/exam-info"),
-              }
-            : null
-        }
-        action={action}
-      />
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: space[1], paddingTop: space[1] }}
-      >
-        {home.data?.dailyQuiz && home.data.paper ? (
-          <Shortcut
-            icon="sunny"
-            label={t("storyDaily")}
-            tint={palette.amber}
-            done={home.data.dailyQuiz.done}
-            onPress={() => void startDaily()}
-          />
-        ) : null}
-        <Shortcut
-          icon="refresh"
-          label={t("storyRevision")}
-          tint={palette.indigo}
-          badge={home.data?.revisionDue || undefined}
-          onPress={() => void startRevision("due", t("storyRevision"))}
-        />
-        <Shortcut
-          icon="clipboard"
-          label={t("storyMocks")}
-          tint={palette.violet}
-          onPress={() => router.push("/(tabs)/study")}
-        />
-        <Shortcut
-          icon="pulse"
-          label={t("storyWorkout")}
-          tint={palette.green}
-          onPress={() => router.push("/(tabs)/fitness")}
-        />
-      </ScrollView>
-      {reported ? (
-        <Text variant="caption" color={c.correct}>
-          {t("feedReported")}
-        </Text>
-      ) : null}
-    </View>
-  );
+  const tiles = [
+    {
+      key: "daily",
+      art: "bullseye" as const,
+      color: "orange" as const,
+      title: t("featDaily"),
+      onPress: () => router.push("/daily"),
+    },
+    {
+      key: "mocks",
+      art: "stopwatch" as const,
+      color: "violet" as const,
+      title: t("featMocks"),
+      onPress: () => router.push("/mock-tests"),
+    },
+    {
+      key: "pyq",
+      art: "scroll" as const,
+      color: "sky" as const,
+      title: t("featPyq"),
+      onPress: () => router.push("/pyq"),
+    },
+    {
+      key: "study",
+      art: "books" as const,
+      color: "indigo" as const,
+      title: t("featStudy"),
+      onPress: () => router.push("/study"),
+    },
+    {
+      key: "notes",
+      art: "notebook" as const,
+      color: "teal" as const,
+      title: t("featNotes"),
+      onPress: () => router.push("/(tabs)/notes"),
+    },
+    {
+      key: "quizzes",
+      art: "trophy" as const,
+      color: "pink" as const,
+      title: t("featQuizzes"),
+      onPress: () => router.push("/quizzes"),
+    },
+  ];
+  const rows = [0, 3].map((i) => tiles.slice(i, i + 3));
+
+  const resume = mock
+    ? {
+        title: mock.titleEn,
+        onPress: () => router.push("/mock"),
+      }
+    : session
+      ? { title: session.title, onPress: () => router.push("/session") }
+      : null;
 
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: c.background }}>
-      <View
-        style={{
-          paddingHorizontal: space[4],
-          paddingTop: space[2],
-          paddingBottom: space[2],
-          gap: space[2],
-        }}
+      <Backdrop tone="violet" />
+      <ScrollView
+        contentContainerStyle={{ padding: space[4], gap: space[4], paddingBottom: space[12] }}
+        refreshControl={
+          <RefreshControl
+            refreshing={home.isRefetching}
+            onRefresh={() => {
+              void home.refetch();
+              void daily.refetch();
+              void exams.refetch();
+            }}
+            tintColor={c.accent}
+            colors={[c.accent]}
+          />
+        }
       >
-        <Row>
-          <Pressable
-            onPress={() => router.push("/my-exams")}
-            accessibilityRole="button"
-            style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
-          >
-            <Row style={{ gap: 4 }}>
-              <Text variant="heading" weight="bold">
-                {t("feedAllExams")}
+        {/* Greeting, exam and streak */}
+        <Rise index={0}>
+          <Row style={{ alignItems: "center", gap: space[3] }}>
+            <PressableScale
+              onPress={() => router.push("/(tabs)/me")}
+              accessibilityRole="button"
+              accessibilityLabel={t("tabMe")}
+              scale={0.92}
+            >
+              <Avatar name={name ?? t("guestName")} size={46} />
+            </PressableScale>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text variant="caption" color={c.textMuted}>
+                {t(greetingKey(new Date(now).getHours()))}
               </Text>
-              <Ionicons name="chevron-down" size={18} color={c.text} />
-            </Row>
-            <Text variant="caption" color={c.textMuted} numberOfLines={1}>
-              {exams.papers.map((p) => p.label).join(" · ") || t("feedChooseExams")}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => router.push("/(tabs)/me")}
-            accessibilityRole="button"
-            accessibilityLabel={t("streakDays", { n: streak })}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: space[2],
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 4,
-            }}
-          >
-            <Ionicons name="flame" size={20} color={streak > 0 ? c.caution : c.textMuted} />
-            <Text weight="bold" color={streak > 0 ? c.caution : c.textMuted}>
-              {String(streak)}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setGoalOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`${t("todayGoal")}: ${t("goalProgress", { n: answeredToday, goal })}`}
-            style={{ minHeight: 44, justifyContent: "center" }}
-          >
-            <GoalRing done={answeredToday} goal={goal} />
-          </Pressable>
-        </Row>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: space[2], alignItems: "center" }}
-        >
-          <Pressable
-            onPress={() => router.push("/feed-filter")}
-            accessibilityRole="button"
-            accessibilityLabel={t("feedFilter")}
-            style={{
-              minHeight: 40,
-              paddingHorizontal: space[3],
-              borderRadius: radius.pill,
-              borderWidth: 1,
-              borderColor: filterCount ? c.accent : c.border,
-              backgroundColor: c.surface,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <Ionicons name="options-outline" size={16} color={filterCount ? c.accent : c.text} />
-            <Text variant="caption" weight="semibold" color={filterCount ? c.accent : c.text}>
-              {filterCount ? `${t("feedFilter")} · ${filterCount}` : t("feedFilter")}
-            </Text>
-          </Pressable>
-          <ExamChips
-            papers={exams.papers}
-            value={filters.paperIds?.length === 1 ? filters.paperIds[0]! : null}
-            onChange={(id) =>
-              setFilters({ paperIds: id ? [id] : null, subjectId: null, topicIds: [] })
-            }
-          />
-          {filters.topicIds.length || filters.subjectId ? (
-            <Chip
-              label={`${t("filterTopics")} ✕`}
-              tone="warn"
-              onPress={() => setFilters({ topicIds: [], subjectId: null })}
-            />
-          ) : null}
-        </ScrollView>
-      </View>
-
-      {noExams ? (
-        <View style={{ padding: space[4] }}>
-          <Message
-            icon="school-outline"
-            title={t("feedChooseExams")}
-            body={t("feedChooseExamsBody")}
-            action={t("change")}
-            onAction={() => router.push("/my-exams")}
-          />
-        </View>
-      ) : (
-        <FlashList
-          data={rows}
-          keyExtractor={(row) => row.key}
-          getItemType={(row) =>
-            row.type === "question" ? (row.item.question.optionCount === 4 ? "q4" : "q") : row.type
-          }
-          contentContainerStyle={{ padding: space[4], paddingBottom: space[12] }}
-          ItemSeparatorComponent={() => <View style={{ height: space[3] }} />}
-          ListHeaderComponent={header}
-          onEndReached={() => {
-            if (feed.hasNextPage && !feed.isFetchingNextPage && !feed.isError)
-              void feed.fetchNextPage();
-          }}
-          onEndReachedThreshold={1.5}
-          refreshing={feed.isRefetching && !feed.isFetchingNextPage}
-          onRefresh={() => {
-            void home.refetch();
-            void feed.refetch();
-          }}
-          renderItem={({ item: row }) => {
-            if (row.type === "question")
-              return (
-                <FeedCard
-                  item={row.item}
-                  paperLabels={labels}
-                  paperCount={filters.paperIds?.length ?? exams.ids.length}
-                  primaryPaperId={primary?.id ?? null}
-                  onReport={setReporting}
-                />
-              );
-            if (row.type === "goal") {
-              const left = Math.max(0, goal - answeredToday);
-              return (
-                <Card elevation="md" style={{ gap: space[3] }}>
-                  <Row>
-                    <IconBadge icon={left === 0 ? "trophy" : "flag"} tone="highlight" />
-                    <View style={{ flex: 1 }}>
-                      <Text weight="bold">{t("feedGoalCard", { n: answeredToday, goal })}</Text>
-                      <Text variant="caption" color={c.textMuted}>
-                        {left === 0 ? t("feedGoalDone") : t("feedGoalLeft", { n: left })}
-                      </Text>
-                    </View>
-                  </Row>
-                  <ProgressBar
-                    value={answeredToday / Math.max(1, goal)}
-                    color={left === 0 ? c.correct : undefined}
-                  />
-                  <Button
-                    title={t("feedChangeGoal")}
-                    variant="ghost"
-                    onPress={() => setGoalOpen(true)}
-                    style={{ minHeight: 40 }}
-                  />
-                </Card>
-              );
-            }
-            return (
-              <Card
-                elevation="flat"
-                style={{ backgroundColor: c.correctSurface, borderColor: c.correctSurface }}
-              >
-                <Row style={{ alignItems: "flex-start" }}>
-                  <IconBadge icon="walk" tone="good" />
-                  <Text color={c.correct} style={{ flex: 1 }}>
-                    {t("feedBreak")}
-                  </Text>
-                </Row>
-                <Button title={t("feedBreakDone")} variant="secondary" onPress={dismissBreak} />
-              </Card>
-            );
-          }}
-          ListEmptyComponent={
-            feed.isPending ? (
-              <Loading />
-            ) : feed.isError && !limitHit ? (
-              <Message
-                icon={
-                  feed.error instanceof Offline ? "cloud-offline-outline" : "alert-circle-outline"
-                }
-                title={feed.error instanceof Offline ? t("offline") : t("somethingWrong")}
-                action={t("retry")}
-                onAction={() => feed.refetch()}
-              />
-            ) : limitHit ? null : (
-              <Message title={t("feedEmpty")} icon="search-outline" />
-            )
-          }
-          ListFooterComponent={
-            feed.isFetchingNextPage ? (
-              <Loading />
-            ) : limitHit ? (
-              <Message
-                icon="lock-closed-outline"
-                title={t("feedLimit")}
-                action={t("upgrade")}
-                onAction={() =>
-                  router.push({ pathname: "/plans", params: { reason: "DAILY_LIMIT" } })
-                }
-              />
-            ) : items.length > 0 && !feed.hasNextPage ? (
-              <Text
-                variant="caption"
-                color={c.textMuted}
-                style={{ textAlign: "center", padding: space[4] }}
-              >
-                {t("feedEnd")}
+              <Text variant="heading" weight="bold" numberOfLines={1}>
+                {name ? t("homeHello", { name }) : t("appName")}
               </Text>
-            ) : null
-          }
-        />
-      )}
-
-      <Sheet visible={reporting !== null} onClose={() => setReporting(null)}>
-        <Text variant="heading" weight="semibold">
-          {t("report")}
-        </Text>
-        {REASONS.map((reason) => (
-          <Button
-            key={reason}
-            title={t(`reason${reason}` as Key)}
-            variant="secondary"
-            onPress={() => report(reason)}
-          />
-        ))}
-      </Sheet>
-
-      <Sheet visible={goalOpen} onClose={() => setGoalOpen(false)}>
-        <Text variant="heading" weight="semibold">
-          {t("chooseGoal")}
-        </Text>
-        <Row style={{ flexWrap: "wrap" }}>
-          {GOALS.map((n) => (
-            <Chip
-              key={n}
-              label={t("goalQuestions", { n })}
-              selected={goal === n}
-              onPress={() => {
-                updateSettings({ dailyGoal: n });
-                setGoalOpen(false);
-                void home.refetch();
+            </View>
+            <PressableScale
+              onPress={() => router.push("/(tabs)/me")}
+              accessibilityRole="button"
+              accessibilityLabel={t("streakDays", { n: streak })}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                minHeight: 40,
+                paddingHorizontal: space[3],
+                borderRadius: radius.pill,
+                backgroundColor: streak ? c.highlightSoft : c.surfaceMuted,
               }}
-            />
-          ))}
-        </Row>
-      </Sheet>
+            >
+              <Icon3D name="fire" size={20} style={{ opacity: streak ? 1 : 0.5 }} />
+              <Text weight="bold" color={streak ? c.onHighlightSoft : c.textMuted}>
+                {String(streak)}
+              </Text>
+            </PressableScale>
+          </Row>
+        </Rise>
+
+        <Rise index={1}>
+          <ExamSwitcher />
+        </Rise>
+
+        {/* Thought for the day, with today's goal */}
+        <Rise index={2}>
+          <HeroCard style={{ gap: space[3], paddingRight: space[3] }}>
+            <Row style={{ alignItems: "flex-start", gap: space[2] }}>
+              <View style={{ flex: 1, gap: space[2], paddingTop: space[1] }}>
+                <Text
+                  variant="caption"
+                  weight="semibold"
+                  style={{ opacity: 0.85, letterSpacing: 0.5 }}
+                >
+                  {t("homeQuoteLabel").toUpperCase()}
+                </Text>
+                <Text variant="heading" weight="bold">
+                  {`“${t(quoteOfDay(now))}”`}
+                </Text>
+              </View>
+              <GoalScene size={96} />
+            </Row>
+          </HeroCard>
+        </Rise>
+
+        {/* Continue an open set or mock */}
+        {resume ? (
+          <Rise index={3}>
+            <PressableScale
+              onPress={resume.onPress}
+              haptics="light"
+              accessibilityRole="button"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space[3],
+                padding: space[3],
+                borderRadius: radius.lg,
+                backgroundColor: c.accentSoft,
+              }}
+            >
+              <Ionicons name="play-circle" size={30} color={c.onAccentSoft} />
+              <View style={{ flex: 1 }}>
+                <Text variant="caption" color={c.onAccentSoft}>
+                  {t("homeResume")}
+                </Text>
+                <Text weight="bold" color={c.onAccentSoft} numberOfLines={1}>
+                  {resume.title}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={c.onAccentSoft} />
+            </PressableScale>
+          </Rise>
+        ) : null}
+
+        {/* Daily practice: today's goal, and the one big button */}
+        <Rise index={4}>
+          <View
+            style={{
+              padding: space[4],
+              gap: space[3],
+              borderRadius: radius.card,
+              overflow: "hidden",
+              boxShadow: shadow.md,
+            }}
+          >
+            <Gradient colors={done ? ["#15803D", "#22C55E"] : ["#EA580C", "#F59E0B"]} />
+            <PressableScale
+              onPress={() => router.push("/daily")}
+              haptics="light"
+              scale={0.98}
+              accessibilityRole="button"
+              accessibilityLabel={t("dailyTitle")}
+              style={{ gap: space[3] }}
+            >
+              <Row style={{ gap: space[3], alignItems: "center" }}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    variant="caption"
+                    weight="semibold"
+                    color="#FFFFFF"
+                    style={{ opacity: 0.9, letterSpacing: 0.5 }}
+                  >
+                    {t("dailyTitle").toUpperCase()}
+                  </Text>
+                  <Text variant="heading" weight="bold" color="#FFFFFF">
+                    {done ? t("dailyDoneTitle") : t("dailyHomeBody", { n: answered, goal })}
+                  </Text>
+                  <Text
+                    variant="caption"
+                    color="#FFFFFF"
+                    style={{ opacity: 0.92 }}
+                    numberOfLines={1}
+                  >
+                    {several || !exams.current
+                      ? t("dailyFromAll")
+                      : t("dailyFromOne", { exam: exams.current.label })}
+                  </Text>
+                </View>
+                <Icon3D name={done ? "party" : "bullseye"} size={64} />
+              </Row>
+              <ProgressBar
+                value={answered / Math.max(1, goal)}
+                color="#FFFFFF"
+                trackColor="rgba(255,255,255,0.3)"
+              />
+            </PressableScale>
+            <PressableScale
+              onPress={() => (done ? router.push("/daily-review") : void practise())}
+              disabled={starting}
+              haptics="light"
+              accessibilityRole="button"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: space[2],
+                minHeight: 48,
+                borderRadius: radius.pill,
+                backgroundColor: "#FFFFFF",
+              }}
+            >
+              {starting ? (
+                <ActivityIndicator color="#EA580C" />
+              ) : (
+                <Ionicons
+                  name={done ? "refresh" : "play"}
+                  size={18}
+                  color={done ? "#15803D" : "#EA580C"}
+                />
+              )}
+              <Text weight="bold" color={done ? "#15803D" : "#EA580C"}>
+                {done
+                  ? t("dailyRevise")
+                  : answered
+                    ? t("dailyContinue", { n: goal - answered })
+                    : t("dailyStart")}
+              </Text>
+            </PressableScale>
+          </View>
+        </Rise>
+
+        {notice ? (
+          <Text variant="caption" color={c.caution} style={{ textAlign: "center" }}>
+            {notice}
+          </Text>
+        ) : null}
+
+        {/* Progress: readiness, syllabus and accuracy for the exam */}
+        <Rise index={5}>
+          <PressableScale
+            onPress={() => router.push("/progress")}
+            haptics="light"
+            accessibilityRole="button"
+            accessibilityLabel={t("progHomeTitle")}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: space[3],
+              padding: space[3],
+              borderRadius: radius.card,
+              backgroundColor: c.surface,
+              borderWidth: 1,
+              borderColor: c.border,
+              boxShadow: shadow.sm,
+            }}
+          >
+            <Icon3D name="chart" size={40} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text weight="bold">{t("progHomeTitle")}</Text>
+              <Text variant="caption" color={c.textMuted}>
+                {t("progHomeSub")}
+              </Text>
+            </View>
+            {isPro ? null : <ProBadge />}
+            <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
+          </PressableScale>
+        </Rise>
+
+        <AdBanner placement="HOME_BANNER" />
+
+        {/* Every feature */}
+        <Rise index={6}>
+          <Text variant="heading" weight="bold">
+            {t("homeEverything")}
+          </Text>
+        </Rise>
+        <Rise index={7}>
+          <View style={{ gap: space[3] }}>
+            {rows.map((row) => (
+              <Row key={row[0]!.key} style={{ gap: space[3], alignItems: "stretch" }}>
+                {row.map(({ key, ...tile }) => (
+                  <FeatureShortcut key={key} {...tile} />
+                ))}
+              </Row>
+            ))}
+          </View>
+        </Rise>
+      </ScrollView>
     </SafeAreaView>
   );
 }

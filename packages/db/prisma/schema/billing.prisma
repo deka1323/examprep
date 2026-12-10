@@ -173,8 +173,10 @@ enum PurchaseState {
 /// date by real-time developer notifications.
 model Purchase {
   id                  String        @id @default(uuid(7)) @db.Uuid
-  userId              String        @map("user_id") @db.Uuid
-  user                User          @relation(fields: [userId], references: [id])
+  /// Null once the student deleted their account: the record itself is kept (tax and
+  /// accounting law), with nothing left that identifies the person.
+  userId              String?       @map("user_id") @db.Uuid
+  user                User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
   planId              String        @map("plan_id") @db.Uuid
   plan                Plan          @relation(fields: [planId], references: [id])
   offerId             String?       @map("offer_id") @db.Uuid
@@ -197,13 +199,18 @@ model Purchase {
   expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(3)
   /// Latest raw response from Play, for support and audits.
   raw                 Json?
+  /// Set when staff refunded it from the admin panel (Play refunds report back as voided).
+  refundedAt          DateTime?     @map("refunded_at") @db.Timestamptz(3)
+  refundReason        String?       @map("refund_reason")
   createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   entitlements Entitlement[]
   redemption   CouponRedemption?
+  events       PurchaseEvent[]
 
   @@index([userId, state])
+  @@index([createdAt])
   @@index([expiresAt])
   @@map("purchases")
 }
@@ -295,4 +302,79 @@ model AdRewardGrant {
 
   @@index([userId, createdAt])
   @@map("ad_reward_grants")
+}
+
+enum PurchaseEventSource {
+  /// The app reported the purchase (checkout or restore).
+  APP
+  /// A Play real-time developer notification.
+  RTDN
+  /// The scheduled reconcile with Play.
+  RECONCILE
+  /// Staff, from the admin panel.
+  ADMIN
+}
+
+/// Everything that happened to a purchase, in order: each report, notification, check and staff
+/// action, with Play's answer. The admin panel shows it as the purchase's timeline.
+model PurchaseEvent {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  purchaseId    String?             @map("purchase_id") @db.Uuid
+  purchase      Purchase?           @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  purchaseToken String              @map("purchase_token")
+  source        PurchaseEventSource
+  /// What happened, e.g. "verified", "acknowledged", "voided", "refund", "grant", "error".
+  type          String
+  state         PurchaseState?
+  /// Staff who acted (ADMIN events).
+  actorId       String?             @map("actor_id") @db.Uuid
+  detail        Json?
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([purchaseId, createdAt])
+  @@index([createdAt])
+  @@map("purchase_events")
+}
+
+enum FreeChoiceKind {
+  /// The one topic of a subject a Basic student studies.
+  STUDY_TOPIC
+  /// The one subject whose notes a Basic student reads.
+  NOTES_SUBJECT
+}
+
+/// What a Basic (free) student chose to use for free: one Study topic per subject, one notes
+/// subject. It can be changed after a waiting time (30 days by default).
+model FreeChoice {
+  userId   String         @map("user_id") @db.Uuid
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind     FreeChoiceKind
+  /// The subject id for a Study topic; "" for the notes subject.
+  scope    String
+  choiceId String         @map("choice_id") @db.Uuid
+  chosenAt DateTime       @default(now()) @map("chosen_at") @db.Timestamptz(3)
+
+  @@id([userId, kind, scope])
+  @@map("free_choices")
+}
+
+enum AdEventKind {
+  REQUESTED
+  SHOWN
+  CLICKED
+  FAILED
+  REWARDED
+}
+
+/// Ad counts per day, placement and kind of event, as the app reports them. Earnings come from
+/// AdMob's own reports.
+model AdDailyStat {
+  date      DateTime    @db.Date
+  placement String
+  event     AdEventKind
+  count     Int         @default(0)
+  users     Int         @default(0)
+
+  @@id([date, placement, event])
+  @@map("ad_daily_stats")
 }

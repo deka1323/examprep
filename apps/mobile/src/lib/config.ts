@@ -1,8 +1,18 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
+/**
+ * The computer running Metro, as the phone sees it (e.g. "10.0.0.5"). On a phone "localhost" is
+ * the phone itself, so in development the app reaches the local API through this address.
+ */
+function devHost(): string {
+  if (Platform.OS === "web") return "localhost";
+  const hostUri = Constants.expoConfig?.hostUri; // "10.0.0.5:8081"
+  return hostUri?.split(":")[0] || "localhost";
+}
+
 /** The API. Set EXPO_PUBLIC_API_URL per build profile; development defaults to the local API. */
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000";
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost()}:4000`;
 
 /**
  * Live quizzes (Socket.IO). In production Nginx serves /socket.io/ on the API's domain; in
@@ -10,7 +20,7 @@ export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000
  */
 export const REALTIME_URL =
   process.env.EXPO_PUBLIC_REALTIME_URL ??
-  (API_URL.includes("localhost") ? "http://localhost:4100" : API_URL);
+  (process.env.EXPO_PUBLIC_API_URL ? API_URL : `http://${devHost()}:4100`);
 
 /** This build's number, sent with every request so the API can ask old builds to update. */
 export const APP_BUILD = Number(

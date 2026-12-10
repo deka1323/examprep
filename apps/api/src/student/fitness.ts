@@ -83,7 +83,7 @@ const day = (date: string) => new Date(`${date}T00:00:00Z`);
 type Db = Database | Tx;
 
 /** Everything milestones look at, read in a handful of grouped queries. */
-async function fitnessRecord(db: Db, userId: string, today: string): Promise<FitnessRecord> {
+export async function fitnessRecord(db: Db, userId: string, today: string): Promise<FitnessRecord> {
   const [longest, week, todayLogs, best, efforts, anyLog, anyActivity] = await Promise.all([
     db.fitnessActivity.groupBy({
       by: ["kind"],
@@ -160,7 +160,7 @@ function shapeActivity<T extends { date: Date }>(a: T) {
 }
 
 /** Physical-test standards of the student's exams, with their best against each. */
-async function petReadiness(db: Database, userId: string, record: FitnessRecord) {
+export async function petReadiness(db: Database, userId: string, record: FitnessRecord) {
   const [targets, profile] = await Promise.all([
     db.userTargetExam.findMany({
       where: { userId },

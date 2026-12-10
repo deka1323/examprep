@@ -1,4 +1,4 @@
-import type { Database, Prisma } from "@examprep/db";
+import type { Database, Prisma, PurchaseEventSource } from "@examprep/db";
 
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
@@ -15,6 +15,7 @@ export class PurchaseError extends Error {
       | "UNKNOWN_PLAN"
       | "WRONG_ACCOUNT"
       | "TOKEN_IN_USE"
+      | "ACCOUNT_DELETED"
       | "PAPER_REQUIRED"
       | "UNKNOWN_PAPER",
     message: string,
@@ -40,34 +41,107 @@ export function accessWindow(
   return { startsAt: purchase.startsAt ?? now, endsAt: purchase.expiresAt };
 }
 
+/** Pro lasts this long after the student's last exam, so results and answer keys can be studied. */
+export const PASS_AFTER_EXAM_DAYS = 15;
+/** With no exam date announced yet. */
+export const PASS_NO_DATE_DAYS = 365;
+/** Never shorter than this, and never longer than the cap, even if exams keep moving. */
+export const PASS_MIN_DAYS = 30;
+export const PASS_MAX_DAYS = 548;
+
+/** The last scheduled exam date of these papers after `after` (null when none is announced). */
+async function lastExamDate(db: Database, paperIds: string[], after: Date) {
+  if (!paperIds.length) return null;
+  const papers = await db.examPaper.findMany({
+    where: { id: { in: paperIds } },
+    select: { id: true, examId: true },
+  });
+  let last: Date | null = null;
+  for (const paper of papers) {
+    const event = await db.examEvent.findFirst({
+      where: {
+        type: "EXAM",
+        startsAt: { gt: after },
+        OR: [{ examPaperId: null }, { examPaperId: paper.id }],
+        cycle: { examId: paper.examId, status: { notIn: ["COMPLETED", "CANCELLED"] } },
+      },
+      orderBy: { startsAt: "desc" },
+      select: { startsAt: true, endsAt: true },
+    });
+    const end = event ? (event.endsAt ?? event.startsAt) : null;
+    if (end && (!last || end > last)) last = end;
+  }
+  return last;
+}
+
 /**
- * When an exam pass ends: a week after the paper's last scheduled exam date, so results and
- * answer keys can still be studied. With no date announced yet, a year. Never less than 30 days.
+ * When an exam pass ends: 15 days after the last exam it is for. A single-exam pass follows its
+ * paper; an all-exams pass (Pro) follows every exam the student has chosen. With no date
+ * announced yet, a year. Never less than 30 days, never more than 18 months.
  */
-export async function examPassEnd(db: Database, examPaperId: string | null, start: Date) {
-  const fallback = new Date(start.getTime() + 365 * DAY_MS);
-  if (!examPaperId) return fallback;
-  const paper = await db.examPaper.findUnique({
-    where: { id: examPaperId },
-    select: { examId: true },
-  });
-  if (!paper) return fallback;
-  const last = await db.examEvent.findFirst({
-    where: {
-      type: "EXAM",
-      startsAt: { gt: start },
-      OR: [{ examPaperId: null }, { examPaperId }],
-      cycle: { examId: paper.examId, status: { notIn: ["COMPLETED", "CANCELLED"] } },
-    },
-    orderBy: { startsAt: "desc" },
-    select: { startsAt: true, endsAt: true },
-  });
-  if (!last) return fallback;
-  const end = new Date((last.endsAt ?? last.startsAt).getTime() + 7 * DAY_MS);
-  return new Date(Math.max(end.getTime(), start.getTime() + 30 * DAY_MS));
+export async function examPassEnd(
+  db: Database,
+  examPaperId: string | null,
+  start: Date,
+  userId?: string,
+) {
+  let paperIds = examPaperId ? [examPaperId] : [];
+  if (!examPaperId && userId) {
+    const targets = await db.userTargetExam.findMany({
+      where: { userId },
+      select: { examPaperId: true },
+    });
+    paperIds = targets.map((t) => t.examPaperId);
+  }
+  const last = await lastExamDate(db, paperIds, start);
+  const end = last
+    ? new Date(last.getTime() + PASS_AFTER_EXAM_DAYS * DAY_MS)
+    : new Date(start.getTime() + PASS_NO_DATE_DAYS * DAY_MS);
+  const min = start.getTime() + PASS_MIN_DAYS * DAY_MS;
+  const max = start.getTime() + PASS_MAX_DAYS * DAY_MS;
+  return new Date(Math.min(max, Math.max(min, end.getTime())));
 }
 
 type Tx = Prisma.TransactionClient;
+
+/** One line of a purchase's timeline (never fails the caller: the log is for people, not logic). */
+export async function logPurchaseEvent(
+  db: Database | Tx,
+  event: {
+    purchaseToken: string;
+    purchaseId?: string | null;
+    source: PurchaseEventSource;
+    type: string;
+    state?: PurchaseState | null;
+    actorId?: string | null;
+    detail?: unknown;
+  },
+) {
+  try {
+    const purchaseId =
+      event.purchaseId ??
+      (
+        await db.purchase.findUnique({
+          where: { purchaseToken: event.purchaseToken },
+          select: { id: true },
+        })
+      )?.id ??
+      null;
+    await db.purchaseEvent.create({
+      data: {
+        purchaseToken: event.purchaseToken,
+        purchaseId,
+        source: event.source,
+        type: event.type,
+        state: event.state ?? null,
+        actorId: event.actorId ?? null,
+        detail: (event.detail ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
+    });
+  } catch {
+    // A missing timeline line must never undo a payment.
+  }
+}
 
 /** Ends (or revokes) the entitlement a purchase gave. */
 async function endEntitlement(tx: Tx, purchaseId: string, now: Date, revoke: boolean) {
@@ -87,6 +161,9 @@ export interface SyncInput {
   examPaperId?: string | null;
   /** The coupon whose Play offer the student checked out with. */
   couponCode?: string | null;
+  /** Who asked: the app, a Play notification, the reconcile job or staff (for the timeline). */
+  source?: PurchaseEventSource;
+  actorId?: string | null;
 }
 
 /**
@@ -100,13 +177,26 @@ export async function syncPurchase(
   now = new Date(),
 ) {
   const { db, redis, play } = deps;
+  const source = input.source ?? (input.userId ? "APP" : "RECONCILE");
   const remote = await play.getPurchase(input.kind, input.productId, input.token);
-  if (!remote) throw new PurchaseError("UNKNOWN_TOKEN", "Play does not know this purchase");
+  if (!remote) {
+    await logPurchaseEvent(db, {
+      purchaseToken: input.token,
+      source,
+      type: "unknown_token",
+      actorId: input.actorId,
+      detail: { productId: input.productId },
+    });
+    throw new PurchaseError("UNKNOWN_TOKEN", "Play does not know this purchase");
+  }
 
   const existing = await db.purchase.findUnique({
     where: { purchaseToken: input.token },
     select: { id: true, userId: true, examPaperId: true, expiresAt: true, planId: true },
   });
+  // The student deleted their account: the record is kept, but it gives nobody access.
+  if (existing && existing.userId === null)
+    throw new PurchaseError("ACCOUNT_DELETED", "the account that paid was deleted");
   // The app sets the student's id as obfuscatedAccountId at checkout, so a token can only ever
   // be claimed by the account that paid.
   const owner = existing?.userId ?? remote.accountId;
@@ -141,7 +231,7 @@ export async function syncPurchase(
     expiresAt =
       existing?.expiresAt ??
       (remote.state === "ACTIVE"
-        ? await examPassEnd(db, examPaperId, remote.startsAt ?? now)
+        ? await examPassEnd(db, examPaperId, remote.startsAt ?? now, owner)
         : null);
   }
 
@@ -226,6 +316,22 @@ export async function syncPurchase(
     return row;
   });
   await forgetAccess(redis, owner);
+  await logPurchaseEvent(db, {
+    purchaseToken: input.token,
+    purchaseId: purchase.id,
+    source,
+    type: "verified",
+    state: remote.state,
+    actorId: input.actorId,
+    detail: {
+      orderId: remote.orderId,
+      productId: remote.productId,
+      priceMicros: remote.priceMicros,
+      currency: remote.currency,
+      expiresAt,
+      test: remote.test,
+    },
+  });
 
   // Play refunds purchases that are not acknowledged within three days. Acknowledge once the
   // entitlement exists; a failure here is retried by the daily reconcile.
@@ -233,8 +339,21 @@ export async function syncPurchase(
     try {
       await play.acknowledge(remote.kind, remote.productId, input.token);
       await db.purchase.update({ where: { id: purchase.id }, data: { acknowledged: true } });
+      await logPurchaseEvent(db, {
+        purchaseToken: input.token,
+        purchaseId: purchase.id,
+        source,
+        type: "acknowledged",
+      });
     } catch (error) {
       deps.logger?.warn({ err: error, purchaseId: purchase.id }, "acknowledge failed");
+      await logPurchaseEvent(db, {
+        purchaseToken: input.token,
+        purchaseId: purchase.id,
+        source,
+        type: "acknowledge_failed",
+        detail: { message: error instanceof Error ? error.message : String(error) },
+      });
     }
   }
 
@@ -250,18 +369,84 @@ export async function syncPurchase(
 }
 
 /** A voided purchase (refund or chargeback): access ends at once. */
-export async function voidPurchase(db: Database, redis: Redis, token: string, now = new Date()) {
+export async function voidPurchase(
+  db: Database,
+  redis: Redis,
+  token: string,
+  now = new Date(),
+  source: PurchaseEventSource = "RTDN",
+  detail?: unknown,
+) {
   const purchase = await db.purchase.findUnique({
     where: { purchaseToken: token },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, state: true },
   });
   if (!purchase) return false;
+  if (purchase.state === "REFUNDED") return false;
   await db.$transaction(async (tx) => {
     await tx.purchase.update({ where: { id: purchase.id }, data: { state: "REFUNDED" } });
     await endEntitlement(tx, purchase.id, now, true);
   });
-  await forgetAccess(redis, purchase.userId);
+  if (purchase.userId) await forgetAccess(redis, purchase.userId);
+  await logPurchaseEvent(db, {
+    purchaseToken: token,
+    purchaseId: purchase.id,
+    source,
+    type: "voided",
+    state: "REFUNDED",
+    detail,
+  });
   return true;
+}
+
+/**
+ * Exams move. Each active exam pass is checked against the exam dates again and extended when
+ * the last exam is now later (never shortened, never past the 18-month cap).
+ */
+export async function extendExamPasses(deps: { db: Database; redis: Redis }, now = new Date()) {
+  const { db, redis } = deps;
+  const passes = await db.purchase.findMany({
+    where: {
+      plan: { billing: "EXAM_PASS" },
+      state: "ACTIVE",
+      expiresAt: { gt: now },
+      userId: { not: null },
+    },
+    select: {
+      id: true,
+      userId: true,
+      purchaseToken: true,
+      examPaperId: true,
+      startsAt: true,
+      createdAt: true,
+      expiresAt: true,
+    },
+    take: 5000,
+  });
+  let extended = 0;
+  for (const pass of passes) {
+    const start = pass.startsAt ?? pass.createdAt;
+    const userId = pass.userId!;
+    const end = await examPassEnd(db, pass.examPaperId, start, userId);
+    if (!pass.expiresAt || end <= pass.expiresAt) continue;
+    await db.$transaction(async (tx) => {
+      await tx.purchase.update({ where: { id: pass.id }, data: { expiresAt: end } });
+      await tx.entitlement.updateMany({
+        where: { purchaseId: pass.id, revokedAt: null },
+        data: { endsAt: end },
+      });
+    });
+    await forgetAccess(redis, userId);
+    await logPurchaseEvent(db, {
+      purchaseToken: pass.purchaseToken,
+      purchaseId: pass.id,
+      source: "RECONCILE",
+      type: "extended",
+      detail: { from: pass.expiresAt, to: end },
+    });
+    extended++;
+  }
+  return { extended };
 }
 
 /**
@@ -275,6 +460,8 @@ export async function reconcilePurchases(
   const soon = new Date(now.getTime() + DAY_MS);
   const rows = await deps.db.purchase.findMany({
     where: {
+      // A deleted account's purchases are kept as records only.
+      userId: { not: null },
       OR: [
         { state: { in: ["ACTIVE", "IN_GRACE_PERIOD", "CANCELED"] }, expiresAt: { lte: soon } },
         { state: { in: ["PENDING", "ON_HOLD", "PAUSED"] } },
@@ -293,6 +480,7 @@ export async function reconcilePurchases(
         productId: row.plan.playProductId,
         token: row.purchaseToken,
         userId: null,
+        source: "RECONCILE",
       });
       checked++;
     } catch (error) {
@@ -300,5 +488,16 @@ export async function reconcilePurchases(
       deps.logger.warn({ err: error }, "purchase reconcile failed");
     }
   }
-  return { checked, failed };
+  // Refunds and chargebacks whose notification was missed (the last three days, overlapping).
+  let voided = 0;
+  if (deps.play.listVoided) {
+    try {
+      for (const v of await deps.play.listVoided(new Date(now.getTime() - 3 * DAY_MS)))
+        if (await voidPurchase(deps.db, deps.redis, v.purchaseToken, now, "RECONCILE", v)) voided++;
+    } catch (error) {
+      deps.logger.warn({ err: error }, "voided purchases check failed");
+    }
+  }
+  const { extended } = await extendExamPasses(deps, now);
+  return { checked, failed, voided, extended };
 }

@@ -42,10 +42,24 @@ export interface PlayPurchase {
   raw: unknown;
 }
 
+/** A purchase Play reports as voided (refunded, charged back or revoked). */
+export interface VoidedPurchase {
+  purchaseToken: string;
+  orderId: string | null;
+  voidedAt: Date;
+  /** Play's codes: reason 0 other, 1 remorse, 2 not received… source 0 user, 1 developer, 2 Google. */
+  reason: number | null;
+  source: number | null;
+}
+
 export interface PlayApi {
   /** Null when Play does not know the token (or it belongs to another app). */
   getPurchase(kind: ProductKind, productId: string, token: string): Promise<PlayPurchase | null>;
   acknowledge(kind: ProductKind, productId: string, token: string): Promise<void>;
+  /** Refunds an order; with `revoke`, access ends too (Play sends a voided notification). */
+  refund?(orderId: string, revoke: boolean): Promise<void>;
+  /** Purchases voided since a time (the safety net for missed voided notifications). */
+  listVoided?(since: Date): Promise<VoidedPurchase[]>;
 }
 
 /** Thrown when Play billing is not configured on this server. */
@@ -58,6 +72,8 @@ export class BillingUnavailable extends Error {
 export const unavailablePlay: PlayApi = {
   getPurchase: () => Promise.reject(new BillingUnavailable()),
   acknowledge: () => Promise.reject(new BillingUnavailable()),
+  refund: () => Promise.reject(new BillingUnavailable()),
+  listVoided: () => Promise.reject(new BillingUnavailable()),
 };
 
 const SUBSCRIPTION_STATES: Record<string, PurchaseState> = {
@@ -217,6 +233,41 @@ export function googlePlay(
       // 400 with "already acknowledged" is fine: someone (the app or a retry) got there first.
       if (!response.ok && response.status !== 400)
         throw new Error(`Play acknowledge failed: ${response.status}`);
+    },
+    async refund(orderId, revoke) {
+      const response = await call(
+        "POST",
+        `orders/${encodeURIComponent(orderId)}:refund${revoke ? "?revoke=true" : ""}`,
+      );
+      if (!response.ok) throw new Error(`Play refund failed: ${response.status}`);
+    },
+    async listVoided(since) {
+      const out: VoidedPurchase[] = [];
+      let page: string | undefined;
+      do {
+        const query = new URLSearchParams({
+          startTime: String(since.getTime()),
+          type: "1",
+          maxResults: "1000",
+          ...(page ? { token: page } : {}),
+        });
+        const response = await call("GET", `purchases/voidedpurchases?${query}`);
+        if (!response.ok) throw new Error(`Play voided list failed: ${response.status}`);
+        const body = (await response.json()) as {
+          voidedPurchases?: Array<Record<string, unknown>>;
+          tokenPagination?: { nextPageToken?: string };
+        };
+        for (const v of body.voidedPurchases ?? [])
+          out.push({
+            purchaseToken: String(v.purchaseToken),
+            orderId: typeof v.orderId === "string" ? v.orderId : null,
+            voidedAt: new Date(Number(v.voidedTimeMillis ?? Date.now())),
+            reason: typeof v.voidedReason === "number" ? v.voidedReason : null,
+            source: typeof v.voidedSource === "number" ? v.voidedSource : null,
+          });
+        page = body.tokenPagination?.nextPageToken;
+      } while (page);
+      return out;
     },
   };
 }

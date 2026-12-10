@@ -94,11 +94,21 @@ describe("admin billing", () => {
     );
     expect(before.isDefault).toBe(true);
     await send("PUT", "/tiers", { FREE: { dailyQuestions: 0 } }, 400);
+    const before2 = await send<{ defaults: Record<"FREE" | "BASIC" | "PRO", object> }>(
+      "GET",
+      "/tiers",
+    );
     const limits = {
-      FREE: { dailyQuestions: 40, paidTests: false, ads: true },
-      BASIC: { dailyQuestions: null, paidTests: false, ads: false },
-      PRO: { dailyQuestions: null, paidTests: true, ads: false },
+      ...before2.defaults,
+      FREE: { ...before2.defaults.FREE, dailyQuestions: 40, quizzesPerWeek: 5 },
     };
+    // Old-style limits (from earlier plans) are refused.
+    await send(
+      "PUT",
+      "/tiers",
+      { ...limits, FREE: { dailyQuestions: 40, paidTests: false, ads: true } },
+      400,
+    );
     await send("PUT", "/tiers", limits);
     expect((await send<{ value: typeof limits }>("GET", "/tiers")).value).toEqual(limits);
 

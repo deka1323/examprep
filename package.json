@@ -22,7 +22,9 @@
     "db:drift": "pnpm --filter @examprep/db drift",
     "db:seed": "pnpm --filter @examprep/api seed",
     "db:seed:catalog": "pnpm --filter @examprep/db seed:catalog",
-    "db:seed:tier1": "pnpm --filter @examprep/db seed:tier1"
+    "db:seed:tier1": "pnpm --filter @examprep/db seed:tier1",
+    "db:seed:locations": "pnpm --filter @examprep/db seed:locations",
+    "db:seed:plans": "pnpm --filter @examprep/db seed:plans"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -4,6 +4,7 @@ import type { StudentApp, StudentDeps } from "./context.ts";
 import { examInfo } from "./catalog.ts";
 import { istDate } from "./learning.ts";
 import { revisionCounts, todaysDailyQuiz } from "./practice.ts";
+import { dailyAnswered } from "./study.ts";
 
 /** Everything the home screen shows, in one request (slow networks: one round trip). */
 export function registerHome(app: StudentApp, { db, redis }: StudentDeps & { redis: Redis }) {
@@ -11,7 +12,7 @@ export function registerHome(app: StudentApp, { db, redis }: StudentDeps & { red
     const { id: userId } = c.get("student");
     const now = new Date();
     const today = new Date(`${istDate(now)}T00:00:00Z`);
-    const [profile, primary, usage, stats, revision] = await Promise.all([
+    const [profile, primary, usage, stats, revision, answered] = await Promise.all([
       db.studentProfile.findUnique({ where: { userId } }),
       db.userTargetExam.findFirst({
         where: { userId, isPrimary: true },
@@ -29,6 +30,7 @@ export function registerHome(app: StudentApp, { db, redis }: StudentDeps & { red
       db.dailyUsage.findUnique({ where: { userId_date: { userId, date: today } } }),
       db.userStats.findUnique({ where: { userId } }),
       revisionCounts(db, userId, now),
+      dailyAnswered(db, userId, now),
     ]);
     const paper = primary?.examPaper ?? null;
     const access = await accessOf(db, redis, userId, paper?.id ?? null, now);
@@ -62,7 +64,7 @@ export function registerHome(app: StudentApp, { db, redis }: StudentDeps & { red
         ? { id: quiz.id, questionCount: quiz.questionCount, done: quizDone > 0 }
         : null,
       countdown,
-      today: { answered: usage?.questionsAnswered ?? 0, goal: profile?.dailyGoalQuestions ?? 30 },
+      today: { answered, goal: profile?.dailyGoalQuestions ?? 30 },
       streak: { current: stats?.currentStreak ?? 0, freezes: stats?.streakFreezes ?? 0 },
       revisionDue: revision.due,
       // The plan for the main paper, and the free tier's questions left today (null = no limit).

@@ -7,6 +7,7 @@ import { ShareButton } from "@/components/share-card.tsx";
 import { Button, Card, IconButton, Loading, Message, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, ApiError } from "@/lib/api.ts";
+import { showPro } from "@/lib/pro.ts";
 import { when } from "@/lib/format.ts";
 import { openSession } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -34,7 +35,7 @@ export default function ChallengeScreen() {
         <IconButton
           icon="chevron-back"
           label={t("close")}
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/compete"))}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/quizzes"))}
         />
         <Text variant="title" weight="bold" style={{ flex: 1 }}>
           {data ? t("challengeFrom", { name: data.creator }) : t("challengeTitle")}
@@ -73,6 +74,13 @@ export default function ChallengeScreen() {
               />
             ) : data.played ? (
               <Text color={c.textMuted}>{t("challengePlayed")}</Text>
+            ) : data.limited ? (
+              <Button
+                title={t("challengePlay")}
+                icon="lock-closed"
+                variant="secondary"
+                onPress={() => showPro("QUIZ_LIMIT", data.limited!)}
+              />
             ) : null}
             {data.open && mine ? (
               <ShareButton

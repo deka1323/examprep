@@ -19,6 +19,7 @@ import {
   Text,
 } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
+import { useAdAfterSet } from "@/lib/ads.ts";
 import { api } from "@/lib/api.ts";
 import { when } from "@/lib/format.ts";
 import { usePrimaryPaper } from "@/lib/paper.ts";
@@ -35,6 +36,7 @@ export default function MockResult() {
   const paperId = usePrimaryPaper();
   const { attemptId } = useLocalSearchParams<{ attemptId: string }>();
   const [open, setOpen] = useState<string | null>(null);
+  useAdAfterSet();
   const result = useQuery({
     queryKey: ["test-attempt", attemptId],
     queryFn: () => api<TestResultView>(`/test-attempts/${attemptId}`),
@@ -51,11 +53,7 @@ export default function MockResult() {
         <IconButton
           icon="chevron-back"
           label={t("close")}
-          onPress={() =>
-            router.canGoBack()
-              ? router.back()
-              : router.replace({ pathname: "/(tabs)/study", params: { tab: "tests" } })
-          }
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/tests"))}
         />
         <Text variant="heading" weight="semibold" style={{ flex: 1 }} numberOfLines={1}>
           {data ? (lang === "as" && data.test.titleAs ? data.test.titleAs : data.test.titleEn) : ""}

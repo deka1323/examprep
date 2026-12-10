@@ -2,6 +2,8 @@ import type { Database } from "@examprep/db";
 import { z } from "zod";
 
 import { readBody } from "../admin/http.ts";
+import { accessOf } from "../billing/access.ts";
+import { proRequired, quizLimitDetail, quizLimitHit, quizUsage } from "../billing/limits.ts";
 import { createLive, findByCode, LiveError } from "../live/engine.ts";
 import type { Redis } from "../redis.ts";
 import type { StudentApp } from "./context.ts";
@@ -22,11 +24,13 @@ export function registerLive(app: StudentApp, { db, redis }: { db: Database; red
         .strict(),
     );
     if (!body.ok) return body.response;
+    const hostId = c.get("student").id;
+    const { limits } = await accessOf(db, redis, hostId, null);
+    const usage = await quizUsage(db, hostId);
+    const hit = quizLimitHit(limits, usage, "create");
+    if (hit) return proRequired(c, "QUIZ_LIMIT", quizLimitDetail(limits, usage, hit));
     try {
-      return c.json(
-        await createLive(db, redis, { hostId: c.get("student").id, ...body.data }),
-        201,
-      );
+      return c.json(await createLive(db, redis, { hostId, ...body.data }), 201);
     } catch (error) {
       if (error instanceof LiveError)
         return c.json({ error: error.code, message: error.message }, 422);

@@ -65,6 +65,18 @@ server {
         proxy_next_upstream_tries 2;
         proxy_pass http://examprep_${INSTANCE}_api;
     }
+    # Notes are PDFs uploaded from the panel: a larger body and more time, never retried.
+    location ^~ /admin/v1/notes {
+        limit_req zone=examprep_${INSTANCE}_api burst=20 nodelay;
+        limit_req_status 429;
+        client_max_body_size 30m;
+        client_body_timeout 120s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        proxy_request_buffering on;
+        proxy_next_upstream off;
+        proxy_pass http://examprep_${INSTANCE}_api;
+    }
     location ^~ /admin/v1/ {
         limit_req zone=examprep_${INSTANCE}_api burst=60 nodelay;
         limit_req_status 429;

@@ -30,11 +30,34 @@ const schema = z
      */
     OTP_DELIVERY: z.enum(["console", "disabled"]).default("console"),
     /**
-     * Development only: the origin of the app's web preview (`expo start --web`), allowed to call
-     * /v1 and /api/auth from the browser. The Android app itself sends no Origin. Refused in
-     * production.
+     * How sign-in codes reach students' email. "smtp" sends through SMTP_* (Gmail for now);
+     * "console" logs them (development only, refused in production); "disabled" turns email
+     * sign-in off.
      */
-    DEV_APP_ORIGIN: z.url().optional(),
+    EMAIL_DELIVERY: z.enum(["console", "smtp", "disabled"]).default("console"),
+    /** Gmail: smtp.gmail.com, port 465, the Gmail address and a 16-letter App Password. */
+    SMTP_HOST: z.string().default("smtp.gmail.com"),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+    SMTP_USER: optional(z.string().min(3)),
+    SMTP_PASS: optional(z.string().min(8)),
+    /** The sender shown to students, e.g. "Examprep <yourname@gmail.com>"; defaults to SMTP_USER. */
+    MAIL_FROM: optional(z.string().min(3)),
+    /**
+     * Development only: the origins of the app's web preview (`expo start`, `expo start --web`),
+     * comma-separated, allowed to call /v1 and /api/auth from the browser. The Android app itself
+     * sends no Origin. Refused in production.
+     */
+    DEV_APP_ORIGIN: optional(
+      z
+        .string()
+        .transform((value) =>
+          value
+            .split(",")
+            .map((origin) => origin.trim())
+            .filter(Boolean),
+        )
+        .pipe(z.array(z.url()).min(1)),
+    ),
     /**
      * Google Play billing. Without these, purchases answer 503 BILLING_UNAVAILABLE and the app
      * shows plans without a buy button. The service account needs "View financial data" and
@@ -47,7 +70,20 @@ const schema = z
     PLAY_RTDN_SERVICE_ACCOUNT: optional(z.email()),
   })
   .superRefine((env, ctx) => {
+    if (env.EMAIL_DELIVERY === "smtp") {
+      for (const key of ["SMTP_USER", "SMTP_PASS"] as const) {
+        if (!env[key])
+          ctx.addIssue({ code: "custom", path: [key], message: "needed when EMAIL_DELIVERY=smtp" });
+      }
+    }
     if (env.NODE_ENV !== "production") return;
+    if (env.EMAIL_DELIVERY === "console") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EMAIL_DELIVERY"],
+        message: "console delivery is for development only",
+      });
+    }
     if (env.DEV_APP_ORIGIN) {
       ctx.addIssue({
         code: "custom",

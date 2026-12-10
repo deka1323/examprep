@@ -597,3 +597,24 @@ export interface BulkReviewResult {
   >;
   failures: Array<{ id: string; code: string; message: string }>;
 }
+
+export interface Note {
+  id: string;
+  examPaperId: string;
+  subjectId: string | null;
+  titleEn: string;
+  titleAs: string | null;
+  language: "EN" | "AS";
+  sizeBytes: number;
+  sha256: string;
+  isPublished: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  examPaper: {
+    code: string;
+    nameEn: string;
+    exam: { code: string; shortNameEn: string | null; nameEn: string };
+  };
+  subject: { nameEn: string } | null;
+}

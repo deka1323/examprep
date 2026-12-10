@@ -10,6 +10,7 @@ import {
   POINTS,
   type Level,
 } from "./learning.ts";
+import { dailyAnswered } from "./study.ts";
 
 const iso = z.iso.datetime({ offset: true });
 
@@ -22,6 +23,8 @@ export const attemptBody = z
     examPaperId: z.uuid().nullable().default(null),
     subjectId: z.uuid().nullable().default(null),
     topicId: z.uuid().nullable().default(null),
+    /** Part of the day's practice (the daily mix on Home), not a Study, PYQ or quiz set. */
+    daily: z.boolean().optional(),
     mode: z.enum(["EASY", "MEDIUM", "HARD", "MIXED", "ADAPTIVE"]).default("MIXED"),
     language: z.enum(["AS", "EN"]),
     source: z.enum(["ONLINE", "OFFLINE_SYNC"]).default("ONLINE"),
@@ -179,6 +182,13 @@ export async function submitAttempt(
           examPaperId: input.examPaperId,
           subjectId: input.subjectId,
           topicId: input.topicId,
+          isDaily:
+            !live &&
+            input.daily === true &&
+            input.kind === "PRACTICE" &&
+            !input.quizId &&
+            !input.subjectId &&
+            !input.topicId,
           mode: input.mode,
           language: input.language,
           questionCount: graded.length,
@@ -210,7 +220,16 @@ export async function submitAttempt(
         })),
       });
 
-      await recordLearning(tx, { userId, kind: live ? "LIVE" : input.kind, graded, points, now });
+      // A Study set (a chosen subject or topic) is free practice: not counted against the day's limit.
+      const study = !live && input.kind === "PRACTICE" && Boolean(input.subjectId || input.topicId);
+      await recordLearning(tx, {
+        userId,
+        kind: live ? "LIVE" : input.kind,
+        graded,
+        points,
+        now,
+        study,
+      });
 
       await tx.outboxEvent.create({
         data: {
@@ -238,11 +257,10 @@ async function summaryOf(
   attemptId: string,
   now = new Date(),
 ): Promise<AttemptSummary> {
-  const today = new Date(`${istDate(now)}T00:00:00Z`);
-  const [attempt, stats, usage, profile] = await Promise.all([
+  const [attempt, stats, answered, profile] = await Promise.all([
     db.attempt.findUniqueOrThrow({ where: { id: attemptId } }),
     db.userStats.findUnique({ where: { userId } }),
-    db.dailyUsage.findUnique({ where: { userId_date: { userId, date: today } } }),
+    dailyAnswered(db, userId, now),
     db.studentProfile.findUnique({ where: { userId }, select: { dailyGoalQuestions: true } }),
   ]);
   return {
@@ -253,7 +271,7 @@ async function summaryOf(
     points: attempt.points,
     streak: stats?.currentStreak ?? 0,
     today: {
-      answered: usage?.questionsAnswered ?? 0,
+      answered,
       goal: profile?.dailyGoalQuestions ?? 30,
     },
   };
@@ -284,6 +302,8 @@ export async function recordLearning(
     graded: GradedAnswer[];
     points: number;
     now: Date;
+    /** Study practice: free, so it does not use up the day's question allowance. */
+    study?: boolean;
   },
 ): Promise<void> {
   const { userId, kind, graded, points, now } = input;
@@ -384,18 +404,19 @@ export async function recordLearning(
   }
 
   const answeredCount = correct + wrong;
+  const counted = input.study ? 0 : answeredCount;
   await tx.dailyUsage.upsert({
     where: { userId_date: { userId, date: todayDate } },
     create: {
       userId,
       date: todayDate,
-      questionsAnswered: answeredCount,
+      questionsAnswered: counted,
       quizzesStarted: kind === "QUIZ" ? 1 : 0,
       mocksStarted: kind === "TEST" ? 1 : 0,
       pointsEarned: points,
     },
     update: {
-      questionsAnswered: { increment: answeredCount },
+      questionsAnswered: { increment: counted },
       quizzesStarted: { increment: kind === "QUIZ" ? 1 : 0 },
       mocksStarted: { increment: kind === "TEST" ? 1 : 0 },
       pointsEarned: { increment: points },

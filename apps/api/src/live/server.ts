@@ -4,6 +4,8 @@ import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
 import { z } from "zod";
 
+import { accessOf } from "../billing/access.ts";
+import { quizLimitHit, quizUsage } from "../billing/limits.ts";
 import type { Runtime } from "../main.ts";
 import {
   advanceDue,
@@ -37,7 +39,7 @@ type Ack = (
  */
 export function createLiveServer(
   runtime: Runtime,
-  options: { corsOrigin?: string; tickMs?: number } = {},
+  options: { corsOrigin?: string[]; tickMs?: number } = {},
 ) {
   const { db, redis, auth, logger } = runtime;
   const http: HttpServer = createServer((req, res) => {
@@ -93,8 +95,17 @@ export function createLiveServer(
   }
 
   const onJoin = handler(joinBody, async (socket, body) => {
-    const state = await joinLive(db, redis, emit, { code: body.code, userId: socket.data.userId });
-    await socket.join([gameRoom(state.sessionId), playerRoom(state.sessionId, socket.data.userId)]);
+    const userId = socket.data.userId as string;
+    const state = await joinLive(db, redis, emit, {
+      code: body.code,
+      userId,
+      // Basic students take part in a limited number of quizzes a week.
+      mayJoin: async () => {
+        const { limits } = await accessOf(db, redis, userId, null);
+        return quizLimitHit(limits, await quizUsage(db, userId), "join") === null;
+      },
+    });
+    await socket.join([gameRoom(state.sessionId), playerRoom(state.sessionId, userId)]);
     return state;
   });
   const onStart = handler(startBody, async (socket, body) => {

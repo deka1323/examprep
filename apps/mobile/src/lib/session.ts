@@ -31,6 +31,8 @@ export interface Session {
   offline?: boolean;
   /** Played from a challenge: the result screen links to its scoreboard. */
   challengeCode?: string;
+  /** Part of the day's practice: counts towards the daily goal. */
+  daily?: boolean;
 }
 
 const KEY = "session.current";
@@ -141,6 +143,7 @@ export function toAttempt(session: Session, language: "AS" | "EN") {
     examPaperId: session.examPaperId,
     subjectId: session.subjectId,
     topicId: session.topicId,
+    daily: session.daily === true,
     mode: session.mode,
     language,
     source: "ONLINE" as const,

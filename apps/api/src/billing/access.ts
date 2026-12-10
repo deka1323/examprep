@@ -7,17 +7,35 @@ import { istDate } from "../student/learning.ts";
 /**
  * What each plan tier may do. Read from remote config (`app_config` key "tiers", editable in the
  * admin panel) so limits change without a release; these defaults apply until it is set.
+ *
+ * Two plans are sold: Basic (the FREE tier, with ads) and Pro (everything, for all exams, until
+ * the exams are over). BASIC is a tier from earlier plans that is no longer sold; it is kept so old
+ * grants keep working, and gets the same as Pro.
  */
 export type Tier = "FREE" | "BASIC" | "PRO";
 const TIER_RANK: Record<Tier, number> = { FREE: 0, BASIC: 1, PRO: 2 };
 
+const count = z.number().int().min(0).nullable();
 const limits = z
   .object({
-    /** Practice and revision questions a day (null = unlimited). The daily quiz is always free. */
+    /** Daily practice questions a day (null = unlimited). */
     dailyQuestions: z.number().int().min(1).nullable(),
-    /** Paid mock tests and test series. Free tests are open to every signed-in student. */
-    paidTests: z.boolean(),
-    /** Interstitial ads between sessions (rewarded ads are always the student's choice). */
+    /** Study: questions of one topic per subject only (the student's free topic). */
+    studyOneTopic: z.boolean(),
+    /** Notes: one subject only (the student's free subject). */
+    notesOneSubject: z.boolean(),
+    /** Days before the free topic or subject may be changed again. */
+    switchAfterDays: z.number().int().min(0).max(365),
+    /** Mock tests (full, sectional and mini). Previous-year papers are open to everyone. */
+    mockTests: z.boolean(),
+    /** The progress analysis. */
+    progress: z.boolean(),
+    /** Quizzes (live and challenges) the student may create a day and a week… */
+    quizCreatesPerDay: count,
+    quizCreatesPerWeek: count,
+    /** …and take part in a week, their own included (null = no limit). */
+    quizzesPerWeek: count,
+    /** Ads in the app. */
     ads: z.boolean(),
   })
   .strict();
@@ -26,11 +44,52 @@ export type TierLimits = z.infer<typeof limits>;
 export const tierConfig = z.object({ FREE: limits, BASIC: limits, PRO: limits }).strict();
 export type TierConfig = z.infer<typeof tierConfig>;
 
-export const DEFAULT_TIERS: TierConfig = {
-  FREE: { dailyQuestions: 60, paidTests: false, ads: true },
-  BASIC: { dailyQuestions: null, paidTests: false, ads: false },
-  PRO: { dailyQuestions: null, paidTests: true, ads: false },
+const UNLIMITED: TierLimits = {
+  dailyQuestions: null,
+  studyOneTopic: false,
+  notesOneSubject: false,
+  switchAfterDays: 30,
+  mockTests: true,
+  progress: true,
+  quizCreatesPerDay: null,
+  quizCreatesPerWeek: null,
+  quizzesPerWeek: null,
+  ads: false,
 };
+
+export const DEFAULT_TIERS: TierConfig = {
+  FREE: {
+    dailyQuestions: 15,
+    studyOneTopic: true,
+    notesOneSubject: true,
+    switchAfterDays: 30,
+    mockTests: false,
+    progress: false,
+    quizCreatesPerDay: 1,
+    quizCreatesPerWeek: 3,
+    quizzesPerWeek: 7,
+    ads: true,
+  },
+  BASIC: UNLIMITED,
+  PRO: UNLIMITED,
+};
+
+/** A stored config, with any missing (or older) fields filled from the defaults. */
+function withDefaults(value: unknown): TierConfig {
+  const stored = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const merged = Object.fromEntries(
+    (Object.keys(DEFAULT_TIERS) as Tier[]).map((tier) => {
+      const own = stored[tier];
+      const fields = own && typeof own === "object" ? (own as Record<string, unknown>) : {};
+      const known = Object.fromEntries(
+        Object.entries(fields).filter(([k]) => k in DEFAULT_TIERS[tier]),
+      );
+      return [tier, { ...DEFAULT_TIERS[tier], ...known }];
+    }),
+  );
+  const parsed = tierConfig.safeParse(merged);
+  return parsed.success ? parsed.data : DEFAULT_TIERS;
+}
 
 const CONFIG_KEY = "tiers";
 const CONFIG_CACHE = "config:tiers";
@@ -40,11 +99,12 @@ export async function readTiers(db: Database, redis: Redis): Promise<TierConfig>
   const cached = await redis.get(CONFIG_CACHE).catch(() => null);
   if (cached) return JSON.parse(cached) as TierConfig;
   const row = await db.appConfig.findUnique({ where: { key: CONFIG_KEY } });
-  const parsed = tierConfig.safeParse(row?.value);
-  const value = parsed.success ? parsed.data : DEFAULT_TIERS;
+  const value = withDefaults(row?.value);
   await redis.set(CONFIG_CACHE, JSON.stringify(value), "EX", 60).catch(() => undefined);
   return value;
 }
+
+export { withDefaults as tiersWithDefaults };
 
 export async function forgetTiers(redis: Redis) {
   await redis.del(CONFIG_CACHE);
@@ -135,13 +195,15 @@ export async function practiceAllowance(
   const today = new Date(`${istDate(now)}T00:00:00Z`);
   const usage = await db.dailyUsage.findUnique({
     where: { userId_date: { userId, date: today } },
-    select: { questionsAnswered: true },
+    select: { questionsAnswered: true, rewardedUnlocks: true },
   });
   const used = usage?.questionsAnswered ?? 0;
+  // Rewarded ads the student watched today add their questions to the day's allowance.
+  const limit = limits.dailyQuestions + (usage?.rewardedUnlocks ?? 0);
   return {
     tier,
-    limit: limits.dailyQuestions,
+    limit,
     used,
-    remaining: Math.max(0, limits.dailyQuestions - used),
+    remaining: Math.max(0, limit - used),
   };
 }

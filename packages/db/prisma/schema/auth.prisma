@@ -65,6 +65,7 @@ model User {
 
   purchases          Purchase[]
   entitlements       Entitlement[]
+  freeChoices        FreeChoice[]
   couponRedemptions  CouponRedemption[]
   referralsMade      Referral[]         @relation("Referrer")
   referredBy         Referral?          @relation("Referred")

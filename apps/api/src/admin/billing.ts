@@ -1,7 +1,13 @@
 import type { Prisma } from "@examprep/db";
 import { z } from "zod";
 
-import { DEFAULT_TIERS, forgetAccess, forgetTiers, tierConfig } from "../billing/access.ts";
+import {
+  DEFAULT_TIERS,
+  forgetAccess,
+  forgetTiers,
+  tierConfig,
+  tiersWithDefaults,
+} from "../billing/access.ts";
 import type { Redis } from "../redis.ts";
 import { audit } from "./audit.ts";
 import type { AdminApp, AdminDeps } from "./context.ts";
@@ -268,10 +274,9 @@ export function registerBilling(app: AdminApp, { db, redis }: AdminDeps & { redi
   // ---- Tier limits (remote config) ----------------------------------------------------------
   app.get("/tiers", async (c) => {
     const row = await db.appConfig.findUnique({ where: { key: "tiers" } });
-    const parsed = tierConfig.safeParse(row?.value);
     return c.json({
-      value: parsed.success ? parsed.data : DEFAULT_TIERS,
-      isDefault: !parsed.success,
+      value: tiersWithDefaults(row?.value),
+      isDefault: !row,
       defaults: DEFAULT_TIERS,
     });
   });

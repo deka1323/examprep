@@ -23,6 +23,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError, ensureSession, Offline } from "@/lib/api.ts";
+import { ProSheet } from "@/components/pro-sheet.tsx";
 import { sendAttribution, startBilling } from "@/lib/billing.ts";
 import { storage } from "@/lib/storage.ts";
 import { flushFitness } from "@/lib/fitness.ts";
@@ -128,22 +129,25 @@ export default function RootLayout() {
               name="practice-setup"
               options={{ presentation: "modal", animation: "slide_from_bottom" }}
             />
+            <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
+            <Stack.Screen name="onboarding" options={{ animation: "fade" }} />
             <Stack.Screen name="session" options={{ gestureEnabled: false }} />
             <Stack.Screen name="result" options={{ gestureEnabled: false }} />
-            <Stack.Screen
-              name="feed-filter"
-              options={{ presentation: "modal", animation: "slide_from_bottom" }}
-            />
             <Stack.Screen
               name="run"
               options={{ gestureEnabled: false, animation: "slide_from_bottom" }}
             />
             <Stack.Screen name="run-summary" options={{ gestureEnabled: false }} />
             <Stack.Screen
+              name="leaderboard"
+              options={{ presentation: "modal", animation: "slide_from_bottom" }}
+            />
+            <Stack.Screen
               name="plans"
               options={{ presentation: "modal", animation: "slide_from_bottom" }}
             />
           </Stack>
+          <ProSheet />
         </PersistQueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

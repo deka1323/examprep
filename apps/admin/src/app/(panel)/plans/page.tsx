@@ -23,9 +23,35 @@ import { api } from "@/lib/api";
 type Tier = "FREE" | "BASIC" | "PRO";
 interface Limits {
   dailyQuestions: number | null;
-  paidTests: boolean;
+  studyOneTopic: boolean;
+  notesOneSubject: boolean;
+  switchAfterDays: number;
+  mockTests: boolean;
+  progress: boolean;
+  quizCreatesPerDay: number | null;
+  quizCreatesPerWeek: number | null;
+  quizzesPerWeek: number | null;
   ads: boolean;
 }
+/** The two plans sold: Basic is the free tier. BASIC is a retired tier kept for old grants. */
+const SHOWN_TIERS = [
+  ["FREE", "Basic (free)"],
+  ["PRO", "Pro"],
+] as const;
+const NUMBER_ROWS = [
+  ["dailyQuestions", "Daily practice questions a day", "empty = unlimited"],
+  ["quizCreatesPerDay", "Quizzes created a day", "live quizzes and challenges; empty = unlimited"],
+  ["quizCreatesPerWeek", "Quizzes created a week", "Monday to Sunday; empty = unlimited"],
+  ["quizzesPerWeek", "Quizzes a week in total", "created + joined; empty = unlimited"],
+  ["switchAfterDays", "Days before the free topic or subject can change", ""],
+] as const;
+const BOOLEAN_ROWS = [
+  ["studyOneTopic", "Study: one topic per subject only"],
+  ["notesOneSubject", "Notes: one subject only"],
+  ["mockTests", "Mock tests"],
+  ["progress", "Progress analysis"],
+  ["ads", "Shows ads"],
+] as const;
 interface Offer {
   id: string;
   playOfferId: string;
@@ -488,8 +514,6 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
   );
 }
 
-const TIERS: Tier[] = ["FREE", "BASIC", "PRO"];
-
 /** The remote-config limits each tier gets (changes apply within a minute, no release). */
 function TierLimits() {
   const queryClient = useQueryClient();
@@ -522,40 +546,46 @@ function TierLimits() {
           <thead>
             <tr className="border-b border-border text-left text-text-muted">
               <th className="p-3 font-semibold" />
-              {TIERS.map((tier) => (
+              {SHOWN_TIERS.map(([tier, label]) => (
                 <th key={tier} className="p-3 font-semibold">
-                  {tier}
+                  {label}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            <tr className="border-b border-border">
-              <td className="p-3">Practice questions a day (empty = unlimited)</td>
-              {TIERS.map((tier) => (
-                <td key={tier} className="p-3">
-                  <Input
-                    type="number"
-                    min="1"
-                    className="w-24"
-                    aria-label={`${tier} questions a day`}
-                    value={value[tier].dailyQuestions ?? ""}
-                    onChange={(e) =>
-                      set(tier, { dailyQuestions: e.target.value ? Number(e.target.value) : null })
-                    }
-                  />
+            {NUMBER_ROWS.map(([key, label, hint]) => (
+              <tr key={key} className="border-b border-border">
+                <td className="p-3">
+                  {label}
+                  {hint ? <span className="block text-xs text-text-muted">{hint}</span> : null}
                 </td>
-              ))}
-            </tr>
-            {(
-              [
-                ["paidTests", "Paid mock tests"],
-                ["ads", "Shows ads"],
-              ] as const
-            ).map(([key, label]) => (
+                {SHOWN_TIERS.map(([tier]) => (
+                  <td key={tier} className="p-3">
+                    <Input
+                      type="number"
+                      min={key === "switchAfterDays" ? "0" : "1"}
+                      className="w-24"
+                      aria-label={`${tier} ${label}`}
+                      value={value[tier][key] ?? ""}
+                      onChange={(e) =>
+                        set(tier, {
+                          [key]: e.target.value
+                            ? Number(e.target.value)
+                            : key === "switchAfterDays"
+                              ? 0
+                              : null,
+                        })
+                      }
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {BOOLEAN_ROWS.map(([key, label]) => (
               <tr key={key} className="border-b border-border last:border-0">
                 <td className="p-3">{label}</td>
-                {TIERS.map((tier) => (
+                {SHOWN_TIERS.map(([tier]) => (
                   <td key={tier} className="p-3">
                     <input
                       type="checkbox"

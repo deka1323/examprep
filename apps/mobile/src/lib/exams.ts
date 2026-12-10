@@ -66,3 +66,24 @@ export function useMyExams() {
     refetch: () => Promise.all([me.refetch(), catalog.refetch()]),
   };
 }
+
+/**
+ * The exam the app is showing now. Mock tests, previous-year papers, notes and study by
+ * subject belong to one exam, so they follow this; daily practice and quizzes mix all the
+ * student's exams. It is the one chosen in the exam switcher, else the main exam.
+ */
+export function useCurrentExam() {
+  const exams = useMyExams();
+  const chosen = useSettings((s) => s.currentPaperId);
+  const update = useSettings((s) => s.update);
+  const current =
+    exams.papers.find((p) => p.id === chosen) ??
+    exams.papers.find((p) => p.isPrimary) ??
+    exams.papers[0] ??
+    null;
+  return {
+    ...exams,
+    current,
+    setCurrent: (id: string) => update({ currentPaperId: id }),
+  };
+}

@@ -124,6 +124,8 @@ model Attempt {
   topicId         String?        @map("topic_id") @db.Uuid
   topic           Topic?         @relation(fields: [topicId], references: [id])
   mode            DifficultyMode @default(MIXED)
+  /// Part of the day's practice (the daily mix): counts towards the daily goal and its review.
+  isDaily         Boolean        @default(false) @map("is_daily")
   language        Language
   questionCount   Int            @map("question_count") @db.SmallInt
   correctCount    Int            @default(0) @map("correct_count") @db.SmallInt

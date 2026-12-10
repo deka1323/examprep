@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/page-header.tsx";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -129,18 +130,19 @@ export default function FitnessScreen() {
 
   return (
     <Screen>
-      <Row style={{ marginTop: space[2], justifyContent: "space-between" }}>
-        <Text variant="title" weight="bold">
-          {t("fitnessTitle")}
-        </Text>
-        {data ? (
-          <Chip
-            icon="flame"
-            tone={data.streak ? "highlight" : "neutral"}
-            label={String(data.streak)}
-          />
-        ) : null}
-      </Row>
+      <PageHeader
+        back={false}
+        title={t("fitnessTitle")}
+        right={
+          data ? (
+            <Chip
+              icon="flame"
+              tone={data.streak ? "highlight" : "neutral"}
+              label={String(data.streak)}
+            />
+          ) : null
+        }
+      />
 
       {inProgress ? (
         <Card

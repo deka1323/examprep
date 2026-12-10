@@ -5,13 +5,14 @@ import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
 
 import type { Logger } from "./logger.ts";
+import { LEGAL_DOCS, legalHtml, type LegalId } from "@examprep/shared/legal";
 
 /** Everything the HTTP layer needs, injected so tests can supply fakes. */
 export interface AppDeps {
   logger: Logger;
   adminUrl: string;
   /** Development only: the app's web preview, allowed cross-origin to /api/auth and /v1. */
-  devAppOrigin?: string;
+  devAppOrigin?: string[];
   /** Handles /api/auth/* (Better Auth). */
   authHandler: (request: Request) => Promise<Response>;
   /** Liveness of each dependency, for /ready. */
@@ -78,7 +79,7 @@ export function createApp(deps: AppDeps) {
   app.use(
     "/api/auth/*",
     cors({
-      origin: deps.devAppOrigin ? [deps.adminUrl, deps.devAppOrigin] : deps.adminUrl,
+      origin: deps.devAppOrigin ? [deps.adminUrl, ...deps.devAppOrigin] : deps.adminUrl,
       credentials: true,
       allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: ["Content-Type", "Authorization", "X-App-Build"],
@@ -105,13 +106,23 @@ export function createApp(deps: AppDeps) {
 
   if (deps.billing) app.route("/billing", deps.billing);
 
+  // Public legal pages (Play Console needs the privacy policy URL; the app links here too).
+  app.get("/legal", (c) => c.redirect("/legal/faq"));
+  app.get("/legal/:id", (c) => {
+    const id = c.req.param("id");
+    const doc = Object.hasOwn(LEGAL_DOCS, id) ? LEGAL_DOCS[id as LegalId] : null;
+    if (!doc) return c.json({ error: "NOT_FOUND" }, 404);
+    c.header("Cache-Control", "public, max-age=3600");
+    return c.html(legalHtml(doc));
+  });
+
   // ---- Versioned API for the app ----------------------------------------------------------
   const v1 = new Hono<{ Variables: Variables }>();
   if (deps.devAppOrigin) {
     v1.use(
       cors({
         origin: deps.devAppOrigin,
-        allowMethods: ["GET", "POST", "PUT", "OPTIONS"],
+        allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allowHeaders: ["Content-Type", "Authorization", "X-App-Build"],
         maxAge: 600,
       }),

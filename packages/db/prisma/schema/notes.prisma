@@ -1,0 +1,38 @@
+// Study notes: PDFs the team prepares for each exam paper, grouped by subject in the app.
+
+/// One PDF of notes for an exam paper (optionally one subject of it). Students see it once
+/// published; the file itself lives in note_files so lists never load the bytes.
+model Note {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  examPaperId String    @map("exam_paper_id") @db.Uuid
+  examPaper   ExamPaper @relation(fields: [examPaperId], references: [id])
+  /// Null = general notes for the whole paper.
+  subjectId   String?   @map("subject_id") @db.Uuid
+  subject     Subject?  @relation(fields: [subjectId], references: [id])
+  titleEn     String    @map("title_en")
+  titleAs     String?   @map("title_as")
+  /// The language the PDF is written in.
+  language    Language
+  sizeBytes   Int       @map("size_bytes")
+  /// Hex SHA-256 of the file: the app's cache key and the download's ETag.
+  sha256      String
+  isPublished Boolean   @default(false) @map("is_published")
+  sortOrder   Int       @default(0) @map("sort_order")
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  file NoteFile?
+
+  @@index([examPaperId, isPublished])
+  @@map("notes")
+}
+
+/// The PDF bytes of a note (in Postgres, so every API replica serves it and backups include it).
+model NoteFile {
+  noteId String @id @map("note_id") @db.Uuid
+  note   Note   @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  bytes  Bytes
+
+  @@map("note_files")
+}

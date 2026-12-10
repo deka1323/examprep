@@ -31,7 +31,9 @@ import { usePrimaryPaper } from "@/lib/paper.ts";
 import { fontFamily, useTheme } from "@/lib/theme.tsx";
 import type { PlansView, PlanView, Tier, TierLimits } from "@/lib/types.ts";
 
-const TIERS: Tier[] = ["FREE", "BASIC", "PRO"];
+/** The two plans compared: Basic (the free tier) and Pro. */
+const TIERS = ["FREE", "PRO"] as const;
+type Row = readonly [string, Key, (l: TierLimits) => string | boolean];
 const rupees = (paise: number) =>
   `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -44,7 +46,7 @@ export default function PlansScreen() {
   const { c, space, radius } = useTheme();
   const { t, lang, pick } = useT();
   const queryClient = useQueryClient();
-  const { reason, code: linkCode } = useLocalSearchParams<{ reason?: string; code?: string }>();
+  const { code: linkCode } = useLocalSearchParams<{ code?: string }>();
   const paperId = usePrimaryPaper();
   const checkout = useCheckout();
   const [notice, setNotice] = useState<string | null>(null);
@@ -141,12 +143,29 @@ export default function PlansScreen() {
     null,
   );
 
-  function cell(limits: TierLimits, row: "questions" | "tests" | "ads") {
-    if (row === "questions")
-      return limits.dailyQuestions === null ? t("plansUnlimited") : String(limits.dailyQuestions);
-    const yes = row === "tests" ? limits.paidTests : !limits.ads;
-    return yes ? "✓" : "–";
-  }
+  const rows: Row[] = [
+    [
+      "daily",
+      "plansRowQuestions",
+      (l) => (l.dailyQuestions === null ? t("plansUnlimited") : String(l.dailyQuestions)),
+    ],
+    ["pyq", "plansRowPyq", () => true],
+    ["fitness", "plansRowFitness", () => true],
+    ["study", "plansRowStudy", (l) => (l.studyOneTopic ? t("plansOnePerSubject") : t("plansAll"))],
+    ["notes", "plansRowNotes", (l) => (l.notesOneSubject ? t("plansOneSubject") : t("plansAll"))],
+    ["mock", "plansRowTests", (l) => l.mockTests],
+    ["progress", "plansRowProgress", (l) => l.progress],
+    [
+      "quiz",
+      "plansRowQuizzes",
+      (l) =>
+        l.quizzesPerWeek === null
+          ? t("plansUnlimited")
+          : t("plansQuizzesWeek", { n: l.quizzesPerWeek }),
+    ],
+    ["ads", "plansRowNoAds", (l) => !l.ads],
+  ];
+  const cell = (value: string | boolean) => (value === true ? "✓" : value === false ? "–" : value);
 
   function PlanCard({ plan }: { plan: PlanView }) {
     const price = prices.data?.[plan.id];
@@ -190,6 +209,11 @@ export default function PlansScreen() {
           <Text variant="title" weight="bold">
             {price ? (price.introPrice ?? price.price) : rupees(plan.displayPricePaise)}
           </Text>
+          {plan.billing === "EXAM_PASS" && data ? (
+            <Text variant="caption" color={c.textMuted}>
+              {t("plansValidTill", { date: when(data.passEndsOn, lang) })}
+            </Text>
+          ) : null}
           {mine ? (
             <Chip label={`${t("couponApplied")}: ${mine.label}`} tone="good" />
           ) : offer ? (
@@ -247,23 +271,6 @@ export default function PlansScreen() {
         </Text>
       </Row>
 
-      {reason === "DAILY_LIMIT" || reason === "LOCKED" ? (
-        <Card style={{ backgroundColor: c.cautionSurface, borderColor: c.cautionSurface }}>
-          <Row style={{ alignItems: "flex-start" }}>
-            <Ionicons
-              name={reason === "LOCKED" ? "lock-closed-outline" : "hourglass-outline"}
-              size={20}
-              color={c.caution}
-            />
-            <Text color={c.caution} style={{ flex: 1 }}>
-              {reason === "LOCKED"
-                ? t("plansLockedReason")
-                : t("plansLimitReason", { n: data?.tiers.FREE.dailyQuestions ?? "" })}
-            </Text>
-          </Row>
-        </Card>
-      ) : null}
-
       {plans.isPending ? <Loading /> : null}
       {plans.isError ? (
         <Message title={t("somethingWrong")} action={t("retry")} onAction={() => plans.refetch()} />
@@ -286,7 +293,7 @@ export default function PlansScreen() {
                   ) : null}
                 </View>
               </Row>
-              {storeBilling ? (
+              {storeBilling && data.plans.some((p) => p.billing === "SUBSCRIPTION") ? (
                 <Button
                   title={t("plansManage")}
                   variant="ghost"
@@ -304,20 +311,14 @@ export default function PlansScreen() {
                 <Text
                   key={tier}
                   weight="bold"
-                  color={tier === current?.tier ? c.accent : c.text}
+                  color={tier === "PRO" ? c.accent : c.text}
                   style={{ flex: 1, textAlign: "center" }}
                 >
-                  {t(`tier${tier}` as Key)}
+                  {t(tier === "FREE" ? "tierBasicFree" : "tierPRO")}
                 </Text>
               ))}
             </Row>
-            {(
-              [
-                ["questions", "plansRowQuestions"],
-                ["tests", "plansRowTests"],
-                ["ads", "plansRowNoAds"],
-              ] as const
-            ).map(([row, label]) => (
+            {rows.map(([row, label, value]) => (
               <Row
                 key={row}
                 style={{
@@ -331,16 +332,20 @@ export default function PlansScreen() {
                 <Text variant="caption" style={{ flex: 1.6 }}>
                   {t(label)}
                 </Text>
-                {TIERS.map((tier) => (
-                  <Text
-                    key={tier}
-                    weight="semibold"
-                    color={cell(data.tiers[tier], row) === "–" ? c.textMuted : c.text}
-                    style={{ flex: 1, textAlign: "center" }}
-                  >
-                    {cell(data.tiers[tier], row)}
-                  </Text>
-                ))}
+                {TIERS.map((tier) => {
+                  const shown = cell(value(data.tiers[tier]));
+                  return (
+                    <Text
+                      key={tier}
+                      variant={shown.length > 2 ? "caption" : "body"}
+                      weight="semibold"
+                      color={shown === "–" ? c.textMuted : tier === "PRO" ? c.accent : c.text}
+                      style={{ flex: 1, textAlign: "center" }}
+                    >
+                      {shown}
+                    </Text>
+                  );
+                })}
               </Row>
             ))}
           </Card>
@@ -456,6 +461,23 @@ export default function PlansScreen() {
           >
             {t("plansNote")}
           </Text>
+          <Row style={{ justifyContent: "center", flexWrap: "wrap", gap: space[1] }}>
+            {(
+              [
+                ["faq", "legalFaq"],
+                ["refund", "legalRefund"],
+                ["terms", "legalTerms"],
+                ["privacy", "legalPrivacy"],
+              ] as const
+            ).map(([doc, label]) => (
+              <Button
+                key={doc}
+                title={t(label)}
+                variant="ghost"
+                onPress={() => router.push({ pathname: "/legal/[doc]", params: { doc } })}
+              />
+            ))}
+          </Row>
         </>
       ) : null}
     </Screen>

@@ -5,7 +5,10 @@ import { Pressable, TextInput, View } from "react-native";
 
 import { Button, Card, Chip, IconButton, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { Sheet } from "@/components/sheet.tsx";
+import { deleteAccount } from "@/lib/account.ts";
 
 import { api } from "@/lib/api.ts";
 import { readPack, refreshPack, remaining } from "@/lib/pack.ts";
@@ -26,6 +29,25 @@ export default function SettingsScreen() {
   const paperId = usePrimaryPaper();
   const [saved, setSaved] = useState(() => (paperId ? remaining(readPack(paperId)) : 0));
   const [updating, setUpdating] = useState(false);
+  const queryClient = useQueryClient();
+  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+
+  async function confirmDelete() {
+    setBusy(true);
+    setDeleteFailed(false);
+    try {
+      await deleteAccount(queryClient);
+      setDeleting(false);
+      router.replace("/onboarding");
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const section = (title: string, body: React.ReactNode) => (
     <Card>
@@ -227,6 +249,77 @@ export default function SettingsScreen() {
           onPress={() => router.push("/onboarding")}
         />,
       )}
+      {section(
+        t("account"),
+        <View style={{ gap: space[2] }}>
+          {me.data && !me.data.isAnonymous ? (
+            <>
+              {me.data.email ? <Text>{me.data.email}</Text> : null}
+              {me.data.phoneNumber ? <Text color={c.textMuted}>{me.data.phoneNumber}</Text> : null}
+            </>
+          ) : (
+            <>
+              <Text color={c.textMuted}>{t("guestBody")}</Text>
+              <Button
+                title={t("signIn")}
+                variant="secondary"
+                onPress={() => router.push("/sign-in")}
+              />
+            </>
+          )}
+          <Button
+            title={t("deleteAccount")}
+            variant="ghost"
+            icon="trash-outline"
+            onPress={() => {
+              setTyped("");
+              setDeleteFailed(false);
+              setDeleting(true);
+            }}
+          />
+        </View>,
+      )}
+      <Sheet visible={deleting} onClose={() => !busy && setDeleting(false)}>
+        <Text variant="heading" weight="bold">
+          {t("deleteAccountTitle")}
+        </Text>
+        <Text color={c.textMuted}>{t("deleteAccountText")}</Text>
+        <Text color={c.textMuted}>{t("deleteAccountPurchases")}</Text>
+        <Text weight="semibold">{t("deleteAccountType")}</Text>
+        <TextInput
+          value={typed}
+          onChangeText={setTyped}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          accessibilityLabel={t("deleteAccountType")}
+          placeholder="DELETE"
+          placeholderTextColor={c.textMuted}
+          style={{
+            minHeight: 48,
+            borderWidth: 1,
+            borderColor: c.border,
+            borderRadius: 12,
+            paddingHorizontal: space[3],
+            color: c.text,
+            backgroundColor: c.surface,
+            fontSize: 16,
+          }}
+        />
+        {deleteFailed ? <Text color={c.wrong}>{t("somethingWrong")}</Text> : null}
+        <Button
+          title={t("deleteAccountConfirm")}
+          icon="trash-outline"
+          loading={busy}
+          disabled={typed.trim().toUpperCase() !== "DELETE"}
+          onPress={confirmDelete}
+        />
+        <Button
+          title={t("cancel")}
+          variant="ghost"
+          disabled={busy}
+          onPress={() => setDeleting(false)}
+        />
+      </Sheet>
     </Screen>
   );
 }

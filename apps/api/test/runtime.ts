@@ -3,9 +3,11 @@ import { createRuntime, type Runtime, type RuntimeOverrides } from "../src/main.
 
 /** A runtime wired to the integration-test database and Redis, with OTP codes captured. */
 export function createTestRuntime(
-  extra: { env?: Record<string, string>; overrides?: Omit<RuntimeOverrides, "otp"> } = {},
+  extra: { env?: Record<string, string>; overrides?: Omit<RuntimeOverrides, "otp" | "email"> } = {},
 ) {
   const sentCodes = new Map<string, string>();
+  /** Codes "emailed" during the test, by address. */
+  const emailCodes = new Map<string, string>();
   const runtime = createRuntime(
     readEnv({
       NODE_ENV: "test",
@@ -20,9 +22,10 @@ export function createTestRuntime(
     {
       ...extra.overrides,
       otp: { send: async (phone, code) => void sentCodes.set(phone, code) },
+      email: { sendCode: async (address, code) => void emailCodes.set(address, code) },
     },
   );
-  return { runtime, sentCodes };
+  return { runtime, sentCodes, emailCodes };
 }
 
 export function jsonRequest(

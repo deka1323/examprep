@@ -270,7 +270,10 @@ describe("practice", () => {
     const set = await json<{
       questions: Array<{ id: string; correctOption: number; difficulty: string }>;
     }>("POST", "/v1/practice", { examPaperId: ids.paper, count: 8 }, token);
-    const body = attempt({}, answers(set.questions, ["right", "wrong", "skip", "guess"]));
+    const body = attempt(
+      { daily: true },
+      answers(set.questions, ["right", "wrong", "skip", "guess"]),
+    );
     const summary = await json<{
       correct: number;
       wrong: number;
@@ -497,10 +500,251 @@ describe("daily quiz and home", () => {
     }>("GET", "/v1/home", undefined, token);
     expect(home).toMatchObject({
       dailyQuiz: { done: true },
-      today: { answered: 3, goal: 30 },
+      // A quiz is not daily practice: only the daily mix counts towards the day's goal.
+      today: { answered: 0, goal: 30 },
       streak: { current: 1 },
       paper: { id: ids.paper },
     });
+  });
+});
+
+describe("study and daily practice", () => {
+  it("serves a topic's questions in sets outside the daily limit, and reviews today's practice", async () => {
+    const token = await anonymous();
+    const study = await json<{
+      oneTopic: boolean;
+      subjects: Array<{ id: string; free: number; done: number; topics: Array<{ id: string }> }>;
+    }>("GET", `/v1/study?papers=${ids.paper}`, undefined, token);
+    expect(study.oneTopic).toBe(true);
+    expect(study.subjects).toMatchObject([
+      {
+        id: ids.maths,
+        free: 12,
+        done: 0,
+        freeTopicId: null,
+        topics: [{ id: ids.pct, free: 12, done: 0, locked: false }],
+      },
+    ]);
+
+    const set = await json<{ questions: Array<{ id: string; correctOption: number }> }>(
+      "POST",
+      "/v1/study/start",
+      { paperIds: [ids.paper], topicId: ids.pct },
+      token,
+    );
+    expect(set.questions).toHaveLength(10);
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt(
+        { examPaperId: ids.paper, subjectId: ids.maths, topicId: ids.pct },
+        answers(set.questions.slice(0, 4), ["right", "wrong"]),
+      ),
+      token,
+    );
+    // Attempted questions don't come back in Study: the next set starts with the six not yet
+    // answered, then the topic's next two. A subject set is the free topic's (Basic).
+    const again = await json<{ questions: Array<{ id: string }> }>(
+      "POST",
+      "/v1/study/start",
+      { paperIds: [ids.paper], subjectId: ids.maths },
+      token,
+    );
+    expect(again.questions).toHaveLength(8);
+    expect(again.questions.slice(0, 6).map((q) => q.id)).toEqual(
+      set.questions.slice(4).map((q) => q.id),
+    );
+    const after = await json<{ subjects: Array<{ done: number }> }>(
+      "GET",
+      `/v1/study?papers=${ids.paper}`,
+      undefined,
+      token,
+    );
+    expect(after.subjects[0]!.done).toBe(4);
+    // Study is free: it is neither daily practice nor used from the day's allowance.
+    expect(await json("GET", "/v1/daily", undefined, token)).toEqual({
+      answered: 0,
+      goal: 30,
+      done: false,
+    });
+    const usage = await runtime.db.dailyUsage.findFirst({ select: { questionsAnswered: true } });
+    expect(usage?.questionsAnswered).toBe(0);
+
+    const daily = set.questions.slice(4, 7);
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt({ daily: true }, answers(daily, ["right", "wrong", "skip"])),
+      token,
+    );
+    expect(await json("GET", "/v1/daily", undefined, token)).toMatchObject({ answered: 2 });
+    const review = await json<{
+      items: Array<{ question: { id: string }; selected: number | null; correct: boolean | null }>;
+    }>("GET", "/v1/daily/review", undefined, token);
+    expect(review.items.map((i) => [i.question.id, i.correct])).toEqual([
+      [daily[0]!.id, true],
+      [daily[1]!.id, false],
+      [daily[2]!.id, null],
+    ]);
+
+    // Revision by topic and subject: everything attempted there, from Study and from daily
+    // practice, wrong first, then skipped, then right; each with the last answer.
+    const q = set.questions;
+    const forTopic = await json<{
+      items: Array<{ question: { id: string }; selected: number | null; correct: boolean | null }>;
+    }>("GET", `/v1/study/revision?papers=${ids.paper}&topicId=${ids.pct}`, undefined, token);
+    // Answers sent together share a time, so order within each group isn't fixed.
+    const group = (from: number, to: number) =>
+      forTopic.items
+        .slice(from, to)
+        .map((i) => i.question.id)
+        .sort();
+    expect(forTopic.items.map((i) => i.correct)).toEqual([
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      true,
+    ]);
+    expect(group(0, 2)).toEqual([q[1]!.id, q[3]!.id].sort());
+    expect(group(2, 3)).toEqual([q[5]!.id]);
+    expect(group(3, 4)).toEqual([q[6]!.id]);
+    expect(group(4, 7)).toEqual([q[0]!.id, q[2]!.id, q[4]!.id].sort());
+    const firstRight = forTopic.items[4]!;
+    expect(firstRight.selected).toBe(q.find((x) => x.id === firstRight.question.id)!.correctOption);
+    const forSubject = await json<{ items: unknown[] }>(
+      "GET",
+      `/v1/study/revision?papers=${ids.paper}&subjectId=${ids.maths}`,
+      undefined,
+      token,
+    );
+    expect(forSubject.items).toHaveLength(7);
+    const counts = await json<{
+      subjects: Array<{ attempted: number; topics: Array<{ attempted: number }> }>;
+    }>("GET", `/v1/study?papers=${ids.paper}`, undefined, token);
+    expect(counts.subjects[0]).toMatchObject({ attempted: 7, topics: [{ attempted: 7 }] });
+    expect(
+      (await app("GET", `/v1/study/revision?papers=${ids.paper}`, undefined, token)).status,
+    ).toBe(400);
+  });
+});
+
+describe("progress", () => {
+  it("analyses practice in the exam: questions a day, accuracy, the syllabus and focus", async () => {
+    const token = await anonymous();
+    // The analysis comes with Pro.
+    const basic = await json<{ error: string; feature: string }>(
+      "GET",
+      "/v1/progress",
+      undefined,
+      token,
+      402,
+    );
+    expect(basic).toEqual({ error: "PRO_REQUIRED", feature: "PROGRESS" });
+    const me = await json<{ id: string }>("GET", "/v1/me", undefined, token);
+    await runtime.db.entitlement.create({
+      data: {
+        userId: me.id,
+        tier: "PRO",
+        source: "STAFF_GRANT",
+        startsAt: new Date(Date.now() - 1000),
+        endsAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    await runtime.redis.del(`access:${me.id}`);
+    // Without an exam there is nothing to analyse.
+    expect((await app("GET", "/v1/progress", undefined, token)).status).toBe(404);
+    await json(
+      "PUT",
+      "/v1/me/target-exams",
+      { papers: [{ examPaperId: ids.paper, isPrimary: true }] },
+      token,
+    );
+    const empty = await json<{
+      readiness: { score: number | null; label: string };
+      coverage: { notStarted: number };
+      focus: Array<{ reason: string }>;
+    }>("GET", "/v1/progress?days=7", undefined, token);
+    expect(empty.readiness).toMatchObject({ score: null, label: "NOT_STARTED" });
+    expect(empty.coverage.notStarted).toBe(1);
+    expect(empty.focus).toMatchObject([{ reason: "NOT_STARTED" }]);
+    expect((await app("GET", "/v1/progress?days=9", undefined, token)).status).toBe(400);
+
+    const set = await json<{ questions: Array<{ id: string; correctOption: number }> }>(
+      "POST",
+      "/v1/study/start",
+      { paperIds: [ids.paper], topicId: ids.pct },
+      token,
+    );
+    // Five answered (two right, one of them a guess) and one skipped.
+    await json(
+      "POST",
+      "/v1/attempts",
+      attempt(
+        { examPaperId: ids.paper, subjectId: ids.maths, topicId: ids.pct },
+        answers(set.questions.slice(0, 6), ["right", "wrong", "wrong", "guess", "wrong", "skip"]),
+      ),
+      token,
+    );
+    const p = await json<{
+      paper: { id: string };
+      days: number;
+      period: {
+        answered: number;
+        correct: number;
+        wrong: number;
+        skipped: number;
+        accuracy: number;
+        activeDays: number;
+        series: Array<{ answered: number }>;
+      };
+      coverage: {
+        weak: number;
+        subjects: Array<{
+          attempted: number;
+          topics: Array<{ status: string; attempted: number }>;
+        }>;
+      };
+      guesses: { guessed: number; guessedRight: number };
+      revision: { mistakes: number };
+      focus: Array<{ topicId: string; reason: string }>;
+      difficulty: Array<{ answered: number }>;
+    }>("GET", `/v1/progress?paperId=${ids.paper}&days=7`, undefined, token);
+    expect(p.paper.id).toBe(ids.paper);
+    expect(p.period).toMatchObject({
+      answered: 5,
+      correct: 2,
+      wrong: 3,
+      skipped: 1,
+      accuracy: 40,
+      activeDays: 1,
+    });
+    expect(p.period.series).toHaveLength(7);
+    expect(p.period.series.at(-1)!.answered).toBe(5);
+    expect(p.coverage.weak).toBe(1);
+    expect(p.coverage.subjects[0]!.topics[0]).toMatchObject({ status: "WEAK", attempted: 6 });
+    expect(p.guesses).toMatchObject({ guessed: 1, guessedRight: 1 });
+    expect(p.revision.mistakes).toBe(3);
+    expect(p.focus).toMatchObject([{ topicId: ids.pct, reason: "WEAK" }]);
+    expect(p.difficulty.reduce((n, d) => n + d.answered, 0)).toBe(5);
+
+    const tests = await json<{ results: unknown[]; summary: null }>(
+      "GET",
+      "/v1/progress/tests",
+      undefined,
+      token,
+    );
+    expect(tests).toMatchObject({ results: [], summary: null });
+    const fitness = await json<{ period: { activeDays: number; series: unknown[] } }>(
+      "GET",
+      "/v1/progress/fitness?days=30",
+      undefined,
+      token,
+    );
+    expect(fitness.period.activeDays).toBe(0);
+    expect(fitness.period.series).toHaveLength(30);
   });
 });
 
@@ -604,5 +848,81 @@ describe("signing in keeps what was done anonymously", () => {
       wrongCount: 1,
       lastCorrect: false,
     });
+  });
+});
+
+describe("Basic plan limits", () => {
+  it("opens one Study topic per subject, switchable after the waiting time", async () => {
+    const ratio = await runtime.db.topic.create({
+      data: {
+        subjectId: ids.maths!,
+        slug: "ratio",
+        nameEn: "Ratio",
+        path: "maths/ratio",
+        depth: 1,
+      },
+    });
+    const subject = await runtime.db.syllabusSubject.findFirstOrThrow({
+      where: { subjectId: ids.maths! },
+    });
+    await runtime.db.syllabusTopic.create({
+      data: { syllabusSubjectId: subject.id, topicId: ratio.id },
+    });
+    const token = await anonymous();
+    const start = (topicId: string, extra = {}, status = 200) =>
+      json<{ questions?: unknown[]; error?: string; freeTopicId?: string; canSwitch?: boolean }>(
+        "POST",
+        "/v1/study/start",
+        { paperIds: [ids.paper], topicId, ...extra },
+        token,
+        status,
+      );
+    // A subject set needs a free topic first.
+    expect(
+      await json(
+        "POST",
+        "/v1/study/start",
+        { paperIds: [ids.paper], subjectId: ids.maths },
+        token,
+        402,
+      ),
+    ).toMatchObject({ feature: "STUDY_TOPIC", needsChoice: true });
+    // The first topic opened becomes the free one; the other is locked.
+    await start(ids.pct!);
+    const locked = await start(ratio.id, {}, 402);
+    expect(locked).toMatchObject({ error: "PRO_REQUIRED", freeTopicId: ids.pct, canSwitch: false });
+    const study = await json<{
+      subjects: Array<{ freeTopicId: string; topics: Array<{ id: string; locked: boolean }> }>;
+    }>("GET", `/v1/study?papers=${ids.paper}`, undefined, token);
+    expect(study.subjects[0]!.freeTopicId).toBe(ids.pct);
+    expect(study.subjects[0]!.topics.find((t) => t.id === ratio.id)!.locked).toBe(true);
+    // 30 days later the student may switch (asking for it explicitly).
+    await runtime.db.freeChoice.updateMany({
+      data: { chosenAt: new Date(Date.now() - 31 * 86_400_000) },
+    });
+    expect(await start(ratio.id, {}, 402)).toMatchObject({ canSwitch: true });
+    await start(ratio.id, { switchTopic: true });
+    expect(await start(ids.pct!, {}, 402)).toMatchObject({ freeTopicId: ratio.id });
+    await runtime.db.topic.delete({ where: { id: ratio.id } }).catch(() => undefined);
+  });
+
+  it("keeps mock tests for Pro and counts quizzes a week", async () => {
+    const token = await anonymous();
+    // Three challenges a week at most, one a day: the second today is refused.
+    const first = await app(
+      "POST",
+      "/v1/challenges",
+      { examPaperId: ids.paper, questionCount: 5 },
+      token,
+    );
+    expect(first.status).toBe(201);
+    const second = await json<{ feature: string; limit: string }>(
+      "POST",
+      "/v1/challenges",
+      { examPaperId: ids.paper, questionCount: 5 },
+      token,
+      402,
+    );
+    expect(second).toMatchObject({ feature: "QUIZ_LIMIT", limit: "DAY" });
   });
 });

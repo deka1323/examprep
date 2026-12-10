@@ -19,10 +19,10 @@ import {
   Text,
 } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
+import { useAdAfterSet } from "@/lib/ads.ts";
 import { plainText } from "@/lib/plain-text.ts";
 import { useResult } from "@/lib/result.ts";
 import { useSettings } from "@/lib/settings.ts";
-import { startRevision } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 /**
@@ -36,6 +36,7 @@ export default function ResultScreen() {
   const settings = useSettings();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<string | null>(null);
+  useAdAfterSet();
 
   useEffect(() => {
     // Home, progress and revision counts changed.
@@ -124,13 +125,6 @@ export default function ResultScreen() {
         </Card>
       )}
 
-      {wrongCount > 0 ? (
-        <Button
-          title={t("reviseMistakes")}
-          icon="refresh"
-          onPress={() => startRevision("mistakes", t("mistakes"))}
-        />
-      ) : null}
       {session.challengeCode ? (
         <Button
           title={t("seeScoreboard")}
@@ -168,7 +162,7 @@ export default function ResultScreen() {
       <Button
         title={t("practiseMore")}
         variant="secondary"
-        onPress={() => router.replace("/(tabs)/study")}
+        onPress={() => router.replace("/(tabs)")}
       />
       <Button title={t("backHome")} variant="ghost" onPress={() => router.replace("/(tabs)")} />
 

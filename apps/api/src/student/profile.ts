@@ -27,7 +27,10 @@ export function registerProfile(app: StudentApp, { db }: StudentDeps) {
   app.get("/me", async (c) => {
     const { id, isAnonymous } = c.get("student");
     const [user, profile, targets, stats] = await Promise.all([
-      db.user.findUniqueOrThrow({ where: { id }, select: { phoneNumber: true } }),
+      db.user.findUniqueOrThrow({
+        where: { id },
+        select: { phoneNumber: true, phoneNumberVerified: true, email: true },
+      }),
       db.studentProfile.findUnique({ where: { userId: id } }),
       db.userTargetExam.findMany({
         where: { userId: id },
@@ -40,6 +43,9 @@ export function registerProfile(app: StudentApp, { db }: StudentDeps) {
       id,
       isAnonymous,
       phoneNumber: user.phoneNumber,
+      phoneNumberVerified: user.phoneNumberVerified,
+      // Placeholder addresses (phone-only and guest accounts) aren't shown.
+      email: user.email.endsWith(".invalid") ? null : user.email,
       profile: profile ? { ...profile, readingFontScale: Number(profile.readingFontScale) } : null,
       targets,
       stats: stats

@@ -36,6 +36,8 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { fontFamily, useTheme, type TextStyleName, type Weight } from "@/lib/theme.tsx";
 
+import { Backdrop, type BackdropTone } from "./backdrop.tsx";
+
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
 const BENGALI = /[ঀ-৿]/;
@@ -115,11 +117,14 @@ export function Screen({
   scroll = true,
   edges = ["top"],
   style,
+  backdrop,
 }: {
   children: ReactNode;
   scroll?: boolean;
   edges?: Edge[];
   style?: StyleProp<ViewStyle>;
+  /** A soft coloured glow behind the top of the page. */
+  backdrop?: BackdropTone;
 }) {
   const { c, space } = useTheme();
   const inner = scroll ? (
@@ -136,6 +141,7 @@ export function Screen({
   );
   return (
     <SafeAreaView edges={edges} style={{ flex: 1, backgroundColor: c.background }}>
+      {backdrop ? <Backdrop tone={backdrop} /> : null}
       {inner}
     </SafeAreaView>
   );
@@ -201,7 +207,12 @@ export function PressableScale({
   );
 }
 
-/** A two-stop diagonal gradient filling its parent. Put it first inside a View with overflow: hidden. */
+/**
+ * A two-stop diagonal gradient filling its parent. Put it first inside a View with overflow:
+ * hidden. It measures its parent and draws at that exact size: an SVG sized "100%" is drawn at
+ * a stale or partial size on Android when the parent grows after mounting (entering animations,
+ * text wrapping), which left part of a card unpainted.
+ */
 export function Gradient({
   colors,
   vertical,
@@ -210,16 +221,32 @@ export function Gradient({
   vertical?: boolean;
 }) {
   const id = `g${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   return (
-    <Svg width="100%" height="100%" style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Defs>
-        <LinearGradient id={id} x1="0" y1="0" x2={vertical ? "0" : "1"} y2="1">
-          <Stop offset="0" stopColor={colors[0]} />
-          <Stop offset="1" stopColor={colors[1]} />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { backgroundColor: colors[1] }]}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((old) =>
+          old && Math.abs(old.width - width) < 1 && Math.abs(old.height - height) < 1
+            ? old
+            : { width, height },
+        );
+      }}
+    >
+      {size ? (
+        <Svg width={size.width} height={size.height}>
+          <Defs>
+            <LinearGradient id={id} x1="0" y1="0" x2={vertical ? "0" : "1"} y2="1">
+              <Stop offset="0" stopColor={colors[0]} />
+              <Stop offset="1" stopColor={colors[1]} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width={size.width} height={size.height} fill={`url(#${id})`} />
+        </Svg>
+      ) : null}
+    </View>
   );
 }
 

@@ -13,6 +13,7 @@ import {
   type TestAnswer,
 } from "../tests/scoring.ts";
 import { accessOf } from "../billing/access.ts";
+import { proRequired } from "../billing/limits.ts";
 import type { StudentApp } from "./context.ts";
 import { loadQuestions, type AppQuestion } from "./questions.ts";
 
@@ -57,17 +58,20 @@ function withoutKey(q: AppQuestion) {
   return { ...q, correctOption: null, translations };
 }
 
-/** Paid tests need a tier that includes them, for the paper (or all papers); free ones only an account. */
+/**
+ * Mock tests come with Pro. Previous-year papers are open to every student, and so is a test
+ * staff mark as free (a sample mock, say).
+ */
 async function hasAccess(
   db: Database,
   redis: Redis,
   userId: string,
-  test: { isFree: boolean; examPaperId: string },
+  test: { isFree: boolean; kind: string; examPaperId: string },
   now: Date,
 ) {
-  if (test.isFree) return true;
+  if (test.isFree || test.kind === "PYQ_PAPER") return true;
   const { limits } = await accessOf(db, redis, userId, test.examPaperId, now);
-  return limits.paidTests;
+  return limits.mockTests;
 }
 
 export function registerTests(app: StudentApp, { db, redis }: { db: Database; redis: Redis }) {
@@ -144,8 +148,7 @@ export function registerTests(app: StudentApp, { db, redis }: { db: Database; re
     if (!test || phaseOf(test, now) === null) return c.json({ error: "NOT_FOUND" }, 404);
     if (phaseOf(test, now) !== "live")
       return c.json({ error: "NOT_OPEN", message: "this test is not open now" }, 409);
-    if (!(await hasAccess(db, redis, student.id, test, now)))
-      return c.json({ error: "LOCKED", message: "this test needs a plan" }, 402);
+    if (!(await hasAccess(db, redis, student.id, test, now))) return proRequired(c, "MOCK_TESTS");
 
     let attempt = await db.attempt.findFirst({ where: { userId: student.id, testId: test.id } });
     if (attempt && attempt.status !== "IN_PROGRESS") {

@@ -10,6 +10,7 @@ import { Button, Card, Loading, Message, ProgressBar, Row, Text } from "@/compon
 import { useT, type Key } from "@/i18n/index.ts";
 import { liveSocket, send, type LivePhase, type LiveSnapshot } from "@/lib/live.ts";
 import { useSettings } from "@/lib/settings.ts";
+import { showPro } from "@/lib/pro.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { Question } from "@/lib/types.ts";
 
@@ -77,7 +78,15 @@ export default function LiveScreen() {
     async function join() {
       const result = await send<LiveSnapshot>("live:join", { code });
       if (!active) return;
-      if (!result.ok) return setProblem(ERRORS[result.error] ?? "somethingWrong");
+      if (!result.ok) {
+        // Basic: the week's quizzes are used up; the Pro sheet explains it.
+        if (result.error === "QUIZ_LIMIT") {
+          showPro("QUIZ_LIMIT", { limit: "WEEK_TOTAL" });
+          router.back();
+          return;
+        }
+        return setProblem(ERRORS[result.error] ?? "somethingWrong");
+      }
       sync(result.data.serverTime);
       setGame(result.data);
       if (result.data.answered) setMine(-1);
@@ -155,7 +164,7 @@ export default function LiveScreen() {
           title={t(problem)}
           icon="alert-circle-outline"
           action={t("liveHome")}
-          onAction={() => router.replace("/(tabs)/compete")}
+          onAction={() => router.replace("/quizzes")}
         />
       </SafeAreaView>
     );
@@ -343,7 +352,7 @@ export default function LiveScreen() {
             </Row>
           ))}
         </Card>
-        <Button title={t("liveHome")} onPress={() => router.replace("/(tabs)/compete")} />
+        <Button title={t("liveHome")} onPress={() => router.replace("/quizzes")} />
       </>
     );
   } else if (phase === "cancelled") {
@@ -351,7 +360,7 @@ export default function LiveScreen() {
       <Message
         title={t("liveCancelled")}
         action={t("liveHome")}
-        onAction={() => router.replace("/(tabs)/compete")}
+        onAction={() => router.replace("/quizzes")}
       />
     );
   }

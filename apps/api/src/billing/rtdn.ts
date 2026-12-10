@@ -5,6 +5,8 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
 import { BillingUnavailable, type PlayApi } from "./play.ts";
+import { type FetchKeys, googleRewardKeys } from "./ads.ts";
+import { registerRewardCallback } from "./ads-callback.ts";
 import { PurchaseError, syncPurchase, voidPurchase } from "./sync.ts";
 
 /**
@@ -33,6 +35,7 @@ export function createRtdnRouter(deps: {
   config: RtdnConfig | null;
   /** Tests pass their own keys. */
   keys?: JWTVerifyGetKey;
+  rewardKeys?: FetchKeys;
 }) {
   const app = new Hono();
   const keys = deps.keys ?? createRemoteJWKSet(GOOGLE_CERTS);
@@ -74,13 +77,14 @@ export function createRtdnRouter(deps: {
 
     try {
       if (voided) {
-        await voidPurchase(deps.db, deps.redis, voided.purchaseToken);
+        await voidPurchase(deps.db, deps.redis, voided.purchaseToken, new Date(), "RTDN", voided);
       } else if (sub || product) {
         await syncPurchase(deps, {
           kind: sub ? "subs" : "inapp",
           productId: sub ? sub.subscriptionId : product!.sku,
           token: sub ? sub.purchaseToken : product!.purchaseToken,
           userId: null,
+          source: "RTDN",
         });
       }
       // testNotification and anything new: nothing to do.
@@ -95,6 +99,13 @@ export function createRtdnRouter(deps: {
       deps.logger.error({ err: error }, "rtdn: failed, Pub/Sub will retry");
       return c.json({ error: "RETRY" }, 500);
     }
+  });
+
+  registerRewardCallback(app, {
+    db: deps.db,
+    redis: deps.redis,
+    logger: deps.logger,
+    keys: deps.rewardKeys ?? googleRewardKeys(),
   });
 
   return app;

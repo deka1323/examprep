@@ -49,6 +49,14 @@
           "locationWhenInUsePermission": "Examprep uses your location to measure your runs, walks and rides.",
           "locationAlwaysAndWhenInUsePermission": "Examprep uses your location to keep measuring your run while the screen is off."
         }
+      ],
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511",
+          "delayAppMeasurementInit": true
+        }
       ]
     ],
     "experiments": {
