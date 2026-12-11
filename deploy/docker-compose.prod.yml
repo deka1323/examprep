@@ -45,6 +45,13 @@ x-api: &api
     LINK_BASE_URL: ${LINK_BASE_URL:-}
     CREATOR_DATA_KEY: ${CREATOR_DATA_KEY:-}
     OTP_DELIVERY: ${OTP_DELIVERY:-disabled}
+    # Sign-in codes by email: off until the instance's .env sets EMAIL_DELIVERY=smtp and SMTP_*.
+    EMAIL_DELIVERY: ${EMAIL_DELIVERY:-disabled}
+    SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+    SMTP_PORT: ${SMTP_PORT:-465}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASS: ${SMTP_PASS:-}
+    MAIL_FROM: ${MAIL_FROM:-}
     GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-}
