@@ -58,7 +58,8 @@
           "delayAppMeasurementInit": true
         }
       ],
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      "./plugins/with-keep-rules.js"
     ],
     "experiments": {
       "typedRoutes": true
