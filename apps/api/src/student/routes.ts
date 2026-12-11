@@ -7,11 +7,13 @@ import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
 import { registerAccount } from "./account.ts";
 import { registerAds } from "./ads.ts";
+import type { DataKey } from "../billing/secrets.ts";
 import { registerBilling } from "./billing.ts";
 import { registerCatalog } from "./catalog.ts";
 import type { StudentEnv } from "./context.ts";
 import { registerFeed } from "./feed.ts";
 import { registerFitness } from "./fitness.ts";
+import { registerFlags } from "./flags.ts";
 import { registerHome } from "./home.ts";
 import { registerLeaderboards } from "./leaderboards.ts";
 import { registerLibrary } from "./library.ts";
@@ -19,6 +21,7 @@ import { registerLive } from "./live.ts";
 import { registerPractice } from "./practice.ts";
 import { registerProfile } from "./profile.ts";
 import { registerProgress } from "./progress.ts";
+import { registerSignup, signupGate } from "./signup.ts";
 import { registerSocial } from "./social.ts";
 import { registerStudy } from "./study.ts";
 import { registerTests } from "./tests.ts";
@@ -34,12 +37,15 @@ export function createStudentRouter({
   redis,
   play,
   logger,
+  key,
 }: {
   db: Database;
   auth: Auth;
   redis: Redis;
   play: PlayApi;
   logger: Logger;
+  /** Hashes link-tap networks (creator attribution). */
+  key: DataKey;
 }) {
   const app = new Hono<StudentEnv>();
 
@@ -55,6 +61,8 @@ export function createStudentRouter({
     c.set("student", { id: user.id, isAnonymous: Boolean(user.isAnonymous) });
     await next();
   });
+  // Notes the phone; a guest past the free days must sign up before starting anything new.
+  app.use(signupGate({ db, redis, key }));
 
   registerProfile(app, { db });
   registerAccount(app, { db, auth, redis, logger });
@@ -70,7 +78,9 @@ export function createStudentRouter({
   registerLeaderboards(app, { db, redis });
   registerLive(app, { db, redis });
   registerSocial(app, { db, redis });
-  registerBilling(app, { db, redis, play, logger });
+  registerBilling(app, { db, redis, play, logger, key });
   registerAds(app, { db, redis });
+  registerFlags(app, { db, redis });
+  registerSignup(app, { db, redis });
   return app;
 }

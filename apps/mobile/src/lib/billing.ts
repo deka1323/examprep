@@ -38,29 +38,20 @@ function iap(): Promise<Iap> {
 
 /** What Play says a plan costs, in the student's currency, and the offer to buy it with. */
 export interface StorePrice {
-  /** The regular price, e.g. "₹199.00". */
+  /** The regular price, e.g. "₹149.00". */
   price: string;
-  /** The first-period price when an offer applies (free trial: "Free"), else null. */
+  /** The price with the offer the server chose (free trial: "Free"), else null. */
   introPrice: string | null;
-  /** Subscriptions: the Play offer token to check out with. */
+  /** The Play offer token to check out with (subscription offer or one-time discount offer). */
   offerToken: string | null;
 }
 
-/** A coupon the student entered that unlocks a Play offer on one plan. */
-export interface AppliedCoupon {
-  code: string;
-  planId: string;
-  playOfferId: string;
-}
-
 /**
- * Play's prices for the plans. Subscriptions use the plan's base plan, with the coupon's offer
- * (if the student entered one for that plan) or else the auto-applied (seasonal) offer.
+ * Play's prices for the plans, with the offer the server picked for each (plan.deal: a sale, the
+ * student's creator or offer code, or a combined price). The server re-checks the offer when
+ * the purchase is reported, so the phone only decides what to show and check out with.
  */
-export async function storePrices(
-  plans: PlanView[],
-  coupon: AppliedCoupon | null = null,
-): Promise<Record<string, StorePrice>> {
+export async function storePrices(plans: PlanView[]): Promise<Record<string, StorePrice>> {
   if (!storeBilling || plans.length === 0) return {};
   const store = await iap();
   const subs = plans.filter((p) => p.billing === "SUBSCRIPTION");
@@ -79,8 +70,16 @@ export async function storePrices(
   const prices: Record<string, StorePrice> = {};
   for (const plan of passes) {
     const product = (passProducts ?? []).find((p) => p.id === plan.playProductId);
-    if (product)
-      prices[plan.id] = { price: product.displayPrice, introPrice: null, offerToken: null };
+    if (!product) continue;
+    const discounts = "discountOffers" in product ? (product.discountOffers ?? []) : [];
+    const offer = plan.deal?.playOfferId
+      ? discounts.find((o) => o.id === plan.deal!.playOfferId)
+      : undefined;
+    prices[plan.id] = {
+      price: product.displayPrice,
+      introPrice: offer && offer.displayPrice !== product.displayPrice ? offer.displayPrice : null,
+      offerToken: offer?.offerTokenAndroid ?? null,
+    };
   }
   for (const plan of subs) {
     const product = (subProducts ?? []).find((p) => p.id === plan.playProductId);
@@ -88,11 +87,9 @@ export async function storePrices(
     const offers = (product.subscriptionOffers ?? []).filter(
       (o) => o.basePlanIdAndroid === plan.playBasePlanId,
     );
-    const wanted = new Set(
-      coupon?.planId === plan.id ? [coupon.playOfferId] : plan.offers.map((o) => o.playOfferId),
-    );
+    const wanted = plan.deal?.playOfferId ?? null;
     const base = offers.find((o) => o.id === plan.playBasePlanId) ?? offers[0];
-    const offer = offers.find((o) => wanted.has(o.id)) ?? base;
+    const offer = (wanted ? offers.find((o) => o.id === wanted) : undefined) ?? base;
     if (!offer || !base) continue;
     const phases = (o: typeof offer) => o.pricingPhasesAndroid?.pricingPhaseList ?? [];
     // The regular price is the base plan's; an offer's first phase is what's paid at first.
@@ -152,7 +149,13 @@ export async function buy(
     } else {
       await store.requestPurchase({
         type: "in-app",
-        request: { google: { skus: [plan.playProductId], obfuscatedAccountId: accountId } },
+        request: {
+          google: {
+            skus: [plan.playProductId],
+            obfuscatedAccountId: accountId,
+            ...(price?.offerToken ? { offerToken: price.offerToken } : {}),
+          },
+        },
       });
     }
   } catch (error) {
@@ -244,13 +247,18 @@ export async function manageSubscriptions() {
 onPaymentRequired((body) => useProSheet.getState().show(body));
 
 /**
- * Where this install came from (Play's install referrer: UTM parameters and a creator's code),
- * sent once. The server keeps the first answer for each student.
+ * Where this install came from (Play's install referrer: UTM tags, and a creator's code when the
+ * install came through their link), with the phone model for matching a link tap. Sent once;
+ * the server keeps the first answer for each student.
  */
 export async function sendAttribution() {
   if (!storeBilling || readJson<boolean>("attribution-sent")) return;
   const Application = await import("expo-application");
   const installReferrer = await Application.getInstallReferrerAsync().catch(() => null);
-  await api("/attribution", { method: "POST", body: { installReferrer } });
+  const constants = Platform.constants as { Model?: string };
+  await api("/attribution", {
+    method: "POST",
+    body: { installReferrer, deviceModel: constants.Model?.slice(0, 80) ?? null },
+  });
   writeJson("attribution-sent", true);
 }

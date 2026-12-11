@@ -371,7 +371,8 @@ export default function ProgressScreen() {
   const exams = useCurrentExam();
   const [tab, setTab] = useState<Tab>("study");
   const [period, setPeriod] = useState<Period>("30");
-  const paperId = exams.current?.id;
+  // Readiness and the syllabus are per exam: the chosen one, else the main one.
+  const paperId = exams.single?.id;
   const { limits } = usePlan();
 
   // Basic: what the analysis shows, and the way to Pro (no requests that would only say no).
@@ -393,7 +394,7 @@ export default function ProgressScreen() {
     <Screen backdrop="violet">
       <PageHeader title={t("progTitle")} subtitle={t("progSubtitle")} />
       <Rise index={0}>
-        <ExamSwitcher />
+        <ExamSwitcher allowAll={false} />
       </Rise>
       <Rise index={1}>
         <Segmented

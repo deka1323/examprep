@@ -23,6 +23,7 @@ import { useAdAfterSet } from "@/lib/ads.ts";
 import { plainText } from "@/lib/plain-text.ts";
 import { useResult } from "@/lib/result.ts";
 import { useSettings } from "@/lib/settings.ts";
+import { askAt, useSignupStatus } from "@/lib/signup.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 /**
@@ -42,6 +43,15 @@ export default function ResultScreen() {
     // Home, progress and revision counts changed.
     queryClient.invalidateQueries().catch(() => undefined);
   }, [queryClient]);
+
+  // A streak of 3+ days is worth saving: a good moment to ask a guest (at most once a day).
+  const signup = useSignupStatus();
+  const streak = summary?.streak ?? 0;
+  useEffect(() => {
+    if (streak < 3 || !signup.data) return;
+    const timer = setTimeout(() => askAt(signup.data, "STREAK", streak), 1500);
+    return () => clearTimeout(timer);
+  }, [streak, signup.data]);
 
   if (!session) {
     router.replace("/(tabs)");

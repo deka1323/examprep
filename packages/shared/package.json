@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./track": "./src/track.ts",
-    "./legal": "./src/legal.ts"
+    "./legal": "./src/legal.ts",
+    "./creator-terms": "./src/creator-terms.ts"
   },
   "scripts": {
     "typecheck": "tsc",

@@ -8,6 +8,7 @@ import { loadEnv } from "@examprep/shared";
 import { z } from "zod";
 
 import { playFromEnv } from "./billing/play.ts";
+import { runCreatorEarnings } from "./billing/earnings.ts";
 import { reconcilePurchases } from "./billing/sync.ts";
 import { createLogger } from "./logger.ts";
 import { createRedis } from "./redis.ts";
@@ -64,6 +65,13 @@ await maintenance.upsertJobScheduler(
   { name: "leaderboards:snapshot" },
 );
 
+// Creator earnings: qualified signups, Pro purchases, refunds, holds that ended.
+await maintenance.upsertJobScheduler(
+  "creator-earnings",
+  { every: 15 * 60_000 },
+  { name: "creators:earnings" },
+);
+
 // Safety net for missed Play notifications: renewals, lapses, pending and unacknowledged purchases.
 if (billingEnabled) {
   await maintenance.upsertJobScheduler(
@@ -90,6 +98,8 @@ const maintenanceWorker = new Worker(
         return { pruned: await pruneOutbox(db) };
       case "leaderboards:snapshot":
         return snapshotFinishedPeriods(deps);
+      case "creators:earnings":
+        return runCreatorEarnings(deps);
       case "billing:reconcile":
         return reconcilePurchases({ ...deps, play });
       default:

@@ -10,8 +10,12 @@ import type { PlayApi } from "../billing/play.ts";
 import type { Logger } from "../logger.ts";
 import { registerBilling } from "./billing.ts";
 import { registerAdsAdmin } from "./ads.ts";
+import { registerReleasesAdmin } from "./releases.ts";
+import type { ReleaseCache } from "../releases.ts";
 import { registerPayments } from "./payments.ts";
 import { registerCoupons } from "./coupons.ts";
+import { registerCreators } from "./creators.ts";
+import type { DataKey } from "../billing/secrets.ts";
 import { registerEngineBudget } from "./engine-budget.ts";
 import { registerEngineJobs } from "./engine-jobs.ts";
 import { registerContent } from "./content.ts";
@@ -35,6 +39,14 @@ interface AdminDeps {
   redis: Redis;
   play: PlayApi;
   logger: Logger;
+  /** Encrypts and decrypts creators' bank and PAN details. */
+  key: DataKey;
+  /** Creator portal origin, for invite links (null when the portal isn't set up). */
+  creatorUrl: string | null;
+  /** Base of creators' public links. */
+  linkBase: string;
+  /** This process's copy of app_releases, dropped after a change (absent in tests). */
+  releases?: ReleaseCache;
 }
 
 const uuid = z.uuid();
@@ -46,7 +58,17 @@ const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase words joine
  * session (cookie from /api/auth sign-in); every change is written to the audit log in the same
  * transaction.
  */
-export function createAdminRouter({ db, auth, redis, play, logger }: AdminDeps) {
+export function createAdminRouter({
+  db,
+  auth,
+  redis,
+  play,
+  logger,
+  key,
+  creatorUrl,
+  linkBase,
+  releases,
+}: AdminDeps) {
   const app = new Hono<AdminEnv>();
 
   app.use(async (c, next) => {
@@ -602,7 +624,9 @@ export function createAdminRouter({ db, auth, redis, play, logger }: AdminDeps) 
   registerBilling(app, { db, redis });
   registerPayments(app, { db, redis, play, logger });
   registerAdsAdmin(app, { db, redis });
+  registerReleasesAdmin(app, { db, redis, releases });
   registerCoupons(app, { db });
+  registerCreators(app, { db, redis, key, creatorUrl, linkBase });
   registerPyq(app, { db });
   registerNotes(app, { db });
   registerReferences(app, { db });

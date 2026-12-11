@@ -31,7 +31,7 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
   - Cards keep the brand's light colours whatever theme the app is in, since they are seen outside it.
 - **Plans (paywall):** opened from Me → Plan, a locked mock test, or when the free day's questions run out (any 402 from the API). One comparison of Free / Basic / Pro (limits from the server), Play's own prices in ₹ with any seasonal offer, a buy button per plan, restore purchases, and "manage subscription" (Play's page). Home shows the free questions left today.
   - **Checkout** uses `expo-iap`. The app passes the student's id as `obfuscatedAccountId`, then hands each purchase to the server (`POST /v1/purchases`) and only finishes it on the phone once the server has verified it. Purchases that were paid but never reported (the app closed, no connection) are sent on the next launch.
-  - **Have a code?** A field on the paywall (and links like `examprep://plans?code=ASHA30`, which apply the code once the student is signed in):
+  - **Have a code?** A field on the paywall (and links like `jagoron://plans?code=ASHA30`, which apply the code once the student is signed in):
     - free-days codes grant the plan at once
     - Play-offer codes mark the plan they apply to, show Play's offer price and check out with that offer
   - The Play install referrer (a creator's link, a campaign) is sent once after install, for creator credit.
@@ -80,6 +80,8 @@ In a sideloaded APK, Play purchases don't work (Play Billing needs an install fr
 
 On a phone: a development build (`npx eas-cli build --profile development --platform android`, needs an Expo account) or Android Studio's emulator with `pnpm --filter @examprep/mobile android`. Set `EXPO_PUBLIC_API_URL` per build profile.
 
+**Sign-up.** Guests use the app without an account. From their third day of practice the app asks them to save their progress (a card on Home, and a sheet after a 3-day streak or a test result, at most once a day, quiet for a few days after "Not now"). After 7 days of practice, starting anything new needs an account (the API answers 403 `SIGNUP_REQUIRED`); answers already given still save. The days are counted per phone (a hash of the Android ID), so reinstalling doesn't reset them. The numbers are set in the admin panel (Plans → Sign-up asks). "Continue with Google" needs `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (the OAuth web client id, the same as the API's `GOOGLE_CLIENT_ID`) and a development or release build; without it the app offers email sign-up only.
+
 ## Not yet
 
-- Play package name and app name are placeholders (`com.examprep.app`, "Examprep") until the brand is chosen.
+- Brand: app name "Jagoron", Play package `com.jagoron.app` (permanent once uploaded), link scheme `jagoron://`. Logo files live in `assets/brand/`.

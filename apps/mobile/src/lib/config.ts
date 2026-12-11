@@ -22,6 +22,12 @@ export const REALTIME_URL =
   process.env.EXPO_PUBLIC_REALTIME_URL ??
   (process.env.EXPO_PUBLIC_API_URL ? API_URL : `http://${devHost()}:4100`);
 
+/**
+ * "Continue with Google": the OAuth web client id (the same one the API checks tokens against).
+ * Unset: the app offers email sign-up only.
+ */
+export const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || null;
+
 /** This build's number, sent with every request so the API can ask old builds to update. */
 export const APP_BUILD = Number(
   Platform.OS === "android" ? (Constants.nativeBuildVersion ?? "1") : "1",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { monthRange } from "../admin/coupons.ts";
+import { monthRange } from "../admin/creators.ts";
 import { COUPON_CODE, meetsEligibility, normalizeCode } from "./coupons.ts";
 
 const now = new Date("2026-11-24T10:00:00Z");

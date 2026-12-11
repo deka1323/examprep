@@ -5,12 +5,15 @@ import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
 
 import type { Logger } from "./logger.ts";
+import type { AppMeta } from "./releases.ts";
 import { LEGAL_DOCS, legalHtml, type LegalId } from "@examprep/shared/legal";
 
 /** Everything the HTTP layer needs, injected so tests can supply fakes. */
 export interface AppDeps {
   logger: Logger;
   adminUrl: string;
+  /** Creator portal origin (absent when the portal isn't set up). */
+  creatorUrl?: string;
   /** Development only: the app's web preview, allowed cross-origin to /api/auth and /v1. */
   devAppOrigin?: string[];
   /** Handles /api/auth/* (Better Auth). */
@@ -19,9 +22,17 @@ export interface AppDeps {
   checks: Record<string, () => Promise<unknown>>;
   /** Lowest Android build still allowed to use /v1 (null = no minimum yet). */
   minSupportedBuild: () => Promise<number | null>;
+  /** The newest release and "What's new" notes, for /v1/meta (absent: only the minimum). */
+  appMeta?: (build: number | null, since: number | null) => Promise<AppMeta>;
   /** Staff-only admin API, mounted at /admin/v1 (absent in unit tests that don't need it). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   admin?: Hono<any>;
+  /** Creator portal API, mounted at /creator/v1. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
+  creator?: Hono<any>;
+  /** Public creator links (/c/<code> → Play Store). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
+  links?: Hono<any>;
   /** Server-to-server billing callbacks (Play notifications), mounted at /billing. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   billing?: Hono<any>;
@@ -76,10 +87,11 @@ export function createApp(deps: AppDeps) {
     );
   });
 
+  const webOrigins = [deps.adminUrl, ...(deps.creatorUrl ? [deps.creatorUrl] : [])];
   app.use(
     "/api/auth/*",
     cors({
-      origin: deps.devAppOrigin ? [deps.adminUrl, ...deps.devAppOrigin] : deps.adminUrl,
+      origin: [...webOrigins, ...(deps.devAppOrigin ?? [])],
       credentials: true,
       allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: ["Content-Type", "Authorization", "X-App-Build"],
@@ -103,6 +115,21 @@ export function createApp(deps: AppDeps) {
     );
     app.route("/admin/v1", deps.admin);
   }
+
+  if (deps.creator && deps.creatorUrl) {
+    app.use(
+      "/creator/v1/*",
+      cors({
+        origin: deps.creatorUrl,
+        credentials: true,
+        allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowHeaders: ["Content-Type"],
+        maxAge: 600,
+      }),
+    );
+  }
+  if (deps.creator) app.route("/creator/v1", deps.creator);
+  if (deps.links) app.route("/c", deps.links);
 
   if (deps.billing) app.route("/billing", deps.billing);
 
@@ -143,7 +170,21 @@ export function createApp(deps: AppDeps) {
     await next();
   });
 
-  v1.get("/meta", async (c) => c.json({ minSupportedBuild: await deps.minSupportedBuild() }));
+  // Asked by the app on launch and when it comes back to the foreground. `since` is the build
+  // the app last showed "What's new" for; the notes of the builds after it come back.
+  v1.get("/meta", async (c) => {
+    const header = c.req.header("X-App-Build");
+    const build = header === undefined ? null : Number(header);
+    const since = Number(c.req.query("since"));
+    if (!deps.appMeta) {
+      return c.json({
+        minSupportedBuild: await deps.minSupportedBuild(),
+        latest: null,
+        whatsNew: [],
+      });
+    }
+    return c.json(await deps.appMeta(build, Number.isInteger(since) && since > 0 ? since : null));
+  });
   if (deps.student) v1.route("/", deps.student);
 
   app.route("/v1", v1);

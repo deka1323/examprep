@@ -179,6 +179,15 @@ export async function accessOf(
 }
 
 /**
+ * The day's practice target shown as "X of Y today": the plan's daily limit when it has one
+ * (Basic), lowered if the student chose a smaller goal; with no limit (Pro), their own goal.
+ */
+export function dailyGoalFor(limits: TierLimits, ownGoal: number | null | undefined): number {
+  const own = ownGoal ?? 30;
+  return limits.dailyQuestions === null ? own : Math.min(own, limits.dailyQuestions);
+}
+
+/**
  * How many practice questions a student may still take today. `remaining` is null when their
  * tier has no daily limit. Every answer counts (the daily quiz included), but starting the daily
  * quiz is never blocked.

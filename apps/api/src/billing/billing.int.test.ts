@@ -48,7 +48,7 @@ const AUDIENCE = "https://api.example.test/billing/play/rtdn";
 
 const { runtime, sentCodes } = createTestRuntime({
   env: {
-    PLAY_PACKAGE_NAME: "com.examprep.app",
+    PLAY_PACKAGE_NAME: "com.jagoron.app",
     PLAY_RTDN_AUDIENCE: AUDIENCE,
     PLAY_RTDN_SERVICE_ACCOUNT: PUSH_ACCOUNT,
   },
@@ -99,7 +99,7 @@ async function notify(note: Record<string, unknown>, options: { email?: string }
     .setExpirationTime("5m")
     .sign(privateKey);
   const data = Buffer.from(
-    JSON.stringify({ version: "1.0", packageName: "com.examprep.app", ...note }),
+    JSON.stringify({ version: "1.0", packageName: "com.jagoron.app", ...note }),
   ).toString("base64");
   return runtime.app.request("/billing/play/rtdn", {
     method: "POST",

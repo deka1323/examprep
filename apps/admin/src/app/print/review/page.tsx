@@ -143,7 +143,7 @@ function PrintReview() {
 
       <header className="mb-6 border-b border-border pb-3">
         <p className="text-[9pt] font-semibold tracking-wide text-text-muted uppercase">
-          Examprep · Review queue
+          Jagoron · Review queue
         </p>
         <h1 className="text-[18pt] font-bold">{title}</h1>
         <p className="text-[9.5pt] text-text-muted">

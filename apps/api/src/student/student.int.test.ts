@@ -501,7 +501,8 @@ describe("daily quiz and home", () => {
     expect(home).toMatchObject({
       dailyQuiz: { done: true },
       // A quiz is not daily practice: only the daily mix counts towards the day's goal.
-      today: { answered: 0, goal: 30 },
+      // Basic: the day's goal is the plan's daily limit.
+      today: { answered: 0, goal: 15 },
       streak: { current: 1 },
       paper: { id: ids.paper },
     });
@@ -564,7 +565,7 @@ describe("study and daily practice", () => {
     // Study is free: it is neither daily practice nor used from the day's allowance.
     expect(await json("GET", "/v1/daily", undefined, token)).toEqual({
       answered: 0,
-      goal: 30,
+      goal: 15,
       done: false,
     });
     const usage = await runtime.db.dailyUsage.findFirst({ select: { questionsAnswered: true } });

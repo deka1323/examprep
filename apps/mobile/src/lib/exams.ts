@@ -68,22 +68,31 @@ export function useMyExams() {
 }
 
 /**
- * The exam the app is showing now. Mock tests, previous-year papers, notes and study by
- * subject belong to one exam, so they follow this; daily practice and quizzes mix all the
- * student's exams. It is the one chosen in the exam switcher, else the main exam.
+ * What the app is showing now: all the student's exams (the default) or the one chosen in the
+ * exam switcher. Mock tests, previous papers, notes and study follow it; daily practice and
+ * quizzes always mix all the student's exams.
+ *
+ * - `all`: every exam (never with a single exam: then that one is simply the exam).
+ * - `current`: the exam chosen; null while showing all.
+ * - `scope`: the exams in view (all of them, or the one chosen).
+ * - `single`: one exam for pages that need exactly one (Progress): the chosen one, else the main.
  */
 export function useCurrentExam() {
   const exams = useMyExams();
   const chosen = useSettings((s) => s.currentPaperId);
   const update = useSettings((s) => s.update);
-  const current =
-    exams.papers.find((p) => p.id === chosen) ??
-    exams.papers.find((p) => p.isPrimary) ??
-    exams.papers[0] ??
-    null;
+  const picked = exams.papers.find((p) => p.id === chosen) ?? null;
+  const main = exams.papers.find((p) => p.isPrimary) ?? exams.papers[0] ?? null;
+  const several = exams.papers.length > 1;
+  const all = several && !picked;
+  const current = all ? null : (picked ?? main);
   return {
     ...exams,
+    all,
     current,
-    setCurrent: (id: string) => update({ currentPaperId: id }),
+    scope: all ? exams.papers : current ? [current] : [],
+    single: picked ?? main,
+    /** An exam's id, or null for all exams. */
+    setCurrent: (id: string | null) => update({ currentPaperId: id }),
   };
 }

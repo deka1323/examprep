@@ -15,7 +15,7 @@ export interface Settings {
   theme: ReadingTheme;
   dailyGoal: number;
   primaryPaperId: string | null;
-  /** The exam the app is showing now (Tests, Notes, Study); null = the main exam. */
+  /** The exam the app is showing now (Tests, Notes, Study); null = all the student's exams. */
   currentPaperId: string | null;
   onboarded: boolean;
   /** Questions kept on the phone for offline practice (smaller for low data). */
@@ -60,12 +60,13 @@ function toProfile(patch: Partial<Settings>) {
 function saved(): Partial<Settings> {
   const stored = readJson<Partial<Settings> & { version?: number }>(KEY);
   if (!stored) return {};
-  if ((stored.version ?? 1) < 2) {
-    const migrated = { ...stored, appLanguage: "en" as Lang, version: 2 };
-    writeJson(KEY, migrated);
-    return migrated;
-  }
-  return stored;
+  let migrated = stored;
+  if ((migrated.version ?? 1) < 2)
+    migrated = { ...migrated, appLanguage: "en" as Lang, version: 2 };
+  // v3: "All exams" became the default view (it used to be the main exam).
+  if ((migrated.version ?? 1) < 3) migrated = { ...migrated, currentPaperId: null, version: 3 };
+  if (migrated !== stored) writeJson(KEY, migrated);
+  return migrated;
 }
 
 export const useSettings = create<SettingsStore>((set, get) => ({
@@ -74,7 +75,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   update: (patch) => {
     set(patch);
     const { update: _update, ...settings } = { ...get(), ...patch };
-    writeJson(KEY, { ...settings, version: 2 });
+    writeJson(KEY, { ...settings, version: 3 });
     const profile = toProfile(patch);
     if (Object.keys(profile).length) {
       // Best effort: the phone's copy is the one in use; the server copy catches up later.

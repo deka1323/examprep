@@ -1,4 +1,4 @@
-import { accessOf } from "../billing/access.ts";
+import { accessOf, dailyGoalFor } from "../billing/access.ts";
 import type { Redis } from "../redis.ts";
 import type { StudentApp, StudentDeps } from "./context.ts";
 import { examInfo } from "./catalog.ts";
@@ -64,7 +64,7 @@ export function registerHome(app: StudentApp, { db, redis }: StudentDeps & { red
         ? { id: quiz.id, questionCount: quiz.questionCount, done: quizDone > 0 }
         : null,
       countdown,
-      today: { answered, goal: profile?.dailyGoalQuestions ?? 30 },
+      today: { answered, goal: dailyGoalFor(access.limits, profile?.dailyGoalQuestions) },
       streak: { current: stats?.currentStreak ?? 0, freezes: stats?.streakFreezes ?? 0 },
       revisionDue: revision.due,
       // The plan for the main paper, and the free tier's questions left today (null = no limit).

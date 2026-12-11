@@ -339,7 +339,9 @@ const faq: LegalDoc = {
     },
     {
       heading: "How do I delete my account?",
-      body: [`In the app: Me → Settings → Delete account, then type DELETE to confirm. Your account and data are deleted at once and can't be restored. Deleting the account also ends Pro, without a refund. If you can't open the app, email ${o.email} from the address on your account.`],
+      body: [
+        `In the app: Me → Settings → Delete account, then type DELETE to confirm. Your account and data are deleted at once and can't be restored. Deleting the account also ends Pro, without a refund. If you can't open the app, email ${o.email} from the address on your account.`,
+      ],
     },
   ],
 };
@@ -350,9 +352,7 @@ const ads: LegalDoc = {
   summary: "Where Basic shows ads, and what we never do.",
   sections: [
     {
-      body: [
-        "Basic is free because it shows a few ads, through Google AdMob. Pro has no ads.",
-      ],
+      body: ["Basic is free because it shows a few ads, through Google AdMob. Pro has no ads."],
     },
     {
       heading: "Where ads appear",
@@ -414,8 +414,7 @@ export const LEGAL_ORDER: LegalId[] = [
   "contact",
 ];
 
-const escape = (text: string) =>
-  text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const escape = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 /** A plain, readable web page for a document (for Play Console and links outside the app). */
 export function legalHtml(doc: LegalDoc): string {

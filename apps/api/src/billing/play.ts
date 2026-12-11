@@ -149,6 +149,16 @@ export function fromProduct(productId: string, body: Record<string, unknown>): P
   };
 }
 
+/**
+ * purchases.productsv2 → the offer a one-time product was bought with (Play Billing 8 discount
+ * offers). The v1 lookup above has no offer details.
+ */
+export function offerFromProductV2(body: Record<string, unknown>): string | null {
+  const items = (body.productLineItem as Array<Record<string, unknown>> | undefined) ?? [];
+  const details = (items[0]?.productOfferDetails ?? {}) as Record<string, unknown>;
+  return typeof details.offerId === "string" && details.offerId ? details.offerId : null;
+}
+
 const serviceAccount = z.object({
   client_email: z.email(),
   private_key: z.string().min(1),
@@ -219,7 +229,17 @@ export function googlePlay(
       if ([400, 404, 410].includes(response.status)) return null;
       if (!response.ok) throw new Error(`Play purchase lookup failed: ${response.status}`);
       const body = (await response.json()) as Record<string, unknown>;
-      return kind === "subs" ? fromSubscriptionV2(body) : fromProduct(productId, body);
+      if (kind === "subs") return fromSubscriptionV2(body);
+      const purchase = fromProduct(productId, body);
+      // The discount offer it was bought with (best effort: the purchase stands without it).
+      try {
+        const v2 = await call("GET", `purchases/productsv2/tokens/${t}`);
+        if (v2.ok)
+          purchase.offerId = offerFromProductV2((await v2.json()) as Record<string, unknown>);
+      } catch {
+        // Left null; the purchase is still verified by the v1 answer.
+      }
+      return purchase;
     },
     async acknowledge(kind, productId, purchaseToken) {
       const t = encodeURIComponent(purchaseToken);

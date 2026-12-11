@@ -18,7 +18,6 @@ import {
 import { useT, type Key } from "@/i18n/index.ts";
 import { api, ApiError } from "@/lib/api.ts";
 import {
-  type AppliedCoupon,
   buy,
   manageSubscriptions,
   restorePurchases,
@@ -52,19 +51,29 @@ export default function PlansScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [codeInput, setCodeInput] = useState(linkCode ?? "");
-  const [coupon, setCoupon] = useState<(AppliedCoupon & { label: string }) | null>(null);
+  // An offer code the student applied: the server prices the plans with it (?code=).
+  const [appliedCode, setAppliedCode] = useState<string | null>(null);
   const [codeNote, setCodeNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [redeeming, setRedeeming] = useState(false);
 
   const plans = useQuery({
-    queryKey: ["plans"],
-    queryFn: () => api<PlansView>(`/plans${paperId ? `?paperId=${paperId}` : ""}`),
+    queryKey: ["plans", paperId ?? null, appliedCode],
+    queryFn: () => {
+      const query = new URLSearchParams();
+      if (paperId) query.set("paperId", paperId);
+      if (appliedCode) query.set("code", appliedCode);
+      const qs = query.toString();
+      return api<PlansView>(`/plans${qs ? `?${qs}` : ""}`);
+    },
     staleTime: 0,
   });
   const data = plans.data;
   const prices = useQuery({
-    queryKey: ["store-prices", data?.plans.map((p) => p.id).join(), coupon?.code],
-    queryFn: () => storePrices(data!.plans, coupon),
+    queryKey: [
+      "store-prices",
+      data?.plans.map((p) => `${p.id}:${p.deal?.playOfferId ?? ""}`).join(),
+    ],
+    queryFn: () => storePrices(data!.plans),
     enabled: storeBilling && Boolean(data?.plans.length),
     staleTime: 10 * 60_000,
   });
@@ -84,6 +93,7 @@ export default function PlansScreen() {
             label: { en: string; as: string | null };
             discountPct: number | null;
           }
+        | { kind: "CREATOR"; code: string; creator: { name: string } }
       >("/coupons/redeem", { method: "POST", body: { code } });
       if (result.kind === "FREE_DAYS") {
         setCodeNote({
@@ -92,16 +102,16 @@ export default function PlansScreen() {
         });
         setCodeInput("");
         await queryClient.invalidateQueries();
+      } else if (result.kind === "CREATOR") {
+        // The creator's price (if they have one) now comes with the plans themselves.
+        setCodeNote({ ok: true, text: t("creatorApplied", { name: result.creator.name }) });
+        setCodeInput("");
+        await queryClient.invalidateQueries({ queryKey: ["plans"] });
       } else {
         const label =
           (lang === "as" && result.label.as ? result.label.as : result.label.en) +
           (result.discountPct ? ` · −${result.discountPct}%` : "");
-        setCoupon({
-          code: result.code,
-          planId: result.planId,
-          playOfferId: result.playOfferId,
-          label,
-        });
+        setAppliedCode(result.code);
         setCodeNote({
           ok: true,
           text: storeBilling ? t("couponOffer", { label }) : t("couponOfferNoStore"),
@@ -118,6 +128,10 @@ export default function PlansScreen() {
           ALREADY_USED: "couponALREADY_USED",
           NOT_ELIGIBLE: "couponNOT_ELIGIBLE",
           TOO_MANY_TRIES: "couponTOO_MANY_TRIES",
+          CODE_LIMIT: "couponCODE_LIMIT",
+          OWN_CODE: "couponOWN_CODE",
+          CREATOR_LOCKED: "couponCREATOR_LOCKED",
+          SIGN_IN_REQUIRED: "plansSignIn",
         } as Record<string, Key>
       )[code];
       setCodeNote({ ok: false, text: t(key ?? "somethingWrong") });
@@ -126,11 +140,11 @@ export default function PlansScreen() {
     }
   }
 
-  // A creator's link (examprep://plans?code=…) applies its code once the student can use it.
-  const canBuy = data?.canBuy;
+  // A link into the paywall (jagoron://plans?code=…) applies its code once the plans are in.
+  const loaded = Boolean(data);
   useEffect(() => {
-    if (linkCode && canBuy) redeem(linkCode).catch(() => undefined);
-  }, [linkCode, canBuy]);
+    if (linkCode && loaded) redeem(linkCode).catch(() => undefined);
+  }, [linkCode, loaded]);
 
   // Start each visit fresh; a finished purchase shows its confirmation once.
   useEffect(() => () => useCheckout.getState().set("idle"), []);
@@ -169,8 +183,8 @@ export default function PlansScreen() {
 
   function PlanCard({ plan }: { plan: PlanView }) {
     const price = prices.data?.[plan.id];
-    const mine = coupon?.planId === plan.id ? coupon : null;
-    const offer = plan.offers[0];
+    const deal = plan.deal;
+    const discounted = deal && deal.pricePaise < deal.regularPaise ? deal : null;
     const needsPaper = plan.scope === "SINGLE_EXAM" && !plan.examPaperId && !paperId;
     const highlight = plan.tier === "PRO";
     return (
@@ -197,33 +211,35 @@ export default function PlansScreen() {
           <Chip label={t(`tier${plan.tier}` as Key)} tone={highlight ? "accent" : "neutral"} />
         </Row>
         <View style={{ gap: 2 }}>
-          {price?.introPrice ? (
+          {price?.introPrice || (!price && discounted) ? (
             <Text
               variant="caption"
               color={c.textMuted}
               style={{ textDecorationLine: "line-through" }}
             >
-              {price.price}
+              {price ? price.price : rupees(discounted!.regularPaise)}
             </Text>
           ) : null}
           <Text variant="title" weight="bold">
-            {price ? (price.introPrice ?? price.price) : rupees(plan.displayPricePaise)}
+            {price
+              ? (price.introPrice ?? price.price)
+              : rupees(deal?.pricePaise ?? plan.displayPricePaise)}
           </Text>
           {plan.billing === "EXAM_PASS" && data ? (
             <Text variant="caption" color={c.textMuted}>
               {t("plansValidTill", { date: when(data.passEndsOn, lang) })}
             </Text>
           ) : null}
-          {mine ? (
-            <Chip label={`${t("couponApplied")}: ${mine.label}`} tone="good" />
-          ) : offer ? (
-            <Chip
-              label={
-                (lang === "as" && offer.labelAs ? offer.labelAs : offer.labelEn) +
-                (offer.discountPct ? ` · −${offer.discountPct}%` : "")
-              }
-              tone="good"
-            />
+          {discounted ? (
+            <Row style={{ flexWrap: "wrap", gap: space[1] }}>
+              {discounted.parts.map((part) => (
+                <Chip
+                  key={part.type}
+                  label={`${lang === "as" && part.label.as ? part.label.as : part.label.en} · −${rupees(part.discountPaise)}`}
+                  tone="good"
+                />
+              ))}
+            </Row>
           ) : null}
         </View>
         {plan.features.map((f) => (
@@ -248,7 +264,7 @@ export default function PlansScreen() {
                   price,
                   data.accountId,
                   plan.examPaperId ?? (plan.scope === "SINGLE_EXAM" ? paperId : null),
-                  mine?.code ?? null,
+                  deal?.couponCode ?? null,
                 )
               }
             />
@@ -334,12 +350,25 @@ export default function PlansScreen() {
                 </Text>
                 {TIERS.map((tier) => {
                   const shown = cell(value(data.tiers[tier]));
+                  if (shown === "–") {
+                    // Not in this plan: a red cross (the screen reader still hears "not included").
+                    return (
+                      <View
+                        key={tier}
+                        style={{ flex: 1, alignItems: "center" }}
+                        accessible
+                        accessibilityLabel={t("plansNotIncluded")}
+                      >
+                        <Ionicons name="close" size={20} color={c.wrong} />
+                      </View>
+                    );
+                  }
                   return (
                     <Text
                       key={tier}
                       variant={shown.length > 2 ? "caption" : "body"}
                       weight="semibold"
-                      color={shown === "–" ? c.textMuted : tier === "PRO" ? c.accent : c.text}
+                      color={tier === "PRO" ? c.accent : c.text}
                       style={{ flex: 1, textAlign: "center" }}
                     >
                       {shown}
@@ -388,48 +417,65 @@ export default function PlansScreen() {
             <PlanCard key={plan.id} plan={plan} />
           ))}
 
-          {data.canBuy ? (
-            <Card>
-              <Text weight="semibold">{t("couponTitle")}</Text>
-              <Row>
-                <TextInput
-                  value={codeInput}
-                  onChangeText={(v) =>
-                    setCodeInput(v.toUpperCase().replace(/\s+/g, "").slice(0, 24))
-                  }
-                  placeholder={t("couponPlaceholder")}
-                  placeholderTextColor={c.textMuted}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  accessibilityLabel={t("couponTitle")}
-                  onSubmitEditing={() => redeem(codeInput)}
-                  style={{
-                    flex: 1,
-                    minHeight: 48,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                    borderRadius: radius.md,
-                    paddingHorizontal: space[3],
-                    fontSize: 16,
-                    color: c.text,
-                    backgroundColor: c.surface,
-                    fontFamily: fontFamily.en.medium,
-                    letterSpacing: 1,
-                  }}
-                />
-                <Button
-                  title={t("couponApply")}
-                  variant="secondary"
-                  loading={redeeming}
-                  disabled={!codeInput.trim()}
-                  onPress={() => redeem(codeInput)}
-                />
-              </Row>
-              {codeNote ? (
-                <Text color={codeNote.ok ? c.correct : c.wrong}>{codeNote.text}</Text>
-              ) : null}
-            </Card>
-          ) : null}
+          <Card>
+            <Text weight="semibold">{t("couponTitle")}</Text>
+            <Row>
+              <TextInput
+                value={codeInput}
+                onChangeText={(v) => setCodeInput(v.toUpperCase().replace(/\s+/g, "").slice(0, 24))}
+                placeholder={t("couponPlaceholder")}
+                placeholderTextColor={c.textMuted}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                accessibilityLabel={t("couponTitle")}
+                onSubmitEditing={() => redeem(codeInput)}
+                style={{
+                  flex: 1,
+                  minHeight: 48,
+                  borderWidth: 1,
+                  borderColor: c.border,
+                  borderRadius: radius.md,
+                  paddingHorizontal: space[3],
+                  fontSize: 16,
+                  color: c.text,
+                  backgroundColor: c.surface,
+                  fontFamily: fontFamily.en.medium,
+                  letterSpacing: 1,
+                }}
+              />
+              <Button
+                title={t("couponApply")}
+                variant="secondary"
+                loading={redeeming}
+                disabled={!codeInput.trim()}
+                onPress={() => redeem(codeInput)}
+              />
+            </Row>
+            {codeNote ? (
+              <Text color={codeNote.ok ? c.correct : c.wrong}>{codeNote.text}</Text>
+            ) : null}
+            {appliedCode && data.couponProblem ? (
+              <Text color={c.caution}>
+                {t(
+                  (
+                    {
+                      EXPIRED: "couponEXPIRED",
+                      NOT_STARTED: "couponEXPIRED",
+                      USED_UP: "couponUSED_UP",
+                      ALREADY_USED: "couponALREADY_USED",
+                      NOT_ELIGIBLE: "couponNOT_ELIGIBLE",
+                      CODE_LIMIT: "couponCODE_LIMIT",
+                    } as Record<string, Key>
+                  )[data.couponProblem] ?? "couponNOT_FOUND",
+                )}
+              </Text>
+            ) : null}
+            {data.creator ? (
+              <Text variant="caption" color={c.textMuted}>
+                {t("creatorSupporting", { name: data.creator.name })}
+              </Text>
+            ) : null}
+          </Card>
 
           {storeBilling && data.canBuy ? (
             <Button

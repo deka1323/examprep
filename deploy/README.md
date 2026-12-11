@@ -2,10 +2,10 @@
 
 Stage 1 hosting: a Hostinger KVM 2 VPS (2 vCPU, 7.7 GB RAM, 96 GB disk, Ubuntu 26.04) set up for several projects side by side; Sprengal ERP is planned to join it. This setup follows Kalpana's deploy design (host Nginx, one deploy user per project, images tagged with the commit SHA, automatic rollback) and never touches the other projects. The server's shared rules and port ranges are in `/srv/README.md` on the server.
 
-| Instance          | Branch | Server directory   | Loopback ports                            |
-| ----------------- | ------ | ------------------ | ----------------------------------------- |
-| Production (live) | `main` | `/srv/examprep`    | admin 3022 · API 3023/3024 · Prefect 3026 |
-| Staging (qa)      | `dev`  | `/srv/examprep_qa` | admin 3032 · API 3033/3034 · Prefect 3036 |
+| Instance          | Branch | Server directory   | Loopback ports                                           |
+| ----------------- | ------ | ------------------ | -------------------------------------------------------- |
+| Production (live) | `main` | `/srv/examprep`    | admin 3022 · API 3023/3024 · Prefect 3026 · creator 3027 |
+| Staging (qa)      | `dev`  | `/srv/examprep_qa` | admin 3032 · API 3033/3034 · Prefect 3036 · creator 3037 |
 
 Reserved for later services: 3021 web, 3025 realtime (qa: 3031, 3035).
 
@@ -53,7 +53,7 @@ feature/* ──PR──▶ dev ──push──▶ CI → images → deploy to 
                                     Actions → Deploy → production (manual click)
 ```
 
-A release is five images: `api`, `migrate`, `admin`, `engine`, `browser` (`ghcr.io/<owner>/examprep/<image>:<sha>`).
+A release is six images: `api`, `migrate`, `admin`, `creator`, `engine`, `browser` (`ghcr.io/<owner>/examprep/<image>:<sha>`).
 
 **CI** (every PR, and again before every release) runs:
 
@@ -114,7 +114,7 @@ It sets up:
 
 ### 1. DNS (Cloudflare)
 
-Create A records for `api`, `admin`, `qa-api` and `qa-admin` (on the chosen domain) → the VPS IP, **proxied** (orange cloud). Set SSL/TLS mode to **Full (strict)**.
+Create A records for `api`, `admin`, `creators`, `qa-api`, `qa-admin` and `qa-creators` (on the chosen domain) → the VPS IP, **proxied** (orange cloud). Set SSL/TLS mode to **Full (strict)**.
 
 ### 2. Deploy key for GitHub Actions
 
@@ -162,7 +162,7 @@ cp deploy/env.production.example /srv/examprep/.env && chmod 600 /srv/examprep/.
 
 ### 5. TLS and Nginx
 
-Set up each instance's **api** site first; its admin site uses the api site's upstream and rate limits.
+Set up each instance's **api** site first; its admin and creator sites use the api site's upstream and rate limits.
 
 ```bash
 sudo bash deploy/server/setup-site.sh you@example.com qa api qa-api.<domain>
@@ -178,6 +178,16 @@ sudo bash deploy/server/setup-site.sh you@example.com live api api.<domain>
 
 ```bash
 sudo bash deploy/server/setup-site.sh you@example.com live admin admin.<domain>
+```
+
+The creator portal (onboarding links, creators' dashboard, and the `/c/<CODE>` links creators share) gets its own site, after `CREATOR_PORT`, `CREATOR_URL`, `LINK_BASE_URL` and `CREATOR_DATA_KEY` are in the instance's `.env`:
+
+```bash
+sudo bash deploy/server/setup-site.sh you@example.com qa creator qa-creators.<domain>
+```
+
+```bash
+sudo bash deploy/server/setup-site.sh you@example.com live creator creators.<domain>
 ```
 
 Pass `-` instead of an email to register with Let's Encrypt without one.

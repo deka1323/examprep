@@ -2,7 +2,7 @@ import type { Database } from "@examprep/db";
 import { z } from "zod";
 
 import { readBody } from "../admin/http.ts";
-import { practiceAllowance } from "../billing/access.ts";
+import { accessOf, dailyGoalFor, practiceAllowance } from "../billing/access.ts";
 import type { Redis } from "../redis.ts";
 import type { StudentApp, StudentDeps } from "./context.ts";
 import { istDate } from "./learning.ts";
@@ -173,7 +173,14 @@ export function registerPractice(app: StudentApp, { db, redis }: StudentDeps & {
     const body = await readBody(c, attemptBody);
     if (!body.ok) return body.response;
     try {
-      return c.json(await submitAttempt(db, c.get("student").id, body.data));
+      const userId = c.get("student").id;
+      const summary = await submitAttempt(db, userId, body.data);
+      // The day's target follows the plan (submitAttempt only knows the student's own goal).
+      const { limits } = await accessOf(db, redis, userId, null);
+      return c.json({
+        ...summary,
+        today: { ...summary.today, goal: dailyGoalFor(limits, summary.today.goal) },
+      });
     } catch (error) {
       if (error instanceof SubmitError)
         return c.json({ error: error.code, message: error.message }, 422);

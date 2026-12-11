@@ -60,6 +60,7 @@ interface Offer {
   labelAs: string | null;
   discountPct: number | null;
   freeDays: number | null;
+  pricePaise: number | null;
   isAutoApplied: boolean;
   validFrom: string | null;
   validUntil: string | null;
@@ -96,7 +97,7 @@ export default function PlansPage() {
   const queryClient = useQueryClient();
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => api<Plan[]>("/plans") });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["plans"] });
-  const [tab, setTab] = useState<"plans" | "tiers">("plans");
+  const [tab, setTab] = useState<"plans" | "tiers" | "signup">("plans");
   const [adding, setAdding] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const patch = useMutation({
@@ -202,6 +203,7 @@ export default function PlansPage() {
         tabs={[
           { id: "plans", label: "Plans", count: rows.length },
           { id: "tiers", label: "What each tier gets" },
+          { id: "signup", label: "Sign-up asks" },
         ]}
       />
       <ErrorNote error={patch.error} />
@@ -220,8 +222,10 @@ export default function PlansPage() {
           onRetry={() => void plans.refetch()}
           empty={{ title: "No plans yet", description: "Students see the free tier only." }}
         />
-      ) : (
+      ) : tab === "tiers" ? (
         <TierLimits />
+      ) : (
+        <SignupAsks />
       )}
       {selected ? (
         <Modal
@@ -431,6 +435,7 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
       labelAs: orNull(text(form, "labelAs")),
       discountPct: num("discountPct"),
       freeDays: num("freeDays"),
+      pricePaise: num("price") === null ? null : Math.round(num("price")! * 100),
       isAutoApplied: form.get("isAutoApplied") === "on",
       validFrom: date("validFrom"),
       validUntil: date("validUntil"),
@@ -440,7 +445,11 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
   return (
     <Section
       title="Play offers"
-      description="Discounts and trials set up in Play Console for this subscription."
+      description={
+        plan.billing === "EXAM_PASS"
+          ? "Discount offers on this one-time product, created in Play Console (Monetize → Products → One-time products → purchase option → Add offer) with the same offer id and price. Combined offers are the prices used when the discount rules let discounts add up."
+          : "Discounts and trials set up in Play Console for this subscription."
+      }
       actions={
         <Button variant="ghost" onClick={() => setAdding((v) => !v)}>
           {adding ? "Cancel" : "Add offer"}
@@ -454,6 +463,7 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
             <span className="font-medium">{offer.labelEn}</span>{" "}
             <span className="text-text-muted">
               ({offer.playOfferId} · {offer.kind.toLowerCase().replace("_", " ")}
+              {offer.pricePaise !== null ? ` · ₹${offer.pricePaise / 100}` : ""}
               {offer.discountPct ? ` · −${offer.discountPct}%` : ""}
               {offer.freeDays ? ` · ${offer.freeDays} days free` : ""}
               {offer.validUntil
@@ -479,14 +489,24 @@ function Offers({ plan, onChange }: { plan: Plan; onChange: () => void }) {
         <form onSubmit={submit} className="mt-2 grid gap-2 sm:grid-cols-3">
           <Input name="playOfferId" placeholder="Play offer id" required />
           <Select name="kind" defaultValue="SEASONAL">
-            {["INTRO", "FREE_TRIAL", "DISCOUNT", "SEASONAL", "CREATOR", "WIN_BACK"].map((k) => (
-              <option key={k} value={k}>
-                {k.toLowerCase().replace("_", " ")}
-              </option>
-            ))}
+            {["INTRO", "FREE_TRIAL", "DISCOUNT", "SEASONAL", "CREATOR", "WIN_BACK", "COMBINED"].map(
+              (k) => (
+                <option key={k} value={k}>
+                  {k.toLowerCase().replace("_", " ")}
+                </option>
+              ),
+            )}
           </Select>
           <Input name="labelEn" placeholder="Label, e.g. Bihu offer" required />
           <Input name="labelAs" placeholder="অসমীয়া লেবেল" lang="as" className="font-assamese" />
+          <Input
+            name="price"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Price with offer, ₹"
+            required={plan.billing === "EXAM_PASS"}
+          />
           <Input name="discountPct" type="number" min="1" max="100" placeholder="% off" />
           <Input name="freeDays" type="number" min="1" max="365" placeholder="free days" />
           <label className="text-sm">
@@ -609,6 +629,140 @@ function TierLimits() {
           Save limits
         </Button>
       </div>
+    </section>
+  );
+}
+
+interface SignupConfig {
+  enabled: boolean;
+  softAfterActiveDays: number;
+  snoozeDays: number;
+  requireAfterActiveDays: number | null;
+}
+
+const MOMENTS: Record<string, string> = {
+  HOME_CARD: "Card on Home",
+  STREAK: "Streak",
+  TEST_RESULT: "Test result",
+  REQUIRED: "Sign-up required screen",
+};
+
+/** When guests are asked to sign up (remote config), and how the asks did lately. */
+function SignupAsks() {
+  const queryClient = useQueryClient();
+  const config = useQuery({
+    queryKey: ["signup-config"],
+    queryFn: () =>
+      api<{
+        value: SignupConfig;
+        isDefault: boolean;
+        asks: Array<{ moment: string; action: string; count: number }>;
+      }>("/signup-config"),
+  });
+  const [draft, setDraft] = useState<SignupConfig | null>(null);
+  const value = draft ?? config.data?.value;
+  const save = useMutation({
+    mutationFn: (body: SignupConfig) => api("/signup-config", { method: "PUT", body }),
+    onSuccess: () => {
+      setDraft(null);
+      return queryClient.invalidateQueries({ queryKey: ["signup-config"] });
+    },
+  });
+  if (!value) return <ErrorNote error={config.error} />;
+  const set = (patch: Partial<SignupConfig>) => setDraft({ ...value, ...patch });
+  const count = (moment: string, action: string) =>
+    config.data?.asks.find((a) => a.moment === moment && a.action === action)?.count ?? 0;
+
+  return (
+    <section className="space-y-4">
+      <p className="text-sm text-text-muted">
+        Guests can use the app without an account. Days count only when the student practised,
+        across reinstalls on the same phone. Applies within a minute, without an app release.
+        {config.data?.isDefault ? " These are the built-in defaults until you save." : ""}
+      </p>
+      <ErrorNote error={config.error ?? save.error} />
+      <Card className="space-y-4 p-4">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={value.enabled}
+            onChange={(e) => set({ enabled: e.target.checked })}
+          />
+          Ask guests to sign up
+        </label>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <label className="text-sm">
+            No asks for the first
+            <Input
+              type="number"
+              min="0"
+              max="60"
+              className="mt-1 w-24"
+              value={value.softAfterActiveDays}
+              onChange={(e) => set({ softAfterActiveDays: Number(e.target.value) || 0 })}
+            />
+            <span className="block text-xs text-text-muted">days of practice</span>
+          </label>
+          <label className="text-sm">
+            After &ldquo;Not now&rdquo;, wait
+            <Input
+              type="number"
+              min="1"
+              max="30"
+              className="mt-1 w-24"
+              value={value.snoozeDays}
+              onChange={(e) => set({ snoozeDays: Math.max(1, Number(e.target.value) || 1) })}
+            />
+            <span className="block text-xs text-text-muted">days before asking again</span>
+          </label>
+          <label className="text-sm">
+            Require sign-up after
+            <Input
+              type="number"
+              min="1"
+              max="365"
+              className="mt-1 w-24"
+              placeholder="Never"
+              value={value.requireAfterActiveDays ?? ""}
+              onChange={(e) =>
+                set({ requireAfterActiveDays: e.target.value ? Number(e.target.value) : null })
+              }
+            />
+            <span className="block text-xs text-text-muted">days of practice (empty = never)</span>
+          </label>
+        </div>
+      </Card>
+      <div>
+        <Button
+          variant="primary"
+          disabled={!draft || save.isPending}
+          onClick={() => draft && save.mutate(draft)}
+        >
+          Save
+        </Button>
+      </div>
+      <Card className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border text-left text-text-muted">
+              <th className="p-3 font-semibold">Last 30 days</th>
+              <th className="p-3 font-semibold">Shown</th>
+              <th className="p-3 font-semibold">Not now</th>
+              <th className="p-3 font-semibold">Tapped sign up</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(MOMENTS).map(([moment, label]) => (
+              <tr key={moment} className="border-b border-border last:border-0">
+                <td className="p-3">{label}</td>
+                <td className="p-3 tabular-nums">{count(moment, "SHOWN")}</td>
+                <td className="p-3 tabular-nums">{count(moment, "DISMISSED")}</td>
+                <td className="p-3 tabular-nums">{count(moment, "ACCEPTED")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
     </section>
   );
 }

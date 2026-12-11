@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
+  BadgePercent,
+  Compass,
   BookMarked,
   BookOpenCheck,
   CalendarClock,
@@ -15,6 +17,7 @@ import {
   FileClock,
   NotebookText,
   FileQuestion,
+  Flag,
   GraduationCap,
   LayoutDashboard,
   Library,
@@ -24,6 +27,7 @@ import {
   MessageSquareHeart,
   Network,
   Radar,
+  Rocket,
   ScrollText,
   Search,
   Target,
@@ -81,9 +85,28 @@ const nav = [
   },
   { href: "/plans", label: "Plans", Icon: CreditCard },
   { href: "/ads", label: "Ads", Icon: Tv, keywords: "admob advertising banner rewarded" },
-  { href: "/coupons", label: "Coupons", Icon: TicketPercent },
+  {
+    href: "/offers",
+    label: "Offers & rules",
+    Icon: BadgePercent,
+    keywords: "sale discount stacking",
+  },
+  { href: "/coupons", label: "Offer codes", Icon: TicketPercent, keywords: "coupons" },
   { href: "/creators", label: "Creators", Icon: Megaphone },
   { href: "/students", label: "Students", Icon: Users },
+  {
+    href: "/releases",
+    label: "App releases",
+    Icon: Rocket,
+    keywords: "version update build play store whats new minimum",
+  },
+  { href: "/flags", label: "Feature flags", Icon: Flag, keywords: "rollout toggle switch" },
+  {
+    href: "/attribution",
+    label: "Where students come from",
+    Icon: Compass,
+    keywords: "sources utm referral",
+  },
 ] as const;
 
 /** Staff-only frame: checks the session, then shows the navigation and the page. */
@@ -178,7 +201,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="grid size-8 place-items-center rounded-lg bg-(image:--ep-gradient-hero) text-white shadow-raised">
             <BookOpenCheck size={18} aria-hidden />
           </span>
-          <span className="text-lg font-bold tracking-tight">Examprep</span>
+          <span className="text-lg font-bold tracking-tight">Jagoron</span>
           <span className="ml-auto rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-on-accent-soft">
             ADMIN
           </span>

@@ -22,6 +22,19 @@ const schema = z
     BETTER_AUTH_URL: z.url(),
     /** Admin panel origin, allowed to call the API with cookies. */
     ADMIN_URL: z.url(),
+    /** Creator portal origin (creators.<domain>), allowed to call /creator/v1 with cookies. */
+    CREATOR_URL: optional(z.url()),
+    /**
+     * Base of creators' links (https://<domain>/c/CODE). Defaults to this API's URL, which
+     * answers /c/<code> too.
+     */
+    LINK_BASE_URL: optional(z.url()),
+    /**
+     * Encrypts creators' bank account numbers and PAN: 32 random bytes, base64
+     * (openssl rand -base64 32). Set it once and never change it. When unset, a key is derived
+     * from BETTER_AUTH_SECRET (which then must never change either).
+     */
+    CREATOR_DATA_KEY: optional(z.string().min(40)),
     /** Parent domain for cookies shared by admin.<domain> and api.<domain>; unset in development. */
     COOKIE_DOMAIN: z.string().optional(),
     /**
@@ -58,6 +71,12 @@ const schema = z
         )
         .pipe(z.array(z.url()).min(1)),
     ),
+    /**
+     * "Continue with Google" in the app: the OAuth *web* client id (the Android app asks Google
+     * for an ID token with this audience). Without it the app shows email sign-up only.
+     */
+    GOOGLE_CLIENT_ID: optional(z.string().regex(/\.apps\.googleusercontent\.com$/)),
+    GOOGLE_CLIENT_SECRET: optional(z.string().min(1)),
     /**
      * Google Play billing. Without these, purchases answer 503 BILLING_UNAVAILABLE and the app
      * shows plans without a buy button. The service account needs "View financial data" and

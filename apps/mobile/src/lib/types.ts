@@ -367,6 +367,18 @@ export interface PlanView {
     freeDays: number | null;
     validUntil: string | null;
   }>;
+  /** The price the server chose for this student (sale, creator or offer code, or combined). */
+  deal?: {
+    pricePaise: number;
+    regularPaise: number;
+    playOfferId: string | null;
+    parts: Array<{
+      type: "SALE" | "CREATOR" | "CODE";
+      label: { en: string; as: string | null };
+      discountPaise: number;
+    }>;
+    couponCode: string | null;
+  };
 }
 
 export interface PlanSummary {
@@ -383,6 +395,28 @@ export interface PlansView {
   current: PlanSummary;
   canBuy: boolean;
   accountId: string;
+  /** The creator the student is credited to, if any (their price is in each plan's deal). */
+  creator?: { name: string } | null;
+  /** Why the code in ?code= gives nothing (e.g. EXPIRED, CODE_LIMIT), if it doesn't. */
+  couponProblem?: string | null;
+}
+
+export type HeardFrom =
+  | "YOUTUBE"
+  | "INSTAGRAM"
+  | "FACEBOOK"
+  | "TELEGRAM"
+  | "WHATSAPP"
+  | "FRIEND"
+  | "PLAY_STORE"
+  | "COACHING"
+  | "OTHER";
+
+export interface AttributionView {
+  creator: { id: string; name: string; code: string } | null;
+  method: string | null;
+  heardFrom: HeardFrom | null;
+  askHeardFrom: boolean;
 }
 
 // ---- Feed -------------------------------------------------------------------------------------

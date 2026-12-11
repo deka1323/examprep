@@ -66,7 +66,14 @@ function Meta({ icon, label }: { icon: IconName; label: string }) {
  * Mock tests of one exam in its real pattern: a summary of how the student is doing, filters
  * (open now, coming up, completed) and a card per test with one clear action.
  */
-export function MockTests({ paperId }: { paperId: string }) {
+export function MockTests({
+  paperId,
+  heading,
+}: {
+  paperId: string;
+  /** The banner's title in place of "Mock tests" (the exam's name, when listing several). */
+  heading?: string;
+}) {
   const { c, space, radius, shadow, onHero } = useTheme();
   const { t, lang } = useT();
   const inProgress = useMock((s) => s.current);
@@ -286,7 +293,7 @@ export function MockTests({ paperId }: { paperId: string }) {
           <Row style={{ gap: space[3], alignItems: "center" }}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text variant="heading" weight="bold">
-                {t("testsSegMocks")}
+                {heading ?? t("testsSegMocks")}
               </Text>
               <Text variant="caption" style={{ opacity: 0.9 }}>
                 {t("testsHint")}

@@ -153,6 +153,7 @@ jobs:
           docker buildx build --load -f apps/api/Dockerfile --target runner -t "$REGISTRY/api:$SHA" .
           docker buildx build --load -f apps/api/Dockerfile --target migrate -t "$REGISTRY/migrate:$SHA" .
           docker buildx build --load -f apps/admin/Dockerfile --target runner -t "$REGISTRY/admin:$SHA" .
+          docker buildx build --load -f apps/creator/Dockerfile --target runner -t "$REGISTRY/creator:$SHA" .
           docker buildx build --load -f pipeline/Dockerfile --target runner -t "$REGISTRY/engine:$SHA" .
           docker buildx build --load -f pipeline/browser.Dockerfile --target runner -t "$REGISTRY/browser:$SHA" .
 
@@ -169,6 +170,7 @@ jobs:
           API_B_PORT=3094
           REALTIME_PORT=3095
           PREFECT_PORT=3096
+          CREATOR_PORT=3097
           BETTER_AUTH_URL=https://api.example.test
           ADMIN_URL=https://admin.example.test
           COOKIE_DOMAIN=example.test
@@ -188,11 +190,12 @@ jobs:
           ENV
           sed -i 's/^ *//' "$APP_DIR/.env"
 
-      - name: First deploy (migrations, seed, API replicas, admin, Prefect, engine jobs)
+      - name: First deploy (migrations, seed, API replicas, admin, creator portal, Prefect, engine jobs)
         run: |
           REGISTRY="$REGISTRY" "$APP_DIR/scripts/deploy.sh" "$SHA" < /dev/null
           curl -fsS http://127.0.0.1:3093/ready && curl -fsS http://127.0.0.1:3094/ready
           curl -fsS -o /dev/null http://127.0.0.1:3092/sign-in
+          curl -fsS -o /dev/null http://127.0.0.1:3097/sign-in
           curl -fsS http://127.0.0.1:3096/api/health
           curl -fsS http://127.0.0.1:3095/health
           # The background worker is up and has registered its scheduled jobs.
@@ -214,7 +217,7 @@ jobs:
       - name: Second release deploys over the first without downtime
         run: |
           NEXT="$(printf '%040d' 1)"
-          for image in api migrate admin engine browser; do
+          for image in api migrate admin creator engine browser; do
             docker tag "$REGISTRY/$image:$SHA" "$REGISTRY/$image:$NEXT"
           done
           # Poll throughout the roll-out: at least one replica must answer every time.

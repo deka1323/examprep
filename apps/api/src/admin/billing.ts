@@ -9,6 +9,12 @@ import {
   tiersWithDefaults,
 } from "../billing/access.ts";
 import type { Redis } from "../redis.ts";
+import {
+  DEFAULT_SIGNUP,
+  forgetSignupConfig,
+  signupConfig,
+  signupWithDefaults,
+} from "../student/signup.ts";
 import { audit } from "./audit.ts";
 import type { AdminApp, AdminDeps } from "./context.ts";
 import { isUniqueViolation, readBody } from "./http.ts";
@@ -74,11 +80,13 @@ function planProblem(plan: {
 
 const offerFields = {
   playOfferId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "a Play offer id"),
-  kind: z.enum(["INTRO", "FREE_TRIAL", "DISCOUNT", "SEASONAL", "CREATOR", "WIN_BACK"]),
+  kind: z.enum(["INTRO", "FREE_TRIAL", "DISCOUNT", "SEASONAL", "CREATOR", "WIN_BACK", "COMBINED"]),
   labelEn: z.string().trim().min(2).max(80),
   labelAs: z.string().trim().min(1).max(80).nullable(),
   discountPct: z.number().int().min(1).max(100).nullable(),
   freeDays: z.number().int().min(1).max(365).nullable(),
+  /** One-time products: the price with this offer, in paise, exactly as set up in Play. */
+  pricePaise: z.number().int().min(0).max(10_000_000).nullable(),
   isAutoApplied: z.boolean(),
   validFrom: when.nullable(),
   validUntil: when.nullable(),
@@ -90,6 +98,7 @@ const offerCreate = z
     labelAs: offerFields.labelAs.default(null),
     discountPct: offerFields.discountPct.default(null),
     freeDays: offerFields.freeDays.default(null),
+    pricePaise: offerFields.pricePaise.default(null),
     isAutoApplied: z.boolean().default(false),
     validFrom: offerFields.validFrom.default(null),
     validUntil: offerFields.validUntil.default(null),
@@ -213,16 +222,49 @@ export function registerBilling(app: AdminApp, { db, redis }: AdminDeps & { redi
   });
 
   // ---- Offers (created in Play Console first; this tells the app when to show them) ----------
+  /** Every offer, with how often it was bought and what uses it (codes, creators). */
+  app.get("/offers", async (c) =>
+    c.json(
+      await db.playOffer.findMany({
+        orderBy: [{ plan: { sortOrder: "asc" } }, { playOfferId: "asc" }],
+        include: {
+          plan: {
+            select: {
+              id: true,
+              code: true,
+              nameEn: true,
+              billing: true,
+              playProductId: true,
+              displayPricePaise: true,
+            },
+          },
+          coupons: { select: { id: true, code: true, isActive: true } },
+          creators: { select: { id: true, name: true, code: true } },
+          _count: { select: { purchases: true } },
+        },
+      }),
+    ),
+  );
+
   app.post("/plans/:id/offers", async (c) => {
     const id = uuid.safeParse(c.req.param("id"));
     if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
     const body = await readBody(c, offerCreate);
     if (!body.ok) return body.response;
-    const plan = await db.plan.findUnique({ where: { id: id.data }, select: { billing: true } });
+    const plan = await db.plan.findUnique({
+      where: { id: id.data },
+      select: { billing: true, displayPricePaise: true },
+    });
     if (!plan) return c.json({ error: "NOT_FOUND" }, 404);
-    if (plan.billing !== "SUBSCRIPTION")
+    // One-time products (the Pro pass) take Play discount offers, priced in rupees.
+    if (plan.billing === "EXAM_PASS" && body.data.pricePaise === null)
       return c.json(
-        { error: "VALIDATION", message: "Play offers exist only on subscriptions" },
+        { error: "VALIDATION", message: "give the offer's price (as set up in Play)" },
+        400,
+      );
+    if (body.data.pricePaise !== null && body.data.pricePaise >= plan.displayPricePaise)
+      return c.json(
+        { error: "VALIDATION", message: "the offer price must be below the regular price" },
         400,
       );
     const staff = c.get("staff");
@@ -308,6 +350,53 @@ export function registerBilling(app: AdminApp, { db, redis }: AdminDeps & { redi
       });
     });
     await forgetTiers(redis);
+    return c.json(body.data);
+  });
+
+  // ---- When guests are asked to sign up (remote config) ----------------------------------------
+  app.get("/signup-config", async (c) => {
+    const row = await db.appConfig.findUnique({ where: { key: "signup" } });
+    // The last 30 days: how each ask did.
+    const asks = await db.$queryRaw<Array<{ moment: string; action: string; n: bigint }>>`
+      SELECT moment, action::text AS action, count(*) AS n
+        FROM signup_prompts
+       WHERE created_at > now() - interval '30 days'
+       GROUP BY moment, action`;
+    return c.json({
+      value: signupWithDefaults(row?.value),
+      isDefault: !row,
+      defaults: DEFAULT_SIGNUP,
+      asks: asks.map((r) => ({ moment: r.moment, action: r.action, count: Number(r.n) })),
+    });
+  });
+
+  app.put("/signup-config", async (c) => {
+    const body = await readBody(c, signupConfig);
+    if (!body.ok) return body.response;
+    const staff = c.get("staff");
+    await db.$transaction(async (tx) => {
+      const before = await tx.appConfig.findUnique({ where: { key: "signup" } });
+      const value = body.data as Prisma.InputJsonValue;
+      await tx.appConfig.upsert({
+        where: { key: "signup" },
+        create: {
+          key: "signup",
+          value,
+          description: "When guests are asked to sign up",
+          updatedById: staff.id,
+        },
+        update: { value, version: { increment: 1 }, updatedById: staff.id },
+      });
+      await audit(tx, {
+        actorId: staff.id,
+        action: "config.update",
+        entity: "app_config",
+        entityId: "signup",
+        before: before?.value,
+        after: body.data,
+      });
+    });
+    await forgetSignupConfig(redis);
     return c.json(body.data);
   });
 

@@ -2,19 +2,20 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, ScrollView, TextInput, View } from "react-native";
+import { ActivityIndicator, TextInput, View } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 
 import { Icon3D } from "@/components/icon3d.tsx";
 import { Rise, Segmented } from "@/components/motion.tsx";
+import { ExamSwitcher } from "@/components/exam-switcher.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
 import { ProBadge } from "@/components/pro-badge.tsx";
 import { Sheet } from "@/components/sheet.tsx";
-import { Button, Chip, Loading, Message, PressableScale, Screen, Text } from "@/components/ui.tsx";
+import { Button, Loading, Message, PressableScale, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
-import { useMyExams } from "@/lib/exams.ts";
+import { useCurrentExam } from "@/lib/exams.ts";
 import { showPro } from "@/lib/pro.ts";
 import { startStudy } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -64,7 +65,7 @@ interface Choice {
 
 /**
  * Study by subject or by topic, for all the student's exams together (subjects and topics
- * merged) or one of them. Each topic opens a fixed set of free questions; Study does not use
+ * merged) or the one chosen in the exam switcher. Each topic opens a fixed set of free questions; Study does not use
  * the day's question allowance.
  */
 export default function StudyScreen() {
@@ -72,9 +73,8 @@ export default function StudyScreen() {
   const { t, pick } = useT();
   const params = useLocalSearchParams<{ view?: Mode }>();
   const [mode, setMode] = useState<Mode>(params.view ?? "subjects");
-  const exams = useMyExams();
-  const [scope, setScope] = useState<string>("all");
-  const paperIds = scope === "all" ? exams.ids : [scope];
+  const exams = useCurrentExam();
+  const paperIds = exams.scope.map((p) => p.id);
   const catalog = useQuery({
     queryKey: ["study", paperIds.join(",")],
     queryFn: () => api<StudyCatalog>(`/study?papers=${paperIds.join(",")}`),
@@ -158,30 +158,9 @@ export default function StudyScreen() {
         title={t("studyTitle")}
         subtitle={oneTopic ? t("studyHintBasic") : t("studyHint")}
       />
-      {exams.papers.length > 1 ? (
-        <Rise index={0}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: space[2] }}
-          >
-            <Chip
-              label={t("studyAllExams")}
-              icon="layers"
-              selected={scope === "all"}
-              onPress={() => setScope("all")}
-            />
-            {exams.papers.map((p) => (
-              <Chip
-                key={p.id}
-                label={p.label}
-                selected={scope === p.id}
-                onPress={() => setScope(p.id)}
-              />
-            ))}
-          </ScrollView>
-        </Rise>
-      ) : null}
+      <Rise index={0}>
+        <ExamSwitcher />
+      </Rise>
       <Rise index={1}>
         <Segmented
           options={[
@@ -223,7 +202,7 @@ export default function StudyScreen() {
         </View>
       ) : null}
       {catalog.data ? (
-        <Rise index={2} key={`${scope}-${mode}`}>
+        <Rise index={2} key={`${paperIds.join(",")}-${mode}`}>
           {mode === "subjects" ? (
             <SubjectList
               subjects={subjects}

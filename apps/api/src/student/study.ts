@@ -2,7 +2,7 @@ import { Prisma, type Database } from "@examprep/db";
 import { z } from "zod";
 
 import { readBody } from "../admin/http.ts";
-import { accessOf } from "../billing/access.ts";
+import { accessOf, dailyGoalFor } from "../billing/access.ts";
 import { freeChoices, proRequired, useFreeChoice } from "../billing/limits.ts";
 import type { Redis } from "../redis.ts";
 import type { StudentApp, StudentDeps } from "./context.ts";
@@ -456,11 +456,13 @@ export function registerStudy(app: StudentApp, { db, redis }: StudentDeps & { re
   /** Today's daily practice: answered so far against the student's daily goal. */
   app.get("/daily", async (c) => {
     const userId = c.get("student").id;
-    const [answered, profile] = await Promise.all([
+    const [answered, profile, access] = await Promise.all([
       dailyAnswered(db, userId),
       db.studentProfile.findUnique({ where: { userId }, select: { dailyGoalQuestions: true } }),
+      // Daily practice is across all exams, like its allowance.
+      accessOf(db, redis, userId, null),
     ]);
-    const goal = profile?.dailyGoalQuestions ?? 30;
+    const goal = dailyGoalFor(access.limits, profile?.dailyGoalQuestions);
     return c.json({ answered, goal, done: answered >= goal });
   });
 

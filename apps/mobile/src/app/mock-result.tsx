@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { QuestionView, textsFor } from "@/components/question-view.tsx";
@@ -25,6 +25,7 @@ import { when } from "@/lib/format.ts";
 import { usePrimaryPaper } from "@/lib/paper.ts";
 import { plainText } from "@/lib/plain-text.ts";
 import { useSettings } from "@/lib/settings.ts";
+import { askAt, useSignupStatus } from "@/lib/signup.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { TestResultView } from "@/lib/types.ts";
 
@@ -46,6 +47,15 @@ export default function MockResult() {
     refetchInterval: (query) => (query.state.data?.rank ? false : 60_000),
   });
   const data = result.data;
+
+  // A good moment to ask a guest to save their score (at most once a day; after any ad).
+  const signup = useSignupStatus();
+  const loaded = Boolean(data);
+  useEffect(() => {
+    if (!loaded || !signup.data) return;
+    const timer = setTimeout(() => askAt(signup.data, "TEST_RESULT"), 1500);
+    return () => clearTimeout(timer);
+  }, [loaded, signup.data]);
 
   return (
     <Screen edges={["top", "bottom"]}>

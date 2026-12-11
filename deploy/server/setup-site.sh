@@ -5,7 +5,7 @@
 # a mistake here can't take the other sites down. Set up the api site of an instance first: the
 # admin site uses its upstream and rate-limit zones.
 #
-#   sudo bash setup-site.sh <email> <live|qa> <api|admin> <domain>
+#   sudo bash setup-site.sh <email> <live|qa> <api|admin|creator> <domain>
 #   sudo bash setup-site.sh you@example.com qa api qa-api.example.com
 #   sudo bash setup-site.sh you@example.com qa admin qa-admin.example.com
 #
@@ -15,12 +15,12 @@
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
-USAGE="usage: setup-site.sh <email> <live|qa> <api|admin> <domain>"
+USAGE="usage: setup-site.sh <email> <live|qa> <api|admin|creator> <domain>"
 EMAIL="${1:?$USAGE}"
 INSTANCE="${2:?$USAGE}"
 ROLE="${3:?$USAGE}"
 DOMAIN="${4:?$USAGE}"
-[[ "$ROLE" == "api" || "$ROLE" == "admin" ]] || { echo "$USAGE"; exit 1; }
+[[ "$ROLE" == "api" || "$ROLE" == "admin" || "$ROLE" == "creator" ]] || { echo "$USAGE"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 case "$INSTANCE" in
   live) APP_DIR_NAME=examprep ;;
@@ -31,10 +31,11 @@ ENV_FILE="/srv/$APP_DIR_NAME/.env"
 [[ -f "$ENV_FILE" ]] || { echo "$ENV_FILE missing: create it first"; exit 1; }
 env_value() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2-; }
 PORT_A="$(env_value API_A_PORT)"; PORT_B="$(env_value API_B_PORT)"; ADMIN_PORT="$(env_value ADMIN_PORT)"
-REALTIME_PORT="$(env_value REALTIME_PORT)"
+REALTIME_PORT="$(env_value REALTIME_PORT)"; CREATOR_PORT="$(env_value CREATOR_PORT)"
 [[ -n "$PORT_A" && -n "$PORT_B" && -n "$ADMIN_PORT" && -n "$REALTIME_PORT" ]] || { echo "API_A_PORT / API_B_PORT / ADMIN_PORT / REALTIME_PORT missing in $ENV_FILE"; exit 1; }
-if [[ "$ROLE" == "admin" && ! -f "/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf" ]]; then
-  echo "set up the $INSTANCE api site first (the admin site uses its upstream)"; exit 1
+if [[ "$ROLE" == "creator" && -z "$CREATOR_PORT" ]]; then echo "CREATOR_PORT missing in $ENV_FILE"; exit 1; fi
+if [[ "$ROLE" != "api" && ! -f "/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf" ]]; then
+  echo "set up the $INSTANCE api site first (the $ROLE site uses its upstream)"; exit 1
 fi
 
 echo "==> Cloudflare real-IP snippet (current ranges from cloudflare.com)"
@@ -59,10 +60,10 @@ if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
 fi
 
 echo "==> Nginx site"
-export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT REALTIME_PORT APP_DIR_NAME
+export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT REALTIME_PORT CREATOR_PORT APP_DIR_NAME
 # Literal names on purpose: envsubst replaces only these, leaving Nginx's own $variables alone.
 # shellcheck disable=SC2016
-VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${REALTIME_PORT} ${APP_DIR_NAME}'
+VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${REALTIME_PORT} ${CREATOR_PORT} ${APP_DIR_NAME}'
 # http-level pieces (upstream, rate-limit zones) belong to the instance's api site.
 HTTP_CONF=""
 if [[ "$ROLE" == "api" ]]; then

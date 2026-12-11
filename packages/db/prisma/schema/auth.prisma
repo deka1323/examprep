@@ -8,6 +8,8 @@
 enum UserKind {
   STUDENT
   STAFF
+  /// A creator's portal account (a creator who is also a student keeps STUDENT).
+  CREATOR
 }
 
 model User {
@@ -44,6 +46,8 @@ model User {
   stats          UserStats?
   targetExams    UserTargetExam[]
   installations  DeviceInstallation[]
+  devices        StudentDevice[]
+  signupPrompts  SignupPrompt[]
   attempts       Attempt[]
   questionStates UserQuestionState[]
   topicProgress  UserTopicProgress[]
@@ -70,6 +74,9 @@ model User {
   referralsMade      Referral[]         @relation("Referrer")
   referredBy         Referral?          @relation("Referred")
   attribution        UserAttribution?
+  attributionTouches AttributionTouch[]
+  creatorProfile     Creator?
+  creatorEarnings    CreatorEarning[]
   adRewards          AdRewardGrant[]
   leaderboardEntries LeaderboardEntry[]
 

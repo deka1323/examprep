@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "Examprep",
+    "name": "Jagoron",
     "slug": "examprep",
-    "scheme": "examprep",
+    "scheme": "jagoron",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#FAF9F6",
     "android": {
-      "package": "com.examprep.app",
+      "package": "com.jagoron.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#2A4FC4",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -31,11 +31,11 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/splash-icon.png",
+          "image": "./assets/splash-blank.png",
           "imageWidth": 160,
-          "backgroundColor": "#FAF9F6",
+          "backgroundColor": "#FFF8EE",
           "dark": {
-            "backgroundColor": "#111318"
+            "backgroundColor": "#0B1424"
           }
         }
       ],
@@ -46,8 +46,8 @@
         {
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true,
-          "locationWhenInUsePermission": "Examprep uses your location to measure your runs, walks and rides.",
-          "locationAlwaysAndWhenInUsePermission": "Examprep uses your location to keep measuring your run while the screen is off."
+          "locationWhenInUsePermission": "Jagoron uses your location to measure your runs, walks and rides.",
+          "locationAlwaysAndWhenInUsePermission": "Jagoron uses your location to keep measuring your run while the screen is off."
         }
       ],
       [
@@ -57,7 +57,8 @@
           "iosAppId": "ca-app-pub-3940256099942544~1458002511",
           "delayAppMeasurementInit": true
         }
-      ]
+      ],
+      "@react-native-google-signin/google-signin"
     ],
     "experiments": {
       "typedRoutes": true

@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
-  title: { default: "Examprep Admin", template: "%s · Examprep Admin" },
+  title: { default: "Jagoron Admin", template: "%s · Jagoron Admin" },
   robots: { index: false, follow: false },
 };
 

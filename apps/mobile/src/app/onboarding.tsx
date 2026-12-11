@@ -2,14 +2,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { View } from "react-native";
+import { Image, TextInput, useWindowDimensions, View } from "react-native";
 
-import { GoalScene } from "@/components/illustration.tsx";
 import { Rise } from "@/components/motion.tsx";
+import { SearchableSelect } from "@/components/select-search.tsx";
 import {
   Button,
   Chip,
-  HeroCard,
   Loading,
   Message,
   PressableScale,
@@ -17,15 +16,30 @@ import {
   Screen,
   Text,
 } from "@/components/ui.tsx";
-import { useT } from "@/i18n/index.ts";
+import { useT, type Key } from "@/i18n/index.ts";
 import { api } from "@/lib/api.ts";
+import { sendAttribution } from "@/lib/billing.ts";
 import { useSettings } from "@/lib/settings.ts";
-import { useTheme } from "@/lib/theme.tsx";
-import type { CatalogExam, Lang } from "@/lib/types.ts";
+import { fontFamily, useTheme } from "@/lib/theme.tsx";
+import type { AttributionView, CatalogExam, HeardFrom } from "@/lib/types.ts";
 
-const GOALS = [10, 20, 30, 50];
+import welcomePng from "../../assets/brand/welcome-illustration.webp";
+
 const MAX_EXAMS = 5;
-type Step = "welcome" | "exam" | "place" | "goal";
+type Step = "welcome" | "exam" | "place" | "heard";
+const HEARD: HeardFrom[] = [
+  "YOUTUBE",
+  "INSTAGRAM",
+  "FACEBOOK",
+  "TELEGRAM",
+  "WHATSAPP",
+  "FRIEND",
+  "PLAY_STORE",
+  "COACHING",
+  "OTHER",
+];
+/** Answers where a creator's channel or post is likely the source. */
+const SOCIAL = new Set<HeardFrom>(["YOUTUBE", "INSTAGRAM", "FACEBOOK", "TELEGRAM", "WHATSAPP"]);
 
 interface Place {
   id: string;
@@ -34,19 +48,22 @@ interface Place {
 }
 
 /**
- * About a minute: welcome, exams (one or more), (district), questions' language and daily goal.
+ * About a minute: welcome, exams (one or more) and district. Questions start in English (each
+ * question can switch language); the daily question limit comes from the plan.
  * The app itself stays in English (Settings can change it); phone sign-in comes later.
  */
 export default function Onboarding() {
   const { c, space, radius } = useTheme();
+  const { width } = useWindowDimensions();
   const { t, pick } = useT();
   const update = useSettings((s) => s.update);
-  const questionLanguage = useSettings((s) => s.questionLanguage);
   const [step, setStep] = useState<Step>("welcome");
   const [paperIds, setPaperIds] = useState<string[]>([]);
   const [districtId, setDistrictId] = useState<string | null>(null);
-  const [goal, setGoal] = useState(30);
   const [saving, setSaving] = useState(false);
+  const [heard, setHeard] = useState<HeardFrom | null>(null);
+  const [heardCreator, setHeardCreator] = useState<string | null>(null);
+  const [heardText, setHeardText] = useState("");
 
   const catalog = useQuery({
     queryKey: ["catalog"],
@@ -57,6 +74,40 @@ export default function Onboarding() {
     queryFn: () => api<Place[]>("/locations"),
   });
   const hasPlaces = (districts.data?.length ?? 0) > 0;
+  const creators = useQuery({
+    queryKey: ["listed-creators"],
+    queryFn: () => api<Array<{ id: string; name: string }>>("/creators"),
+    enabled: step === "heard",
+  });
+
+  /**
+   * "Where did you hear about us?" is asked unless the install's link or a code already says
+   * (the install report goes first, so a creator's link is known by then). Offline: not asked.
+   */
+  async function afterSetup() {
+    setSaving(true);
+    const view = await sendAttribution()
+      .catch(() => undefined)
+      .then(() => api<AttributionView>("/attribution"))
+      .catch(() => null);
+    setSaving(false);
+    if (view?.askHeardFrom) setStep("heard");
+    else await finish();
+  }
+
+  async function saveHeard() {
+    if (!heard) return;
+    setSaving(true);
+    await api("/attribution/heard-from", {
+      method: "PUT",
+      body: {
+        heardFrom: heard,
+        creatorId: SOCIAL.has(heard) ? heardCreator : null,
+        text: heard === "OTHER" && heardText.trim() ? heardText.trim() : null,
+      },
+    }).catch(() => undefined);
+    await finish();
+  }
 
   function toggle(id: string) {
     setPaperIds((ids) =>
@@ -78,15 +129,13 @@ export default function Onboarding() {
         body: {
           appLanguage: "EN",
           questionLanguage: useSettings.getState().questionLanguage.toUpperCase(),
-          dailyGoalQuestions: goal,
           ...(districtId ? { locationId: districtId } : {}),
         },
       });
       update({
         appLanguage: "en",
         primaryPaperId: primary,
-        currentPaperId: primary,
-        dailyGoal: goal,
+        currentPaperId: null,
         onboarded: true,
       });
       router.replace("/(tabs)");
@@ -108,11 +157,19 @@ export default function Onboarding() {
     return (
       <Screen edges={["top", "bottom"]}>
         <Rise index={0}>
-          <HeroCard
-            style={{ alignItems: "center", paddingVertical: space[8], marginTop: space[6] }}
-          >
-            <GoalScene size={180} />
-          </HeroCard>
+          {/* Students studying and training, the Secretariat at sunrise: the path this app is for. */}
+          <Image
+            source={welcomePng}
+            accessibilityIgnoresInvertColors
+            accessible={false}
+            style={{
+              width: Math.min(width - space[4] * 2, 340),
+              height: Math.min(width - space[4] * 2, 340),
+              alignSelf: "center",
+              marginTop: space[4],
+            }}
+            resizeMode="contain"
+          />
         </Rise>
         <Rise index={1} style={{ gap: space[2], marginTop: space[4] }}>
           <Text variant="display" weight="bold">
@@ -193,9 +250,11 @@ export default function Onboarding() {
           </Rise>
         ))}
         <Button
-          title={t("next")}
-          onPress={() => setStep(hasPlaces ? "place" : "goal")}
+          title={hasPlaces ? t("next") : t("letsStart")}
+          icon={hasPlaces ? undefined : "rocket"}
+          onPress={() => (hasPlaces ? setStep("place") : afterSetup())}
           disabled={paperIds.length === 0}
+          loading={saving}
         />
       </Screen>
     );
@@ -204,90 +263,112 @@ export default function Onboarding() {
   if (step === "place") {
     return (
       <Screen edges={["top", "bottom"]}>
-        {header("District")}
+        {header(t("onbDistrictTitle"), t("onbDistrictHint"))}
         <Rise index={1}>
-          <Row style={{ flexWrap: "wrap" }}>
-            {districts.data?.map((d) => (
-              <Chip
-                key={d.id}
-                label={pick(d)}
-                selected={d.id === districtId}
-                onPress={() => setDistrictId(d.id)}
-              />
-            ))}
-          </Row>
+          <SearchableSelect
+            value={districtId}
+            options={(districts.data ?? []).map((d) => ({
+              id: d.id,
+              label: pick(d),
+              keywords: [d.nameEn, d.nameAs ?? ""].filter(Boolean),
+            }))}
+            onChange={setDistrictId}
+            placeholder={t("onbDistrictPlaceholder")}
+            searchPlaceholder={t("onbDistrictSearch")}
+            emptyText={t("onbDistrictNone")}
+            accessibilityLabel={t("onbDistrictTitle")}
+          />
         </Rise>
-        <Button title={t("next")} onPress={() => setStep("goal")} />
+        <Button
+          title={t("letsStart")}
+          icon="rocket"
+          onPress={afterSetup}
+          disabled={!districtId}
+          loading={saving}
+        />
         <Button
           title={t("skip")}
           variant="ghost"
           onPress={() => {
             setDistrictId(null);
-            setStep("goal");
+            afterSetup();
           }}
+          disabled={saving}
         />
       </Screen>
     );
   }
 
-  const languages: Array<{ lang: Lang; title: string; sample: string }> = [
-    { lang: "en", title: "English", sample: "Which river is called the lifeline of Assam?" },
-    { lang: "as", title: "অসমীয়া", sample: "কোনখন নদীক অসমৰ জীৱনৰেখা বুলি কোৱা হয়?" },
-  ];
-  return (
-    <Screen edges={["top", "bottom"]}>
-      {header(t("onbQuestionsTitle"), t("onbQuestionsHint"))}
-      <Rise index={1} style={{ gap: space[2] }}>
-        {languages.map((option) => {
-          const on = questionLanguage === option.lang;
-          return (
-            <PressableScale
-              key={option.lang}
-              onPress={() => update({ questionLanguage: option.lang })}
-              haptics="selection"
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-              style={{
-                padding: space[4],
-                gap: space[1],
-                borderRadius: radius.lg,
-                borderWidth: on ? 2 : 1,
-                borderColor: on ? c.accent : c.border,
-                backgroundColor: on ? c.accentSoft : c.surface,
-              }}
-            >
-              <Row style={{ justifyContent: "space-between" }}>
-                <Text variant="heading" weight="bold">
-                  {option.title}
-                </Text>
-                <Ionicons
-                  name={on ? "radio-button-on" : "radio-button-off"}
-                  size={22}
-                  color={on ? c.accent : c.textMuted}
+  if (step === "heard") {
+    const listed = creators.data ?? [];
+    return (
+      <Screen edges={["top", "bottom"]}>
+        {header(t("heardTitle"), t("heardHint"))}
+        <Rise index={1}>
+          <Row style={{ flexWrap: "wrap" }}>
+            {HEARD.map((h) => (
+              <Chip
+                key={h}
+                label={t(`heard${h}` as Key)}
+                selected={heard === h}
+                onPress={() => {
+                  setHeard(h);
+                  if (!SOCIAL.has(h)) setHeardCreator(null);
+                }}
+              />
+            ))}
+          </Row>
+        </Rise>
+        {heard && SOCIAL.has(heard) && listed.length ? (
+          <Rise index={2} style={{ gap: space[2], marginTop: space[2] }}>
+            <Text weight="semibold">{t("heardWhichCreator")}</Text>
+            <Row style={{ flexWrap: "wrap" }}>
+              {listed.map((creator) => (
+                <Chip
+                  key={creator.id}
+                  label={creator.name}
+                  selected={heardCreator === creator.id}
+                  onPress={() => setHeardCreator(creator.id)}
                 />
-              </Row>
-              <Text color={c.textMuted}>{option.sample}</Text>
-            </PressableScale>
-          );
-        })}
-      </Rise>
-      <Rise index={2} style={{ gap: space[2], marginTop: space[2] }}>
-        <Text variant="heading" weight="bold">
-          {t("onbGoalTitle")}
-        </Text>
-        <Text color={c.textMuted}>{t("goalHint")}</Text>
-        <Row style={{ flexWrap: "wrap" }}>
-          {GOALS.map((n) => (
-            <Chip
-              key={n}
-              label={t("goalQuestions", { n })}
-              selected={goal === n}
-              onPress={() => setGoal(n)}
-            />
-          ))}
-        </Row>
-      </Rise>
-      <Button title={t("letsStart")} icon="rocket" onPress={finish} loading={saving} />
-    </Screen>
-  );
+              ))}
+              <Chip
+                label={t("heardNotSure")}
+                selected={heardCreator === null}
+                onPress={() => setHeardCreator(null)}
+              />
+            </Row>
+          </Rise>
+        ) : null}
+        {heard === "OTHER" ? (
+          <TextInput
+            value={heardText}
+            onChangeText={(v) => setHeardText(v.slice(0, 120))}
+            placeholder={t("heardOtherPlaceholder")}
+            placeholderTextColor={c.textMuted}
+            accessibilityLabel={t("heardOtherPlaceholder")}
+            style={{
+              minHeight: 48,
+              borderWidth: 1,
+              borderColor: c.border,
+              borderRadius: radius.md,
+              paddingHorizontal: space[3],
+              fontSize: 16,
+              color: c.text,
+              backgroundColor: c.surface,
+              fontFamily: fontFamily.en.regular,
+            }}
+          />
+        ) : null}
+        <Button
+          title={t("letsStart")}
+          icon="rocket"
+          onPress={saveHeard}
+          disabled={!heard}
+          loading={saving}
+        />
+      </Screen>
+    );
+  }
+
+  return null;
 }

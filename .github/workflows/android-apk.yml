@@ -6,7 +6,7 @@
 # Signing: with the ANDROID_PREVIEW_KEYSTORE secrets set, every build is signed with the same
 # preview key, so a new APK installs over the old one and keeps the student's data. Without them
 # the APK is signed with a throwaway debug key (uninstall before installing the next one).
-# The Play Store release (AAB, upload key, Play App Signing) is a separate, later workflow.
+# The Play Store release (AAB, upload key, Play App Signing) is android-release.yml.
 name: Android APK
 
 on:
@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.QA_API_URL }}
+      # "Continue with Google": the OAuth web client id (not secret). Unset = email sign-up only.
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
       NODE_ENV: production
       CI: "1"
     steps:

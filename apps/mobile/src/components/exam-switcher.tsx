@@ -11,15 +11,25 @@ import { Sheet } from "./sheet.tsx";
 import { Button, Chip, PressableScale, Text } from "./ui.tsx";
 
 /**
- * The exam the app is showing, as a pill; a tap opens the student's exams to switch. With one
- * exam it is a plain label (nothing to choose).
+ * What the app is showing, as a pill: "All exams" (the default) or one exam. A tap opens the
+ * student's exams to switch. `allowAll={false}` for a page that needs exactly one exam
+ * (Progress): it shows the main exam while the app shows all.
  */
-export function ExamSwitcher({ tone = "surface" }: { tone?: "surface" | "hero" }) {
+export function ExamSwitcher({
+  tone = "surface",
+  allowAll = true,
+}: {
+  tone?: "surface" | "hero";
+  allowAll?: boolean;
+}) {
   const { c, radius, space, onHero } = useTheme();
   const { t } = useT();
   const exams = useCurrentExam();
   const [open, setOpen] = useState(false);
-  if (!exams.current) return null;
+  const showAll = allowAll && exams.all;
+  const shown = showAll ? null : allowAll ? exams.current : exams.single;
+  if (!showAll && !shown) return null;
+  const label = shown ? shown.label : t("examAll");
   const several = exams.papers.length > 1;
   const fg = tone === "hero" ? onHero : c.onAccentSoft;
   return (
@@ -28,7 +38,7 @@ export function ExamSwitcher({ tone = "surface" }: { tone?: "surface" | "hero" }
         onPress={() => setOpen(true)}
         haptics="selection"
         accessibilityRole="button"
-        accessibilityLabel={`${t("examSwitchTitle")}: ${exams.current.label}`}
+        accessibilityLabel={`${t("examSwitchTitle")}: ${label}`}
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -41,9 +51,9 @@ export function ExamSwitcher({ tone = "surface" }: { tone?: "surface" | "hero" }
           backgroundColor: tone === "hero" ? "rgba(255,255,255,0.2)" : c.accentSoft,
         }}
       >
-        <Ionicons name="school" size={15} color={fg} />
+        <Ionicons name={showAll ? "layers" : "school"} size={15} color={fg} />
         <Text variant="label" weight="bold" color={fg} numberOfLines={1} style={{ flexShrink: 1 }}>
-          {exams.current.label}
+          {label}
         </Text>
         <Ionicons name={several ? "chevron-down" : "swap-horizontal"} size={15} color={fg} />
       </PressableScale>
@@ -55,8 +65,44 @@ export function ExamSwitcher({ tone = "surface" }: { tone?: "surface" | "hero" }
           {t("examSwitchHint")}
         </Text>
         <View style={{ gap: space[2] }}>
+          {allowAll && several ? (
+            <PressableScale
+              onPress={() => {
+                exams.setCurrent(null);
+                setOpen(false);
+              }}
+              haptics="selection"
+              accessibilityRole="radio"
+              accessibilityState={{ checked: showAll }}
+              style={{
+                minHeight: 56,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space[3],
+                paddingHorizontal: space[4],
+                paddingVertical: space[2],
+                borderRadius: radius.lg,
+                borderWidth: showAll ? 2 : 1,
+                borderColor: showAll ? c.accent : c.border,
+                backgroundColor: showAll ? c.accentSoft : c.surface,
+              }}
+            >
+              <Ionicons name="layers" size={20} color={c.accent} />
+              <View style={{ flex: 1 }}>
+                <Text weight="semibold">{t("examAll")}</Text>
+                <Text variant="caption" color={c.textMuted}>
+                  {t("examAllHint")}
+                </Text>
+              </View>
+              <Ionicons
+                name={showAll ? "checkmark-circle" : "ellipse-outline"}
+                size={22}
+                color={showAll ? c.accent : c.textMuted}
+              />
+            </PressableScale>
+          ) : null}
           {exams.papers.map((paper) => {
-            const on = paper.id === exams.current?.id;
+            const on = paper.id === shown?.id;
             return (
               <PressableScale
                 key={paper.id}

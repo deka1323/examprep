@@ -9,6 +9,7 @@ import { Section, Tabs, When } from "@/components/display";
 import { Modal } from "@/components/modal";
 import { Badge, Button, Card, ErrorNote, Input, Label, PageHeader, Select } from "@/components/ui";
 import { api } from "@/lib/api";
+import { METHOD_LABEL, type Method } from "@/lib/creators";
 
 interface Found {
   id: string;
@@ -134,6 +135,7 @@ export default function StudentsPage() {
           onClose={() => setOpenId(null)}
         >
           <StudentBilling id={selected.id} />
+          <StudentSource id={selected.id} />
         </Modal>
       ) : null}
     </>
@@ -294,5 +296,116 @@ function StudentBilling({ id }: { id: string }) {
         </Card>
       )}
     </div>
+  );
+}
+
+interface Attribution {
+  attribution: {
+    method: Method | null;
+    creditedAt: string | null;
+    lockedAt: string | null;
+    heardFrom: string | null;
+    heardFromText: string | null;
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
+    creator: { id: string; name: string; code: string } | null;
+  } | null;
+  touches: Array<{
+    id: string;
+    kind: string;
+    applied: boolean;
+    createdAt: string;
+    detail: Record<string, unknown> | null;
+    creator: { id: string; name: string } | null;
+  }>;
+}
+
+/** Where the student came from, every signal we saw, and a staff override of the creator. */
+function StudentSource({ id }: { id: string }) {
+  const queryClient = useQueryClient();
+  const data = useQuery({
+    queryKey: ["student-attribution", id],
+    queryFn: () => api<Attribution>(`/students/${id}/attribution`),
+  });
+  const creators = useQuery({
+    queryKey: ["creators", "names"],
+    queryFn: () =>
+      api<{ creators: Array<{ id: string; name: string; status: string }> }>("/creators"),
+  });
+  const set = useMutation({
+    mutationFn: (body: { creatorId: string | null; note: string }) =>
+      api(`/students/${id}/creator`, { method: "PUT", body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["student-attribution", id] }),
+  });
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    set.mutate({
+      creatorId: String(form.get("creatorId") ?? "") || null,
+      note: String(form.get("note") ?? "").trim(),
+    });
+  }
+  const a = data.data?.attribution;
+  return (
+    <Section title="Where they came from" className="mt-6">
+      <ErrorNote error={data.error ?? set.error} />
+      <Card className="mb-3 p-4 text-sm">
+        <p>
+          <strong>Creator:</strong> {a?.creator ? `${a.creator.name} (${a.creator.code})` : "none"}
+          {a?.method ? ` · by ${METHOD_LABEL[a.method]}` : ""}
+          {a?.lockedAt ? " · final" : ""}
+        </p>
+        <p>
+          <strong>Said they heard from:</strong> {a?.heardFrom ?? "not answered"}
+          {a?.heardFromText ? ` (“${a.heardFromText}”)` : ""}
+        </p>
+        <p>
+          <strong>Install tags:</strong>{" "}
+          {[a?.utmSource, a?.utmMedium, a?.utmCampaign].filter(Boolean).join(" / ") || "none"}
+        </p>
+        {data.data?.touches.length ? (
+          <ul className="mt-2 border-t border-border pt-2 text-xs text-text-muted">
+            {data.data.touches.map((t) => (
+              <li key={t.id}>
+                <When value={t.createdAt} /> · {t.kind.toLowerCase().replace("_", " ")}
+                {t.creator ? ` → ${t.creator.name}` : ""} · {t.applied ? "applied" : "not applied"}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Card>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+        <label className="w-56">
+          <Label>Credit to</Label>
+          <Select name="creatorId" defaultValue={a?.creator?.id ?? ""}>
+            <option value="">No creator</option>
+            {creators.data?.creators
+              .filter((c) => c.status === "ACTIVE" || c.id === a?.creator?.id)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </Select>
+        </label>
+        <label className="min-w-56 flex-1">
+          <Label hint="required, kept in the audit log">Why</Label>
+          <Input
+            name="note"
+            required
+            minLength={3}
+            placeholder="Student wrote in: joined from Asha's video"
+          />
+        </label>
+        <Button type="submit" disabled={set.isPending}>
+          Set creator
+        </Button>
+      </form>
+      <p className="mt-1 text-xs text-text-muted">
+        Staff credit always counts and pays. Moving a student cancels the earlier creator’s unpaid
+        earnings for them.
+      </p>
+    </Section>
   );
 }

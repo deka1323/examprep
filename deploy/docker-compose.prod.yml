@@ -1,6 +1,6 @@
 # Stack for one instance of examprep. The same file serves both sites:
-#   /srv/examprep/      live  (main)    loopback ports 3022 admin, 3023/3024 API, 3026 Prefect
-#   /srv/examprep_qa/   qa    (dev)     loopback ports 3032 admin, 3033/3034 API, 3036 Prefect
+#   /srv/examprep/      live  (main)    loopback ports 3022 admin, 3023/3024 API, 3026 Prefect, 3027 creator
+#   /srv/examprep_qa/   qa    (dev)     loopback ports 3032 admin, 3033/3034 API, 3036 Prefect, 3037 creator
 # The Deploy workflow copies it there as docker-compose.yml, next to that instance's .env
 # (from deploy/env.production.example).
 #
@@ -41,7 +41,12 @@ x-api: &api
     BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
     BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL in .env}
     ADMIN_URL: ${ADMIN_URL:?set ADMIN_URL in .env}
+    CREATOR_URL: ${CREATOR_URL:-}
+    LINK_BASE_URL: ${LINK_BASE_URL:-}
+    CREATOR_DATA_KEY: ${CREATOR_DATA_KEY:-}
     OTP_DELIVERY: ${OTP_DELIVERY:-disabled}
+    GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-}
     PLAY_SERVICE_ACCOUNT_JSON: ${PLAY_SERVICE_ACCOUNT_JSON:-}
     PLAY_RTDN_AUDIENCE: ${PLAY_RTDN_AUDIENCE:-}
@@ -132,6 +137,31 @@ services:
         limits:
           cpus: "0.5"
           memory: 384m
+    networks: [edge]
+    logging: *logging
+
+  # Creator portal (Next.js): where creators onboard and see their students and payouts. Nginx on
+  # the creator domain serves it and forwards /api/auth, /creator/v1 and the /c/<code> links.
+  creator:
+    image: examprep/creator:${INSTANCE:-live}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Kolkata
+      NODE_ENV: production
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/creator/.next/cache
+    <<: *hardening
+    stop_grace_period: 15s
+    ports:
+      - "127.0.0.1:${CREATOR_PORT:?set CREATOR_PORT in .env}:3000"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256m
     networks: [edge]
     logging: *logging
 

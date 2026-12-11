@@ -25,6 +25,12 @@ export async function mergeStudent(db: Database, fromId: string, toId: string): 
     await mergeProfile(tx, fromId, toId);
     await tx.$executeRaw`UPDATE device_installations SET user_id = ${toId}::uuid WHERE user_id = ${fromId}::uuid`;
     await tx.$executeRaw`UPDATE question_reports SET user_id = ${toId}::uuid WHERE user_id = ${fromId}::uuid`;
+    await tx.$executeRaw`UPDATE signup_prompts SET user_id = ${toId}::uuid WHERE user_id = ${fromId}::uuid`;
+    await tx.$executeRaw`
+      INSERT INTO student_devices (user_id, device_hash, first_seen_at, last_seen_at)
+      SELECT ${toId}::uuid, device_hash, first_seen_at, last_seen_at
+        FROM student_devices WHERE user_id = ${fromId}::uuid
+      ON CONFLICT (user_id, device_hash) DO NOTHING`;
     await tx.$executeRaw`UPDATE ad_reward_grants SET user_id = ${toId}::uuid WHERE user_id = ${fromId}::uuid`;
     // Invited by a friend before signing in: the referral follows, unless the account already
     // came through one.
@@ -150,7 +156,29 @@ async function mergeProfile(tx: Tx, fromId: string, toId: string) {
   }
   if (!hasAttribution) {
     await tx.$executeRaw`UPDATE user_attributions SET user_id = ${toId}::uuid WHERE user_id = ${fromId}::uuid`;
+  } else {
+    // Both have one: the account keeps its own, filling only what it lacks from the guest's (a
+    // creator credit the guest got from a link or their answer, the install's tags).
+    await tx.$executeRaw`
+      UPDATE user_attributions t SET
+        creator_id = coalesce(t.creator_id, f.creator_id),
+        method = CASE WHEN t.creator_id IS NULL THEN f.method ELSE t.method END,
+        locked_at = CASE WHEN t.creator_id IS NULL THEN f.locked_at ELSE t.locked_at END,
+        credited_at = CASE WHEN t.creator_id IS NULL THEN f.credited_at ELSE t.credited_at END,
+        heard_from = coalesce(t.heard_from, f.heard_from),
+        heard_from_text = coalesce(t.heard_from_text, f.heard_from_text),
+        install_referrer = coalesce(t.install_referrer, f.install_referrer),
+        utm_source = coalesce(t.utm_source, f.utm_source),
+        utm_medium = coalesce(t.utm_medium, f.utm_medium),
+        utm_campaign = coalesce(t.utm_campaign, f.utm_campaign),
+        invite_code = coalesce(t.invite_code, f.invite_code),
+        updated_at = now()
+      FROM user_attributions f
+      WHERE t.user_id = ${toId}::uuid AND f.user_id = ${fromId}::uuid`;
   }
+  // Every source signal follows the student, and so does a matched link tap.
+  await tx.$executeRaw`UPDATE attribution_touches SET user_id = ${toId}::uuid WHERE user_id = ${fromId}::uuid`;
+  await tx.$executeRaw`UPDATE link_clicks SET matched_user_id = ${toId}::uuid WHERE matched_user_id = ${fromId}::uuid`;
   await tx.$executeRaw`
     INSERT INTO user_target_exams (user_id, exam_paper_id, cycle_id, is_primary, added_at)
     SELECT ${toId}::uuid, exam_paper_id, cycle_id, is_primary AND ${hasPrimary === 0}, added_at

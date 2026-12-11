@@ -51,6 +51,29 @@ describe("minimum app version gate", () => {
   });
 });
 
+describe("/v1/meta", () => {
+  it("passes the asking build and the last build seen to the release notes", async () => {
+    const calls: Array<[number | null, number | null]> = [];
+    const appMeta = async (build: number | null, since: number | null) => {
+      calls.push([build, since]);
+      return { minSupportedBuild: 30, latest: { build: 31, version: "1.3.1" }, whatsNew: [] };
+    };
+    const res = await app({ appMeta }).request("/v1/meta?since=29", {
+      headers: { "X-App-Build": "31" },
+    });
+    expect(await res.json()).toEqual({
+      minSupportedBuild: 30,
+      latest: { build: 31, version: "1.3.1" },
+      whatsNew: [],
+    });
+    await app({ appMeta }).request("/v1/meta?since=nope");
+    expect(calls).toEqual([
+      [31, 29],
+      [null, null],
+    ]);
+  });
+});
+
 describe("errors", () => {
   it("returns JSON 404s", async () => {
     const res = await app().request("/nope");

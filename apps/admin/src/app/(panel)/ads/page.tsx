@@ -287,7 +287,7 @@ function AdsSettings() {
       <Card className="space-y-3 p-4">
         <p className="font-semibold">AdMob ad units</p>
         <p className="text-sm text-text-muted">
-          From AdMob → Apps → Examprep → Ad units. Set the rewarded unit&apos;s server-side
+          From AdMob → Apps → Jagoron → Ad units. Set the rewarded unit&apos;s server-side
           verification URL to https://YOUR-API-DOMAIN/billing/admob/reward.
         </p>
         {UNITS.map(([key, label]) => (

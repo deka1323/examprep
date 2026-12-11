@@ -96,7 +96,7 @@ jobs:
         env:
           SHA: ${{ steps.release.outputs.sha }}
         run: |
-          for image in api migrate admin engine browser; do
+          for image in api migrate admin creator engine browser; do
             docker manifest inspect "$REGISTRY/$image:$SHA" >/dev/null \
               || { echo "::error::No $image image for $SHA: did the Release workflow pass?"; exit 1; }
           done

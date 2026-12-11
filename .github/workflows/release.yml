@@ -44,6 +44,9 @@ jobs:
           - image: admin
             file: apps/admin/Dockerfile
             target: runner
+          - image: creator
+            file: apps/creator/Dockerfile
+            target: runner
           - image: engine
             file: pipeline/Dockerfile
             target: runner
@@ -84,7 +87,7 @@ jobs:
       - run: |
           {
             echo "### Images for \`${GITHUB_SHA}\`"
-            echo "- \`$REGISTRY/{api,migrate,admin,engine}:$GITHUB_SHA\`"
+            echo "- \`$REGISTRY/{api,migrate,admin,creator,engine,browser}:$GITHUB_SHA\`"
             if [[ "$GITHUB_REF_NAME" == "main" ]]; then
               echo "To go live: Actions → Deploy → Run workflow (target: production)."
             fi

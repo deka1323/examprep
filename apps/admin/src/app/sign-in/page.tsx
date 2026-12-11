@@ -51,7 +51,7 @@ function SignInForm() {
     <Card className="w-full max-w-sm p-6">
       <div className="mb-6 flex items-center gap-2">
         <BookOpenCheck className="text-accent" size={24} aria-hidden />
-        <h1 className="text-xl font-bold tracking-tight">Examprep admin</h1>
+        <h1 className="text-xl font-bold tracking-tight">Jagoron admin</h1>
       </div>
       <form onSubmit={submit} className="space-y-4">
         {needsCode ? (

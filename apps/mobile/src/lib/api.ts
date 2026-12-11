@@ -1,3 +1,6 @@
+import * as Application from "expo-application";
+import { Platform } from "react-native";
+
 import { API_URL, APP_BUILD } from "./config.ts";
 import { readToken, writeToken } from "./token.ts";
 
@@ -34,6 +37,31 @@ let paymentRequired: ((body: PaymentBody) => void) | null = null;
 export function onPaymentRequired(handler: (body: PaymentBody) => void) {
   paymentRequired = handler;
 }
+
+let upgradeRequired: (() => void) | null = null;
+/** Registers what happens on a 426 (the updates module shows "Please update"). */
+export function onUpgradeRequired(handler: () => void) {
+  upgradeRequired = handler;
+}
+
+let signupRequired: (() => void) | null = null;
+/** Registers what happens when a guest must sign up to go on (HTTP 403 SIGNUP_REQUIRED). */
+export function onSignupRequired(handler: () => void) {
+  signupRequired = handler;
+}
+
+/**
+ * The phone's Android ID (it survives reinstalls of this app), so a guest's free days aren't
+ * reset by reinstalling. The server only keeps a keyed hash of it.
+ */
+const DEVICE_ID = (() => {
+  if (Platform.OS !== "android") return null;
+  try {
+    return Application.getAndroidId();
+  } catch {
+    return null;
+  }
+})();
 
 /** Thrown when there is no connection: callers keep working offline where they can. */
 export class Offline extends Error {}
@@ -90,6 +118,7 @@ async function request(path: string, init: RequestInit, token: string | null): P
       method: init.method ?? "GET",
       headers: {
         "X-App-Build": String(APP_BUILD),
+        ...(DEVICE_ID ? { "X-Device-Id": DEVICE_ID } : {}),
         ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
@@ -100,7 +129,10 @@ async function request(path: string, init: RequestInit, token: string | null): P
     if (__DEV__) console.warn(`[api] ${init.method ?? "GET"} ${API_URL}${path} failed:`, error);
     throw new Offline("no connection");
   }
-  if (response.status === 426) throw new UpgradeRequired(426, "UPGRADE_REQUIRED", "please update");
+  if (response.status === 426) {
+    upgradeRequired?.();
+    throw new UpgradeRequired(426, "UPGRADE_REQUIRED", "please update");
+  }
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as PaymentBody & { message?: string };
     if (response.status === 402) {
@@ -112,6 +144,7 @@ async function request(path: string, init: RequestInit, token: string | null): P
         body,
       );
     }
+    if (response.status === 403 && body.error === "SIGNUP_REQUIRED") signupRequired?.();
     throw new ApiError(
       response.status,
       body.error ?? "ERROR",

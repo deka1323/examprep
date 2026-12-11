@@ -3,8 +3,10 @@ import type { Database, Prisma, PurchaseEventSource } from "@examprep/db";
 import type { Logger } from "../logger.ts";
 import type { Redis } from "../redis.ts";
 import { forgetAccess } from "./access.ts";
-import { useCouponForPurchase } from "./coupons.ts";
+import { redeemForPurchase } from "./coupons.ts";
 import type { PlayApi, ProductKind, PurchaseState } from "./play.ts";
+import { readPolicy } from "./policy.ts";
+import { checkPurchasedOffer, offerPrice } from "./pricing.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -192,7 +194,14 @@ export async function syncPurchase(
 
   const existing = await db.purchase.findUnique({
     where: { purchaseToken: input.token },
-    select: { id: true, userId: true, examPaperId: true, expiresAt: true, planId: true },
+    select: {
+      id: true,
+      userId: true,
+      examPaperId: true,
+      expiresAt: true,
+      planId: true,
+      createdAt: true,
+    },
   });
   // The student deleted their account: the record is kept, but it gives nobody access.
   if (existing && existing.userId === null)
@@ -238,9 +247,25 @@ export async function syncPurchase(
   const offer = remote.offerId
     ? await db.playOffer.findUnique({
         where: { planId_playOfferId: { planId: plan.id, playOfferId: remote.offerId } },
-        select: { id: true },
+        select: { id: true, pricePaise: true, discountPct: true },
       })
     : null;
+
+  // Play gives no price for one-time products: it is the offer's price, else the plan's.
+  const pricePaise =
+    remote.priceMicros != null
+      ? Math.round(remote.priceMicros / 10_000)
+      : remote.kind === "inapp"
+        ? offer
+          ? offerPrice(plan.displayPricePaise, offer)
+          : plan.displayPricePaise
+        : null;
+  // Was the discount one this student could have chosen? Checked when the app reports a new
+  // purchase (the paywall's code is known then); an unexpected offer is flagged, not refused.
+  const checkOffer =
+    Boolean(input.userId) &&
+    (!existing || existing.createdAt.getTime() > now.getTime() - 60 * 60 * 1000);
+  const policy = checkOffer ? await readPolicy(db, redis) : null;
 
   const data = {
     planId: plan.id,
@@ -251,7 +276,7 @@ export async function syncPurchase(
     state: remote.state,
     autoRenewing: remote.autoRenewing,
     acknowledged: remote.acknowledged,
-    pricePaise: remote.priceMicros != null ? Math.round(remote.priceMicros / 10_000) : null,
+    pricePaise,
     currency: remote.currency,
     startsAt: remote.startsAt,
     expiresAt,
@@ -288,18 +313,28 @@ export async function syncPurchase(
       await endEntitlement(tx, row.id, now, ["REVOKED", "REFUNDED"].includes(remote.state));
     }
 
-    if (input.couponCode && input.userId) {
-      await useCouponForPurchase(
+    let unexpectedOffer = false;
+    if (policy && (remote.offerId || input.couponCode)) {
+      const check = await checkPurchasedOffer(
         tx,
         {
-          code: input.couponCode,
           userId: owner,
-          purchaseId: row.id,
           planId: plan.id,
+          purchaseId: row.id,
           playOfferId: remote.offerId,
+          couponCode: input.couponCode ?? null,
         },
+        policy,
         now,
       );
+      unexpectedOffer = !check.expected;
+      if (check.couponCode)
+        await redeemForPurchase(
+          tx,
+          { code: check.couponCode, userId: owner, purchaseId: row.id },
+          policy,
+          now,
+        );
     }
 
     // An upgrade or downgrade replaces the old subscription: it stops giving access now.
@@ -313,9 +348,17 @@ export async function syncPurchase(
         await endEntitlement(tx, old.id, now, false);
       }
     }
-    return row;
+    return { ...row, unexpectedOffer };
   });
   await forgetAccess(redis, owner);
+  if (purchase.unexpectedOffer)
+    await logPurchaseEvent(db, {
+      purchaseToken: input.token,
+      purchaseId: purchase.id,
+      source,
+      type: "offer_unexpected",
+      detail: { playOfferId: remote.offerId, couponCode: input.couponCode ?? null },
+    });
   await logPurchaseEvent(db, {
     purchaseToken: input.token,
     purchaseId: purchase.id,

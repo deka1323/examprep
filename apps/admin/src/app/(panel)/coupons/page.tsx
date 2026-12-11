@@ -32,7 +32,6 @@ interface Coupon {
   validFrom: string | null;
   validUntil: string | null;
   isActive: boolean;
-  creator: { id: string; name: string } | null;
   offer: { id: string; playOfferId: string; labelEn: string; plan: { code: string } } | null;
 }
 interface PlanOffers {
@@ -61,7 +60,7 @@ const gives = (c: Coupon) =>
     ? `${c.grantDays} days of ${c.grantTier?.toLowerCase()}`
     : `${c.offer?.plan.code ?? "?"} · ${c.offer?.labelEn ?? "offer"}`;
 
-type View = "all" | "active" | "creator" | "ended";
+type View = "all" | "active" | "offer" | "ended";
 const col = columnHelper<Coupon>();
 
 /** Codes students type in the app: a Play offer at checkout, or free days of a tier. */
@@ -85,7 +84,7 @@ export default function CouponsPage() {
   const tests: Record<View, (c: Coupon) => boolean> = {
     all: () => true,
     active: (c) => c.isActive && !ended(c),
-    creator: (c) => c.creator !== null,
+    offer: (c) => c.kind === "PLAY_OFFER",
     ended,
   };
   const stat = (label: string, target: View, hint: string, tone?: "good" | "warn") => {
@@ -113,11 +112,6 @@ export default function CouponsPage() {
         meta: { filter: "select" },
       }),
       col.accessor(gives, { id: "gives", header: "Gives" }),
-      col.accessor((c) => c.creator?.name ?? "None", {
-        id: "creator",
-        header: "Creator",
-        meta: { filter: "select" },
-      }),
       col.accessor("redemptionCount", {
         header: "Used",
         meta: { align: "end" },
@@ -172,7 +166,7 @@ export default function CouponsPage() {
     <>
       <PageHeader
         title="Coupons"
-        description="Codes students enter on the Plans screen. A Play-offer code unlocks that offer at checkout (the discount itself is set in Play Console); a free-days code grants a tier at once. Codes linked to a creator credit the creator."
+        description="Codes students enter on the Plans screen. A Play-offer code unlocks that offer at checkout (the discount itself is set in Play Console); a free-days code grants a tier at once. Creators have their own codes (Creators page); a code can't be both."
         actions={
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus size={16} aria-hidden />
@@ -188,7 +182,7 @@ export default function CouponsPage() {
             value: rows.reduce((n, c) => n + c.redemptionCount, 0),
             hint: "across every code",
           },
-          stat("Creator codes", "creator", "credit a creator"),
+          stat("Price codes", "offer", "unlock a Play offer"),
           stat("Ended", "ended", "expired or used up", "warn"),
         ]}
       />
@@ -242,7 +236,6 @@ export default function CouponsPage() {
                 { label: "Per student", value: selected.perUserLimit },
                 { label: "Valid from", value: day(selected.validFrom) ?? "now" },
                 { label: "Valid until", value: day(selected.validUntil) ?? "no end" },
-                { label: "Creator", value: selected.creator?.name ?? "None" },
                 {
                   label: "Play offer",
                   value: selected.offer ? selected.offer.playOfferId : "—",
@@ -271,10 +264,6 @@ export default function CouponsPage() {
 function NewCouponModal({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => api<PlanOffers[]>("/plans") });
-  const creators = useQuery({
-    queryKey: ["creators"],
-    queryFn: () => api<{ creators: Array<{ id: string; name: string }> }>("/creators"),
-  });
   const [kind, setKind] = useState<"PLAY_OFFER" | "FREE_DAYS">("FREE_DAYS");
   const create = useMutation({
     mutationFn: (body: Record<string, unknown>) => api("/coupons", { method: "POST", body }),
@@ -299,7 +288,6 @@ function NewCouponModal({ onClose }: { onClose: () => void }) {
       ...(kind === "PLAY_OFFER"
         ? { offerId: text(form, "offerId") || null }
         : { grantTier: text(form, "grantTier"), grantDays: num("grantDays") }),
-      creatorId: text(form, "creatorId") || null,
       maxRedemptions: num("maxRedemptions"),
       perUserLimit: num("perUserLimit") ?? 1,
       eligibility: Object.keys(rules).length ? rules : null,
@@ -367,17 +355,6 @@ function NewCouponModal({ onClose }: { onClose: () => void }) {
             </label>
           </div>
         )}
-        <label>
-          <Label>Creator</Label>
-          <Select name="creatorId" defaultValue="">
-            <option value="">None</option>
-            {creators.data?.creators.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        </label>
         <label>
           <Label hint="empty = no limit">Total uses</Label>
           <Input name="maxRedemptions" type="number" min="1" />

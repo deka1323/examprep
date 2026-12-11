@@ -117,14 +117,14 @@ describe("googlePlay", () => {
       return Response.json({ subscriptionState: "SUBSCRIPTION_STATE_ACTIVE", lineItems: [] });
     }) as typeof fetch;
 
-    const play = googlePlay("com.examprep.app", Buffer.from(key).toString("base64"), fetcher);
+    const play = googlePlay("com.jagoron.app", Buffer.from(key).toString("base64"), fetcher);
     expect((await play.getPurchase("subs", "pro", "tok/1"))?.state).toBe("ACTIVE");
     expect(await play.getPurchase("subs", "pro", "missing")).toBeNull();
     await play.acknowledge("subs", "pro", "tok/1");
 
     expect(calls.filter((c) => c.url.includes("oauth2"))).toHaveLength(1);
     expect(calls[1]).toEqual({
-      url: "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.examprep.app/purchases/subscriptionsv2/tokens/tok%2F1",
+      url: "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.jagoron.app/purchases/subscriptionsv2/tokens/tok%2F1",
       method: "GET",
       auth: "Bearer at-1",
     });

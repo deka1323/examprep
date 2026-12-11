@@ -92,15 +92,8 @@ beforeAll(async () => {
     { playOfferId: "creator-30", kind: "CREATOR", labelEn: "Creator offer", discountPct: 30 },
     201,
   );
-  const creator = await admin<{ id: string }>(
-    "POST",
-    "/creators",
-    { name: "Asha Study Channel", revShareBps: 1000 },
-    201,
-  );
   ids.plan = plan.id;
   ids.offer = offer.id;
-  ids.creator = creator.id;
 });
 
 afterAll(async () => {
@@ -166,11 +159,11 @@ describe("coupons", () => {
     expect(await redeem(dev.token, "WINBACK", 409)).toEqual({ error: "NOT_ELIGIBLE" });
   });
 
-  it("unlocks a creator's Play offer, then counts it when the purchase arrives", async () => {
+  it("unlocks a Play offer, then counts it when the purchase arrives", async () => {
     await admin(
       "POST",
       "/coupons",
-      { code: "ASHA30", kind: "PLAY_OFFER", offerId: ids.offer, creatorId: ids.creator },
+      { code: "ASHA30", kind: "PLAY_OFFER", offerId: ids.offer },
       201,
     );
     const ravi = await member("+919866666664");
@@ -219,35 +212,14 @@ describe("coupons", () => {
     });
     expect(purchase.couponId).toBe(coupon.id);
 
-    // A Play install from the creator's link attributes the student too.
-    const meena = await member("+919866666665");
-    await call(
-      "POST",
-      "/v1/attribution",
-      { installReferrer: "utm_source=youtube&utm_campaign=mock-week&code=asha30" },
-      meena.token,
+    // The paywall prices the plan with the code.
+    const plans = await call<{ plans: Array<{ deal: Record<string, unknown> }> }>(
+      "GET",
+      "/v1/plans?code=asha30",
+      undefined,
+      ravi.token,
     );
-    const attribution = await runtime.db.userAttribution.findUniqueOrThrow({
-      where: { userId: meena.id },
-    });
-    expect(attribution).toMatchObject({
-      creatorId: ids.creator,
-      utmSource: "youtube",
-      utmCampaign: "mock-week",
-      inviteCode: "ASHA30",
-    });
-
-    const report = await admin<{
-      creators: Array<{ id: string; stats: Record<string, number> }>;
-    }>("GET", "/creators");
-    expect(report.creators.find((c) => c.id === ids.creator)!.stats).toEqual({
-      students: 2,
-      newStudents: 2,
-      redemptions: 1,
-      purchases: 1,
-      revenuePaise: 13900,
-      sharePaise: 1390,
-    });
+    expect(plans.plans[0]!.deal).toMatchObject({ couponCode: null });
   });
 
   it("limits wrong guesses", async () => {

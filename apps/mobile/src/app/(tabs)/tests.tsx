@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 
+import { ByExam } from "@/components/by-exam.tsx";
 import { ExamSwitcher } from "@/components/exam-switcher.tsx";
 import { Rise, Segmented } from "@/components/motion.tsx";
 import { PageHeader } from "@/components/page-header.tsx";
@@ -14,7 +15,8 @@ import { useTheme } from "@/lib/theme.tsx";
 type Tab = "mocks" | "pyq";
 
 /**
- * The Tests tab: mock tests and previous years' papers of the current exam under one switch.
+ * The Tests tab: mock tests and previous years' papers (of all the student's exams, or the one
+ * chosen) under one switch.
  * Home opens each on its own page.
  */
 export default function TestsScreen() {
@@ -26,7 +28,6 @@ export default function TestsScreen() {
     if (params.tab) setTab(params.tab);
   }, [params.tab]);
   const exams = useCurrentExam();
-  const paper = exams.current;
 
   return (
     <Screen backdrop={tab === "mocks" ? "violet" : "sky"}>
@@ -43,20 +44,27 @@ export default function TestsScreen() {
         />
       </Rise>
       {exams.loading ? <Loading /> : null}
-      {!exams.loading && !paper ? (
+      {!exams.loading && exams.scope.length === 0 ? (
         <Message
           title={t("feedChooseExams")}
           action={t("change")}
           onAction={() => router.push("/my-exams")}
         />
       ) : null}
-      {paper ? (
-        tab === "mocks" ? (
-          <MockTests key={`m-${paper.id}`} paperId={paper.id} />
-        ) : (
-          <PyqPapers key={`p-${paper.id}`} paperId={paper.id} label={paper.label} />
-        )
-      ) : null}
+      <ByExam papers={exams.scope} all={exams.all}>
+        {(paper, heading) =>
+          tab === "mocks" ? (
+            <MockTests key={`m-${paper.id}`} paperId={paper.id} heading={heading} />
+          ) : (
+            <PyqPapers
+              key={`p-${paper.id}`}
+              paperId={paper.id}
+              label={paper.label}
+              heading={heading}
+            />
+          )
+        }
+      </ByExam>
     </Screen>
   );
 }

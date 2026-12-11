@@ -1,0 +1,36 @@
+/// Phones a student has used, by a keyed hash of the Android ID (which survives reinstalls). A
+/// guest's active days are counted across every account on the same phone, so reinstalling
+/// doesn't restart the free period before sign-up is required.
+model StudentDevice {
+  userId      String   @map("user_id") @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceHash  String   @map("device_hash") @db.VarChar(64)
+  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  @@id([userId, deviceHash])
+  @@index([deviceHash])
+  @@map("student_devices")
+}
+
+enum SignupPromptAction {
+  SHOWN
+  DISMISSED
+  ACCEPTED
+}
+
+/// Each time the app asked a guest to sign up: where (the moment) and what they did. Shows which
+/// moments lead to sign-ups.
+model SignupPrompt {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  userId    String             @map("user_id") @db.Uuid
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// HOME_CARD, STREAK, TEST_RESULT, REQUIRED…
+  moment    String             @db.VarChar(32)
+  action    SignupPromptAction
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([moment, createdAt])
+  @@map("signup_prompts")
+}

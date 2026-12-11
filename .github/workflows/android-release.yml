@@ -1,0 +1,148 @@
+# Builds the Play Store release: a signed Android App Bundle (AAB) to upload in Play Console.
+# Run it from Actions → "Android release (Play)" → Run workflow, or push a tag such as
+# android-release-v1.0.0. The AAB is kept as a workflow artifact and attached to a draft release.
+#
+# Signing: Play App Signing. This workflow signs the bundle with your *upload key*
+# (ANDROID_UPLOAD_KEYSTORE_BASE64 + ANDROID_UPLOAD_KEYSTORE_PASSWORD secrets, alias "upload");
+# Google checks that signature, then re-signs the app with its own app signing key before
+# students download it. Keep the upload key and its password backed up; if lost, Play support
+# can reset it, but it takes days. Without the secrets the build stops (Play never gets a bundle
+# signed with a throwaway key).
+#
+# Version: versionName comes from app.json ("version"); versionCode is 1000 + the run number, so
+# every Play build is newer than every tester APK (those use the plain run number) and newer
+# than the Play build before it.
+name: Android release (Play)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Production API the app talks to (empty = the LIVE_API_URL variable)
+        required: false
+  push:
+    tags: ["android-release-v*"]
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  aab:
+    name: Build AAB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.LIVE_API_URL }}
+      # "Continue with Google": the OAuth web client id (not secret). Unset = email sign-up only.
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      NODE_ENV: production
+      CI: "1"
+    steps:
+      - name: Check the settings
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          fail=0
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Set the ANDROID_UPLOAD_KEYSTORE_BASE64 and ANDROID_UPLOAD_KEYSTORE_PASSWORD secrets (the upload key)."
+            fail=1
+          fi
+          if [[ "$EXPO_PUBLIC_API_URL" != https://* ]]; then
+            echo "::error::Set the LIVE_API_URL variable (https://...) or enter the API URL when running."
+            fail=1
+          fi
+          if [[ -z "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ]]; then
+            echo "::warning::GOOGLE_WEB_CLIENT_ID is not set: this build offers email sign-up only."
+          fi
+          exit $fail
+
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Version code (1000 + run number)
+        working-directory: apps/mobile
+        run: |
+          CODE=$((1000 + GITHUB_RUN_NUMBER))
+          jq --argjson code "$CODE" '.expo.android.versionCode = $code' app.json > app.tmp.json
+          mv app.tmp.json app.json
+          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$(jq -r .expo.version app.json)" >> "$GITHUB_ENV"
+          echo "versionCode $CODE, versionName $(jq -r .expo.version app.json), API $EXPO_PUBLIC_API_URL"
+
+      - name: Generate the native Android project
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install --clean
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Unpack the upload key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.p12"
+
+      - name: Build the signed bundle
+        working-directory: apps/mobile/android
+        # Gradle's injected signing config replaces the template's debug signing for this build.
+        # (GitHub masks the password in the log; the runner is thrown away after the job.)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          ./gradlew bundleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/upload.p12" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias=upload \
+            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
+
+      - name: Check the signature
+        run: |
+          rm -f "$RUNNER_TEMP/upload.p12"
+          SRC=apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+          OUT="$RUNNER_TEMP/jagoron-${VERSION_NAME}-${VERSION_CODE}.aab"
+          cp "$SRC" "$OUT"
+          echo "Upload key certificate (its SHA-1 goes in Play Console only if asked; Google sign-in uses the app signing key's):"
+          keytool -printcert -jarfile "$OUT" | grep -E "Owner:|SHA1:|SHA256:"
+          keytool -printcert -jarfile "$OUT" | grep -q "CN=Android Debug" && {
+            echo "::error::The bundle is signed with the debug key, not the upload key."
+            exit 1
+          }
+          echo "AAB=$OUT" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: jagoron-aab-${{ env.VERSION_CODE }}
+          path: ${{ env.AAB }}
+          retention-days: 90
+
+      - name: Draft release with the AAB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-release-${VERSION_CODE}" "$AAB" \
+            --draft --target "$GITHUB_SHA" \
+            --title "Play release ${VERSION_NAME} (${VERSION_CODE})" \
+            --notes "Play Store bundle from ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}. API: ${EXPO_PUBLIC_API_URL}. Upload it in Play Console → Test and release."

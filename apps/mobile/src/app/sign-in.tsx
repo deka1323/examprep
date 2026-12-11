@@ -6,6 +6,7 @@ import { TextInput, View } from "react-native";
 import { Button, IconButton, Message, Row, Screen, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, ApiError, auth, replaceSession } from "@/lib/api.ts";
+import { googleAvailable, signInWithGoogle } from "@/lib/google.ts";
 import { fontFamily, useTheme } from "@/lib/theme.tsx";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -25,6 +26,8 @@ export default function SignIn() {
   const [step, setStep] = useState<"details" | "code" | "phone">("details");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Signed in with Google: the mobile number is then optional. */
+  const [viaGoogle, setViaGoogle] = useState(false);
   const address = email.trim().toLowerCase();
   const phone = `+91${digits}`;
   const detailsOk = EMAIL.test(address) && /^[6-9]\d{9}$/.test(digits);
@@ -107,6 +110,23 @@ export default function SignIn() {
     }
   }
 
+  async function google() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      if ((await signInWithGoogle()) === "cancelled") return;
+      setViaGoogle(true);
+      // A returning student may already have their number on the account.
+      const me = await api<{ phoneNumber: string | null }>("/me").catch(() => null);
+      if (me?.phoneNumber) return await finish();
+      setStep("phone");
+    } catch {
+      setProblem(t("googleFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function retryPhone() {
     if (!/^[6-9]\d{9}$/.test(digits)) return setProblem(t("invalidPhone"));
     setBusy(true);
@@ -157,10 +177,29 @@ export default function SignIn() {
         {step === "code"
           ? t("codeHint", { phone: address })
           : step === "phone"
-            ? t("phoneAgainHint")
+            ? viaGoogle
+              ? t("phoneOptionalHint")
+              : t("phoneAgainHint")
             : t("signUpHint")}
       </Text>
 
+      {step === "details" && googleAvailable ? (
+        <>
+          <Button
+            title={t("saveGoogle")}
+            icon="logo-google"
+            onPress={() => void google()}
+            loading={busy}
+          />
+          <Row style={{ gap: space[3] }}>
+            <View style={{ flex: 1, height: 1, backgroundColor: c.border }} />
+            <Text variant="caption" color={c.textMuted}>
+              {t("orDivider")}
+            </Text>
+            <View style={{ flex: 1, height: 1, backgroundColor: c.border }} />
+          </Row>
+        </>
+      ) : null}
       {step === "details" ? (
         <>
           <View style={{ gap: space[1] }}>

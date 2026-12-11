@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import { ActivityIndicator, View } from "react-native";
@@ -39,16 +39,39 @@ const COLORS: FeatureColor[] = [
   "rose",
 ];
 
-/** Notes (PDFs) for the current exam, grouped by subject. Opened ones stay on the phone. */
+/**
+ * Notes (PDFs) for all the student's exams (a note shared by several shows once) or the one
+ * chosen, grouped by subject. Opened ones stay on the phone.
+ */
 export default function NotesScreen() {
   const { c, space } = useTheme();
   const { t, pick } = useT();
   const exams = useCurrentExam();
-  const paperId = exams.current?.id;
-  const notes = useQuery({
-    queryKey: ["notes", paperId],
-    queryFn: () => api<NotesView>(`/papers/${paperId}/notes`),
-    enabled: Boolean(paperId),
+  const paperIds = exams.scope.map((p) => p.id);
+  const paperId = paperIds.join(",");
+  const notes = useQueries({
+    queries: paperIds.map((id) => ({
+      queryKey: ["notes", id],
+      queryFn: () => api<NotesView>(`/papers/${id}/notes`),
+    })),
+    combine: (results) => {
+      const loaded = results.flatMap((r) => (r.data ? [r.data] : []));
+      const seen = new Set<string>();
+      const view: NotesView | undefined = loaded[0]
+        ? {
+            // The Basic subject choice is the student's, the same in every answer.
+            ...loaded[0],
+            notes: loaded.flatMap((v) => v.notes).filter((n) => !seen.has(n.id) && seen.add(n.id)),
+          }
+        : undefined;
+      return {
+        data: view,
+        isPending: results.some((r) => r.isPending),
+        isError: results.some((r) => r.isError),
+        error: results.find((r) => r.error)?.error ?? null,
+        refetch: () => Promise.all(results.map((r) => r.refetch())),
+      };
+    },
   });
   const view = notes.data;
   const [choice, setChoice] = useState<{ note: NoteItem; kind: "first" | "switch" } | null>(null);
@@ -100,7 +123,7 @@ export default function NotesScreen() {
       <Rise index={0} style={{ gap: space[2] }}>
         <ExamSwitcher />
         <Text variant="caption" color={c.textMuted}>
-          {t("notesHint")}
+          {t(exams.all ? "notesHintAll" : "notesHint")}
         </Text>
       </Rise>
       {exams.loading || (paperId && notes.isPending) ? <Loading /> : null}
@@ -125,7 +148,10 @@ export default function NotesScreen() {
         </Text>
       ) : null}
       {view?.notes.length === 0 ? (
-        <Message title={t("notesEmpty")} icon="document-text-outline" />
+        <Message
+          title={t(exams.all ? "notesEmptyAll" : "notesEmpty")}
+          icon="document-text-outline"
+        />
       ) : null}
       {[...groups.entries()].map(([key, group], g) => (
         <Rise key={`${paperId}-${key}`} index={g + 1} style={{ gap: space[2] }}>

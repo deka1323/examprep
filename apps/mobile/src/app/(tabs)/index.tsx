@@ -2,16 +2,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, View } from "react-native";
+import { ActivityIndicator, Image, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/backdrop.tsx";
 import { ExamSwitcher } from "@/components/exam-switcher.tsx";
+import { SignupCard } from "@/components/signup.tsx";
 import { FeatureShortcut } from "@/components/feature-tile.tsx";
 import { AdBanner } from "@/components/ad-banner.tsx";
 import { ProBadge } from "@/components/pro-badge.tsx";
 import { Icon3D } from "@/components/icon3d.tsx";
-import { GoalScene } from "@/components/illustration.tsx";
 import { Rise, useMinute } from "@/components/motion.tsx";
 import {
   Avatar,
@@ -34,6 +34,8 @@ import { useSettings } from "@/lib/settings.ts";
 import { startDailyPractice } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
 import type { Home, Me } from "@/lib/types.ts";
+
+import welcomePng from "../../../assets/brand/welcome-illustration.webp";
 
 const QUOTES: Key[] = [
   "quote1",
@@ -195,12 +197,15 @@ export default function HomeScreen() {
             >
               <Avatar name={name ?? t("guestName")} size={46} />
             </PressableScale>
+            {/* With a name: "Good afternoon" over "Hi, Asha". Without one, just the greeting. */}
             <View style={{ flex: 1, gap: 2 }}>
-              <Text variant="caption" color={c.textMuted}>
-                {t(greetingKey(new Date(now).getHours()))}
-              </Text>
+              {name ? (
+                <Text variant="caption" color={c.textMuted}>
+                  {t(greetingKey(new Date(now).getHours()))}
+                </Text>
+              ) : null}
               <Text variant="heading" weight="bold" numberOfLines={1}>
-                {name ? t("homeHello", { name }) : t("appName")}
+                {name ? t("homeHello", { name }) : t(greetingKey(new Date(now).getHours()))}
               </Text>
             </View>
             <PressableScale
@@ -229,6 +234,11 @@ export default function HomeScreen() {
           <ExamSwitcher />
         </Rise>
 
+        {/* Guests: "Save your progress" (or "Sign up to keep practising" once it's required) */}
+        <Rise index={2}>
+          <SignupCard />
+        </Rise>
+
         {/* Thought for the day, with today's goal */}
         <Rise index={2}>
           <HeroCard style={{ gap: space[3], paddingRight: space[3] }}>
@@ -245,7 +255,13 @@ export default function HomeScreen() {
                   {`“${t(quoteOfDay(now))}”`}
                 </Text>
               </View>
-              <GoalScene size={96} />
+              <Image
+                source={welcomePng}
+                accessible={false}
+                accessibilityIgnoresInvertColors
+                resizeMode="contain"
+                style={{ width: 104, height: 104 }}
+              />
             </Row>
           </HeroCard>
         </Rise>

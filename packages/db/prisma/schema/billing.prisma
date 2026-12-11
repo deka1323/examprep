@@ -60,6 +60,8 @@ enum OfferKind {
   SEASONAL
   CREATOR
   WIN_BACK
+  /// The price when a creator code and an offer are combined (see the discount rules).
+  COMBINED
 }
 
 /// A Google Play offer on a plan. Created in Play (by hand or through the API from the admin
@@ -75,6 +77,9 @@ model PlayOffer {
   /// For the paywall: percentage off or free days, shown next to the struck-through price.
   discountPct   Int?      @map("discount_pct") @db.SmallInt
   freeDays      Int?      @map("free_days") @db.SmallInt
+  /// One-time products: what the student pays with this offer, in paise (as set up in Play).
+  /// The server compares prices with it to pick the best offer and to combine discounts.
+  pricePaise    Int?      @map("price_paise")
   /// Shown to every eligible user without a code (seasonal sales).
   isAutoApplied Boolean   @default(false) @map("is_auto_applied")
   validFrom     DateTime? @map("valid_from") @db.Timestamptz(3)
@@ -83,27 +88,185 @@ model PlayOffer {
 
   coupons   Coupon[]
   purchases Purchase[]
+  creators  Creator[]
 
   @@unique([planId, playOfferId])
   @@map("play_offers")
 }
 
-/// A YouTuber or community promoter. Their code unlocks an offer and every install, signup and
-/// purchase is attributed to them.
+enum CreatorStatus {
+  /// Profile made by staff; the invite link has been (or will be) sent.
+  INVITED
+  /// Onboarding done: their code works and they earn.
+  ACTIVE
+  /// Code stops giving discounts and earning; existing students stay theirs.
+  PAUSED
+  /// Collaboration over.
+  ENDED
+}
+
+/// A YouTuber or community promoter we collaborate with. Their code (and their link, which
+/// carries it) lowers the price and credits every student it brings to them; they are paid a
+/// fixed amount per qualified signup and per Pro purchase.
 model Creator {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  name        String
-  channelUrl  String?  @map("channel_url")
-  contact     String?
-  /// Revenue share in basis points (1000 = 10%), for the payout report.
-  revShareBps Int      @default(0) @map("rev_share_bps") @db.SmallInt
-  isActive    Boolean  @default(true) @map("is_active")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id              String        @id @default(uuid(7)) @db.Uuid
+  /// Shown to students (channel or public name).
+  name            String
+  /// Their referral code, upper-case. Unique across creators and coupons.
+  code            String        @unique
+  status          CreatorStatus @default(INVITED)
+  channelUrl      String?       @map("channel_url")
+  /// Other channels: [{ kind: "youtube" | "instagram" | "telegram" | …, url }].
+  links           Json?
+  /// Listed in the app's "Where did you hear about us?" question.
+  isListed        Boolean       @default(true) @map("is_listed")
+  /// The Play offer (price) their code unlocks. Null: the code only credits, no discount.
+  offerId         String?       @map("offer_id") @db.Uuid
+  offer           PlayOffer?    @relation(fields: [offerId], references: [id])
+  /// What they earn, in paise. Each earning keeps the amount in force when it happened.
+  signupRatePaise Int           @default(0) @map("signup_rate_paise")
+  proRatePaise    Int           @default(0) @map("pro_rate_paise")
+  /// Staff notes (never shown to the creator).
+  notes           String?
 
-  coupons      Coupon[]
+  // ---- Invitation and onboarding -------------------------------------------------------------
+  /// SHA-256 of the one-time invite token in the link sent to the creator.
+  inviteTokenHash String?   @unique @map("invite_token_hash")
+  inviteExpiresAt DateTime? @map("invite_expires_at") @db.Timestamptz(3)
+  /// Their sign-in to the creator portal (email code).
+  userId          String?   @unique @map("user_id") @db.Uuid
+  user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  legalName       String?   @map("legal_name")
+  email           String?
+  phone           String?
+  address         String?
+  /// PAN, encrypted (AES-256-GCM); only the last four characters are kept readable.
+  panEnc          String?   @map("pan_enc")
+  panLast4        String?   @map("pan_last4")
+  termsVersion    String?   @map("terms_version")
+  termsAcceptedAt DateTime? @map("terms_accepted_at") @db.Timestamptz(3)
+  termsAcceptedIp String?   @map("terms_accepted_ip")
+  /// The full name they typed as their signature.
+  termsSignature  String?   @map("terms_signature")
+  onboardedAt     DateTime? @map("onboarded_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  bankAccounts CreatorBankAccount[]
+  earnings     CreatorEarning[]
+  payouts      CreatorPayout[]
   attributions UserAttribution[]
+  touches      AttributionTouch[]
+  clicks       LinkClick[]
 
+  @@index([status])
   @@map("creators")
+}
+
+enum BankAccountStatus {
+  /// Waiting for staff: a change after onboarding is paid to only once approved.
+  PENDING
+  ACTIVE
+  REJECTED
+  /// An older account, replaced by an approved change.
+  REPLACED
+}
+
+/// Where a creator is paid. Account numbers are stored encrypted; the panels show the last four.
+model CreatorBankAccount {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  creatorId        String            @map("creator_id") @db.Uuid
+  creator          Creator           @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  status           BankAccountStatus @default(PENDING)
+  holderName       String            @map("holder_name")
+  accountNumberEnc String?           @map("account_number_enc")
+  accountLast4     String?           @map("account_last4")
+  ifsc             String?
+  bankName         String?           @map("bank_name")
+  upiId            String?           @map("upi_id")
+  requestedAt      DateTime          @default(now()) @map("requested_at") @db.Timestamptz(3)
+  reviewedAt       DateTime?         @map("reviewed_at") @db.Timestamptz(3)
+  reviewedById     String?           @map("reviewed_by_id") @db.Uuid
+  reviewNote       String?           @map("review_note")
+
+  @@index([creatorId, status])
+  @@map("creator_bank_accounts")
+}
+
+enum EarningKind {
+  /// A qualified signup (verified phone, and used the app within the qualifying days).
+  SIGNUP
+  /// A Pro purchase.
+  PRO
+  /// A correction: negative when a settled Pro purchase was refunded.
+  ADJUSTMENT
+}
+
+enum EarningStatus {
+  /// Waiting out the hold (Pro: refund window).
+  PENDING
+  /// Owed: goes into the next payout.
+  PAYABLE
+  /// Paid, in `payout`.
+  SETTLED
+  /// Cancelled before it was paid (refund, fraud, or the student was credited elsewhere).
+  REVERSED
+}
+
+/// One line of what a creator earned. Amounts are fixed when the line is made.
+model CreatorEarning {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  creatorId   String            @map("creator_id") @db.Uuid
+  creator     Creator           @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  /// Makes each line once: "signup:<userId>", "pro:<purchaseId>", "refund:<purchaseId>".
+  key         String            @unique
+  kind        EarningKind
+  /// Null once the student deleted their account (the line itself is kept for the accounts).
+  userId      String?           @map("user_id") @db.Uuid
+  user        User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  purchaseId  String?           @map("purchase_id") @db.Uuid
+  purchase    Purchase?         @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  /// How the student was credited to the creator when this was earned.
+  method      AttributionMethod
+  amountPaise Int               @map("amount_paise")
+  status      EarningStatus     @default(PENDING)
+  eventAt     DateTime          @map("event_at") @db.Timestamptz(3)
+  payableAt   DateTime          @map("payable_at") @db.Timestamptz(3)
+  payoutId    String?           @map("payout_id") @db.Uuid
+  payout      CreatorPayout?    @relation(fields: [payoutId], references: [id])
+  reversedAt  DateTime?         @map("reversed_at") @db.Timestamptz(3)
+  reason      String?
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([creatorId, status])
+  @@index([status, payableAt])
+  @@index([userId])
+  @@map("creator_earnings")
+}
+
+/// A payment made to a creator, covering a set of earnings. Recorded by staff after paying.
+model CreatorPayout {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  creatorId     String   @map("creator_id") @db.Uuid
+  creator       Creator  @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  amountPaise   Int      @map("amount_paise")
+  /// Students covered (signup and Pro lines; adjustments excluded).
+  studentsCount Int      @map("students_count")
+  /// BANK, UPI or OTHER.
+  method        String
+  /// UTR or other payment reference.
+  reference     String
+  paidOn        DateTime @map("paid_on") @db.Timestamptz(3)
+  /// Where it went, masked ("HDFC ••4321" / "name@upi"), as it was when paid.
+  payee         String
+  note          String?
+  recordedById  String   @map("recorded_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  earnings CreatorEarning[]
+
+  @@index([creatorId, paidOn])
+  @@map("creator_payouts")
 }
 
 enum CouponKind {
@@ -122,8 +285,6 @@ model Coupon {
   offer           PlayOffer? @relation(fields: [offerId], references: [id])
   grantTier       PlanTier?  @map("grant_tier")
   grantDays       Int?       @map("grant_days") @db.SmallInt
-  creatorId       String?    @map("creator_id") @db.Uuid
-  creator         Creator?   @relation(fields: [creatorId], references: [id])
   maxRedemptions  Int?       @map("max_redemptions")
   perUserLimit    Int        @default(1) @map("per_user_limit") @db.SmallInt
   redemptionCount Int        @default(0) @map("redemption_count")
@@ -137,7 +298,6 @@ model Coupon {
   redemptions CouponRedemption[]
   purchases   Purchase[]
 
-  @@index([creatorId])
   @@map("coupons")
 }
 
@@ -205,9 +365,10 @@ model Purchase {
   createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  entitlements Entitlement[]
-  redemption   CouponRedemption?
-  events       PurchaseEvent[]
+  entitlements    Entitlement[]
+  redemption      CouponRedemption?
+  events          PurchaseEvent[]
+  creatorEarnings CreatorEarning[]
 
   @@index([userId, state])
   @@index([createdAt])
@@ -270,22 +431,106 @@ model Referral {
   @@map("referrals")
 }
 
-/// Where a user came from (Play install referrer + UTM), for creator and channel reporting.
-model UserAttribution {
-  userId          String   @id @map("user_id") @db.Uuid
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  creatorId       String?  @map("creator_id") @db.Uuid
-  creator         Creator? @relation(fields: [creatorId], references: [id])
-  installReferrer String?  @map("install_referrer")
-  utmSource       String?  @map("utm_source")
-  utmMedium       String?  @map("utm_medium")
-  utmCampaign     String?  @map("utm_campaign")
-  inviteCode      String?  @map("invite_code")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+/// How a student was credited to a creator, strongest evidence first.
+enum AttributionMethod {
+  /// Installed through the creator's link (Play install referrer carried their code).
+  LINK
+  /// Typed the creator's code.
+  CODE
+  /// Staff credited them by hand (support request), logged in the audit log.
+  ADMIN
+  /// Picked the creator in "Where did you hear about us?".
+  SELF_REPORT
+  /// Opened the creator's link shortly before installing, but Play didn't pass it on
+  /// (same network and phone model within the match window). The weakest signal.
+  CLICK_MATCH
+}
 
-  @@index([creatorId])
+/// Where a student first heard about the app (asked once during onboarding).
+enum HeardFrom {
+  YOUTUBE
+  INSTAGRAM
+  FACEBOOK
+  TELEGRAM
+  WHATSAPP
+  FRIEND
+  PLAY_STORE
+  COACHING
+  OTHER
+}
+
+/// Where a student came from: the creator they are credited to (if any) and how, the channel
+/// they said they heard from, and the install's UTM tags. One row per student; every signal
+/// that led here is kept in AttributionTouch.
+model UserAttribution {
+  userId          String             @id @map("user_id") @db.Uuid
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creatorId       String?            @map("creator_id") @db.Uuid
+  creator         Creator?           @relation(fields: [creatorId], references: [id])
+  method          AttributionMethod?
+  /// Set once the credit is confirmed (link, code or staff); it never moves after that.
+  lockedAt        DateTime?          @map("locked_at") @db.Timestamptz(3)
+  creditedAt      DateTime?          @map("credited_at") @db.Timestamptz(3)
+  heardFrom       HeardFrom?         @map("heard_from")
+  heardFromText   String?            @map("heard_from_text")
+  installReferrer String?            @map("install_referrer")
+  utmSource       String?            @map("utm_source")
+  utmMedium       String?            @map("utm_medium")
+  utmCampaign     String?            @map("utm_campaign")
+  inviteCode      String?            @map("invite_code")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([creatorId, method])
+  @@index([heardFrom])
   @@index([utmSource, utmCampaign])
   @@map("user_attributions")
+}
+
+enum TouchKind {
+  /// The Play install referrer arrived (with or without a creator code).
+  INSTALL
+  CODE
+  SELF_REPORT
+  CLICK_MATCH
+  ADMIN
+}
+
+/// Every attribution signal for a student, in order, including ones that did not win.
+model AttributionTouch {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      TouchKind
+  creatorId String?   @map("creator_id") @db.Uuid
+  creator   Creator?  @relation(fields: [creatorId], references: [id])
+  /// Whether this signal became (or upgraded) the student's credit.
+  applied   Boolean   @default(false)
+  detail    Json?
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+  @@index([creatorId])
+  @@map("attribution_touches")
+}
+
+/// A tap on a creator's link (the redirect to Play). Only hashes are stored, and rows are deleted
+/// after a week: they exist to credit installs whose Play referrer went missing.
+model LinkClick {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  creatorId     String    @map("creator_id") @db.Uuid
+  creator       Creator   @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the network (IPv4 /24, IPv6 /48) with a server secret.
+  networkHash   String    @map("network_hash")
+  /// Lower-case phone model from the user agent, when it has one.
+  deviceModel   String?   @map("device_model")
+  matchedUserId String?   @map("matched_user_id") @db.Uuid
+  matchedAt     DateTime? @map("matched_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([networkHash, createdAt])
+  @@index([createdAt])
+  @@map("link_clicks")
 }
 
 /// A rewarded ad the student watched, confirmed by AdMob's server-side verification callback.

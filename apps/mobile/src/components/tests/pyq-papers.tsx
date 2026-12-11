@@ -31,7 +31,16 @@ interface PyqYear {
  * Previous years' papers of one exam: a summary, then a grid of years (newest first, the
  * latest tagged) showing how far each is practised. A tap practises that year's paper.
  */
-export function PyqPapers({ paperId, label }: { paperId: string; label: string }) {
+export function PyqPapers({
+  paperId,
+  label,
+  heading,
+}: {
+  paperId: string;
+  label: string;
+  /** The banner's title in place of "Previous papers" (the exam's name, when listing several). */
+  heading?: string;
+}) {
   const { c, space, radius, shadow } = useTheme();
   const { t } = useT();
   const [starting, setStarting] = useState<number | null>(null);
@@ -78,7 +87,7 @@ export function PyqPapers({ paperId, label }: { paperId: string; label: string }
           <Row style={{ gap: space[3], alignItems: "center" }}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text variant="heading" weight="bold" color="#FFFFFF">
-                {t("testsSegPyq")}
+                {heading ?? t("testsSegPyq")}
               </Text>
               <Text variant="caption" color="#FFFFFF" style={{ opacity: 0.9 }}>
                 {list.length ? t("pyqSummary", { papers: list.length, questions }) : t("pyqHint")}

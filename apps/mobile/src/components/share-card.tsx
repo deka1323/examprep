@@ -2,12 +2,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors } from "@examprep/ui-tokens";
 import * as Sharing from "expo-sharing";
 import { useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from "react";
-import { Platform, Share, useWindowDimensions, View } from "react-native";
+import { Image, Platform, Share, useWindowDimensions, View } from "react-native";
 import { captureRef, releaseCapture } from "react-native-view-shot";
 
 import { Sheet } from "@/components/sheet.tsx";
 import { Button, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
+
+import emblemPng from "../../assets/brand/jagoron-emblem-192.png";
 
 /** What a card shows. Numbers only: the card writes the words in the app language. */
 export type ShareCardData =
@@ -118,7 +120,11 @@ export function ShareCard({ data, width = W }: { data: ShareCardData; width?: nu
             justifyContent: "center",
           }}
         >
-          <Ionicons name="school" size={s(18)} color={C.accent} />
+          <Image
+            source={emblemPng}
+            style={{ width: s(26), height: s(26) }}
+            accessibilityIgnoresInvertColors
+          />
         </View>
         <View style={{ flex: 1 }}>
           <Text weight="bold" color={C.onAccent} style={{ fontSize: s(17), lineHeight: s(22) }}>
@@ -126,7 +132,7 @@ export function ShareCard({ data, width = W }: { data: ShareCardData; width?: nu
           </Text>
           <Text
             color={C.onAccent}
-            numberOfLines={1}
+            numberOfLines={2}
             style={{ fontSize: s(11), lineHeight: s(16), opacity: 0.85 }}
           >
             {t("cardTagline")}
