@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Expo loads config plugins as CommonJS */
 // Release builds shrink code with R8. Some libraries load classes by name, which R8 can't see,
 // so they need "keep" rules. This adds them to android/app/proguard-rules.pro on prebuild.
 const fs = require("node:fs");
