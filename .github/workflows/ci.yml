@@ -71,6 +71,7 @@ jobs:
           BETTER_AUTH_URL: https://api.example.test
           ADMIN_URL: https://admin.example.test
           OTP_DELIVERY: disabled
+          EMAIL_DELIVERY: disabled
           SEED_ADMIN_EMAIL: ci@example.test
           SEED_ADMIN_PASSWORD: ci-only-not-a-real-password
 
