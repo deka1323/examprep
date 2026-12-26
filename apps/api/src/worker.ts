@@ -14,6 +14,7 @@ import { createLogger } from "./logger.ts";
 import { createRedis } from "./redis.ts";
 import { handleEvent, snapshotFinishedPeriods } from "./worker/jobs.ts";
 import { pruneOutbox, relayOutbox } from "./worker/outbox.ts";
+import { checkRedisMemory, MAINTENANCE_RETENTION } from "./worker/redis-memory.ts";
 import { tickTests } from "./worker/tests-tick.ts";
 
 /**
@@ -72,6 +73,13 @@ await maintenance.upsertJobScheduler(
   { name: "creators:earnings" },
 );
 
+// Warns in the logs well before Redis is full (it then refuses writes and every job stops).
+await maintenance.upsertJobScheduler(
+  "redis-memory",
+  { every: 5 * 60_000 },
+  { name: "redis:memory" },
+);
+
 // Safety net for missed Play notifications: renewals, lapses, pending and unacknowledged purchases.
 if (billingEnabled) {
   await maintenance.upsertJobScheduler(
@@ -100,13 +108,15 @@ const maintenanceWorker = new Worker(
         return snapshotFinishedPeriods(deps);
       case "creators:earnings":
         return runCreatorEarnings(deps);
+      case "redis:memory":
+        return checkRedisMemory(redis, logger);
       case "billing:reconcile":
         return reconcilePurchases({ ...deps, play });
       default:
         throw new Error(`unknown job ${job.name}`);
     }
   },
-  { connection, concurrency: 1 },
+  { connection, concurrency: 1, ...MAINTENANCE_RETENTION },
 );
 const eventsWorker = new Worker(
   "events",
