@@ -1,0 +1,11 @@
+{
+  "name": "@examprep/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch-path=src --watch-path=assets scripts/build.ts --serve",
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc",
+    "test": "node --test src/*.test.ts"
+  }
+}
