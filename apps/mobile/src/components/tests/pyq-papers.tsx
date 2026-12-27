@@ -1,8 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 
 import { featureColors, IconTile } from "@/components/feature-tile.tsx";
 import { Icon3D } from "@/components/icon3d.tsx";
@@ -18,7 +17,6 @@ import {
 } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
-import { startPyq } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 interface PyqYear {
@@ -29,7 +27,7 @@ interface PyqYear {
 
 /**
  * Previous years' papers of one exam: a summary, then a grid of years (newest first, the
- * latest tagged) showing how far each is practised. A tap practises that year's paper.
+ * latest tagged) showing how far each is practised. A tap opens that year's whole paper.
  */
 export function PyqPapers({
   paperId,
@@ -43,25 +41,13 @@ export function PyqPapers({
 }) {
   const { c, space, radius, shadow } = useTheme();
   const { t } = useT();
-  const [starting, setStarting] = useState<number | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const years = useQuery({
     queryKey: ["pyq", paperId],
     queryFn: () => api<PyqYear[]>(`/papers/${paperId}/pyq`),
   });
 
-  async function start(year: number) {
-    if (starting !== null) return;
-    setStarting(year);
-    setProblem(null);
-    try {
-      const ok = await startPyq(paperId, year, `${label} · ${year}`);
-      if (!ok) setProblem(t("practiceNone"));
-    } catch (error) {
-      setProblem(error instanceof Offline ? t("offline") : t("somethingWrong"));
-    } finally {
-      setStarting(null);
-    }
+  function open(year: number) {
+    router.push({ pathname: "/pyq-paper", params: { paperId, year: String(year), label } });
   }
 
   const list = [...(years.data ?? [])].sort((a, b) => b.year - a.year);
@@ -106,11 +92,6 @@ export function PyqPapers({
         </View>
       </Rise>
 
-      {problem ? (
-        <Text variant="caption" color={c.caution} style={{ textAlign: "center" }}>
-          {problem}
-        </Text>
-      ) : null}
       {years.isPending ? <Loading /> : null}
       {years.isError ? (
         <Message
@@ -138,8 +119,7 @@ export function PyqPapers({
             return (
               <Rise key={y.year} index={r * 2 + i + 1} style={{ flex: 1 }}>
                 <PressableScale
-                  onPress={() => void start(y.year)}
-                  disabled={starting !== null}
+                  onPress={() => open(y.year)}
                   haptics="light"
                   scale={0.96}
                   accessibilityRole="button"
@@ -194,15 +174,11 @@ export function PyqPapers({
                               : t("pyqNew")}
                       </Text>
                     </View>
-                    {starting === y.year ? (
-                      <ActivityIndicator color={featureColors.sky[0]} />
-                    ) : (
-                      <Ionicons
-                        name={complete ? "checkmark-circle" : "play-circle"}
-                        size={26}
-                        color={complete ? c.correct : featureColors.sky[0]}
-                      />
-                    )}
+                    <Ionicons
+                      name={complete ? "checkmark-circle" : "document-text"}
+                      size={26}
+                      color={complete ? c.correct : featureColors.sky[0]}
+                    />
                   </Row>
                   <Text
                     weight="bold"

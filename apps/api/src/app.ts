@@ -33,6 +33,8 @@ export interface AppDeps {
   /** Public creator links (/c/<code> → Play Store). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   links?: Hono<any>;
+  /** Over-the-air updates of the app (absent in unit tests). */
+  ota?: Hono;
   /** Server-to-server billing callbacks (Play notifications), mounted at /billing. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sub-apps carry their own env types
   billing?: Hono<any>;
@@ -130,6 +132,7 @@ export function createApp(deps: AppDeps) {
   }
   if (deps.creator) app.route("/creator/v1", deps.creator);
   if (deps.links) app.route("/c", deps.links);
+  if (deps.ota) app.route("/updates", deps.ota);
 
   if (deps.billing) app.route("/billing", deps.billing);
 

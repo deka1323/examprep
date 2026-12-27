@@ -80,6 +80,18 @@ server {
         proxy_pass http://examprep_${INSTANCE}_api;
     }
 
+    # App updates published by GitHub Actions: whole files, so a larger body; never retried.
+    location ^~ /updates/publish/ {
+        limit_req zone=examprep_${INSTANCE}_api burst=60 nodelay;
+        limit_req_status 429;
+        client_max_body_size 32m;
+        client_body_timeout 120s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+        proxy_next_upstream off;
+        proxy_pass http://examprep_${INSTANCE}_api;
+    }
+
     location / {
         limit_req zone=examprep_${INSTANCE}_api burst=60 nodelay;
         limit_req_status 429;

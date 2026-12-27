@@ -5,9 +5,10 @@
 # a mistake here can't take the other sites down. Set up the api site of an instance first: the
 # admin site uses its upstream and rate-limit zones.
 #
-#   sudo bash setup-site.sh <email> <live|qa> <api|admin|creator> <domain>
+#   sudo bash setup-site.sh <email> <live|qa> <api|admin|creator|site> <domain>
 #   sudo bash setup-site.sh you@example.com qa api qa-api.example.com
 #   sudo bash setup-site.sh you@example.com qa admin qa-admin.example.com
+#   sudo bash setup-site.sh you@example.com live site example.com     (the main domain and www)
 #
 # <email> "-" registers with Let's Encrypt without an email (it no longer sends expiry mail;
 # renewal is automatic). Without a domain, an sslip.io name such as
@@ -15,12 +16,12 @@
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
-USAGE="usage: setup-site.sh <email> <live|qa> <api|admin|creator> <domain>"
+USAGE="usage: setup-site.sh <email> <live|qa> <api|admin|creator|site> <domain>"
 EMAIL="${1:?$USAGE}"
 INSTANCE="${2:?$USAGE}"
 ROLE="${3:?$USAGE}"
 DOMAIN="${4:?$USAGE}"
-[[ "$ROLE" == "api" || "$ROLE" == "admin" || "$ROLE" == "creator" ]] || { echo "$USAGE"; exit 1; }
+[[ "$ROLE" == "api" || "$ROLE" == "admin" || "$ROLE" == "creator" || "$ROLE" == "site" ]] || { echo "$USAGE"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 case "$INSTANCE" in
   live) APP_DIR_NAME=examprep ;;
@@ -32,8 +33,10 @@ ENV_FILE="/srv/$APP_DIR_NAME/.env"
 env_value() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2-; }
 PORT_A="$(env_value API_A_PORT)"; PORT_B="$(env_value API_B_PORT)"; ADMIN_PORT="$(env_value ADMIN_PORT)"
 REALTIME_PORT="$(env_value REALTIME_PORT)"; CREATOR_PORT="$(env_value CREATOR_PORT)"
+ADMIN_URL="$(env_value ADMIN_URL)"
 [[ -n "$PORT_A" && -n "$PORT_B" && -n "$ADMIN_PORT" && -n "$REALTIME_PORT" ]] || { echo "API_A_PORT / API_B_PORT / ADMIN_PORT / REALTIME_PORT missing in $ENV_FILE"; exit 1; }
 if [[ "$ROLE" == "creator" && -z "$CREATOR_PORT" ]]; then echo "CREATOR_PORT missing in $ENV_FILE"; exit 1; fi
+if [[ "$ROLE" == "site" && "$ADMIN_URL" != https://* ]]; then echo "ADMIN_URL missing in $ENV_FILE"; exit 1; fi
 if [[ "$ROLE" != "api" && ! -f "/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf" ]]; then
   echo "set up the $INSTANCE api site first (the $ROLE site uses its upstream)"; exit 1
 fi
@@ -55,15 +58,17 @@ install -m 644 "$TMP" "$SNIPPET"; rm -f "$TMP"
 echo "==> Certificate (HTTP-01 via the catch-all server's webroot)"
 if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
   if [[ "$EMAIL" == "-" ]]; then CONTACT=(--register-unsafely-without-email); else CONTACT=(--email "$EMAIL" --no-eff-email); fi
-  certbot certonly --webroot -w /var/www/letsencrypt -d "$DOMAIN" \
+  NAMES=(-d "$DOMAIN")
+  if [[ "$ROLE" == "site" ]]; then NAMES+=(-d "www.$DOMAIN"); fi
+  certbot certonly --webroot -w /var/www/letsencrypt "${NAMES[@]}" \
     "${CONTACT[@]}" --agree-tos --non-interactive
 fi
 
 echo "==> Nginx site"
-export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT REALTIME_PORT CREATOR_PORT APP_DIR_NAME
+export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT REALTIME_PORT CREATOR_PORT APP_DIR_NAME ADMIN_URL
 # Literal names on purpose: envsubst replaces only these, leaving Nginx's own $variables alone.
 # shellcheck disable=SC2016
-VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${REALTIME_PORT} ${CREATOR_PORT} ${APP_DIR_NAME}'
+VARS='${DOMAIN} ${INSTANCE} ${PORT_A} ${PORT_B} ${ADMIN_PORT} ${REALTIME_PORT} ${CREATOR_PORT} ${APP_DIR_NAME} ${ADMIN_URL}'
 # http-level pieces (upstream, rate-limit zones) belong to the instance's api site.
 HTTP_CONF=""
 if [[ "$ROLE" == "api" ]]; then

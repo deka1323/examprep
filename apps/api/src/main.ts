@@ -20,6 +20,7 @@ import {
 } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { createLogger } from "./logger.ts";
+import { createOtaRouter } from "./ota/routes.ts";
 import { releaseCache } from "./releases.ts";
 import { createRedis } from "./redis.ts";
 
@@ -99,6 +100,7 @@ export function createRuntime(env: Env, overrides: RuntimeOverrides = {}) {
     student: createStudentRouter({ db, auth, redis, play, logger, key }),
     creator: createCreatorRouter({ db, auth, redis, logger, key, linkBase }),
     links: createLinksRouter({ db, redis, key, packageName: env.PLAY_PACKAGE_NAME }),
+    ota: createOtaRouter({ db, redis, logger, publishToken: env.OTA_PUBLISH_TOKEN }),
     billing: createRtdnRouter({
       db,
       redis,

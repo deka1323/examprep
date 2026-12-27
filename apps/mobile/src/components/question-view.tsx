@@ -12,11 +12,15 @@ import { Chip, IconBadge, Row, Text } from "./ui.tsx";
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
 /** The text to show for a question: the chosen language, falling back to the other one. */
-export function textsFor(question: Question, lang: Lang, bilingual: boolean): QuestionText[] {
+export function textsFor<T = QuestionText>(
+  question: { translations: Partial<Record<Lang, T>> },
+  lang: Lang,
+  bilingual: boolean,
+): T[] {
   const other: Lang = lang === "as" ? "en" : "as";
   const first = question.translations[lang] ?? question.translations[other];
   const second = question.translations[lang] ? question.translations[other] : undefined;
-  return [first, bilingual ? second : undefined].filter((t): t is QuestionText => Boolean(t));
+  return [first, bilingual ? second : undefined].filter((t) => t !== undefined);
 }
 
 /**

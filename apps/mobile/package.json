@@ -9,6 +9,7 @@
     "@expo-google-fonts/noto-sans-bengali": "0.4.4",
     "@expo/metro-runtime": "~58.0.17",
     "@expo/vector-icons": "15.1.1",
+    "@maplibre/maplibre-react-native": "11.5.2",
     "@react-native-google-signin/google-signin": "^17.0.0",
     "@shopify/flash-list": "2.3.2",
     "@tanstack/query-sync-storage-persister": "5.108.3",
@@ -34,6 +35,7 @@
     "expo-status-bar": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-task-manager": "~58.0.14",
+    "expo-updates": "~58.0.25",
     "html2canvas-pro": "^2.6.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -59,8 +61,8 @@
   "scripts": {
     "dev": "expo start",
     "web": "expo start --web --port 8091",
-    "android": "expo start --android",
-    "typecheck": "tsc --noEmit",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "doctor": "expo-doctor"
   },
   "private": true

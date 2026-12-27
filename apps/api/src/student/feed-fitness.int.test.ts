@@ -163,6 +163,68 @@ async function student(papers: string[] = []) {
   return token;
 }
 
+describe("previous years' papers", () => {
+  it("shows the whole paper without answers, free of the daily limit", async () => {
+    const db = runtime.db;
+    const token = await student([ids.pc!]);
+    for (let n = 0; n < 20; n++) {
+      await db.question.create({
+        data: {
+          origin: "PYQ_OFFICIAL",
+          pyqExamPaperId: ids.pc!,
+          pyqYear: 2021,
+          status: n === 19 ? "SUSPENDED" : "PUBLISHED",
+          difficulty: "EASY",
+          correctOption: 2,
+          contentHash: `paper-${n}`,
+          translations: {
+            create: [
+              {
+                language: "EN",
+                stem: `Printed ${n}: $x^2$`,
+                options: ["a", "b", "c", "d"],
+                explanation: "Because $y^3$",
+              },
+            ],
+          },
+        },
+      });
+    }
+    await db.pyqImport.create({
+      data: {
+        examPaperId: ids.pc!,
+        year: 2021,
+        paperUrl: "https://board.example/paper.pdf",
+        status: "DONE",
+      },
+    });
+    try {
+      const path = `/v1/papers/${ids.pc}/pyq/2021`;
+      const paper = await json<{
+        questions: Array<{ translations: { en: { stem: string; math: object } } }>;
+        officialPdfs: string[];
+      }>("GET", `${path}/paper`, undefined, token);
+      expect(paper.questions.map((q) => q.translations.en.stem)).toEqual(
+        Array.from({ length: 19 }, (_, n) => `Printed ${n}: $x^2$`),
+      );
+      expect(Object.keys(paper.questions[0]!.translations.en.math)).toEqual(["I:x^2"]);
+      expect(paper.officialPdfs).toEqual(["https://board.example/paper.pdf"]);
+      expect(JSON.stringify(paper)).not.toMatch(/correctOption|xplanation|Because|y\^3/);
+      const practice = await json<{ questions: Array<{ correctOption: number }> }>(
+        "GET",
+        path,
+        undefined,
+        token,
+      );
+      expect(practice.questions[0]!.correctOption).toBe(2);
+      await json("GET", `/v1/papers/${ids.pc}/pyq/2020/paper`, undefined, token, 404);
+    } finally {
+      await db.question.deleteMany({ where: { pyqExamPaperId: ids.pc! } });
+      await db.pyqImport.deleteMany({ where: { examPaperId: ids.pc! } });
+    }
+  });
+});
+
 describe("feed", () => {
   it("asks for exams first", async () => {
     const token = await student();

@@ -53,7 +53,7 @@ const schema = z
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
     SMTP_USER: optional(z.string().min(3)),
     SMTP_PASS: optional(z.string().min(8)),
-    /** The sender shown to students, e.g. "Examprep <yourname@gmail.com>"; defaults to SMTP_USER. */
+    /** The sender shown to students, e.g. "Jagoron <yourname@gmail.com>"; defaults to SMTP_USER. */
     MAIL_FROM: optional(z.string().min(3)),
     /**
      * Development only: the origins of the app's web preview (`expo start`, `expo start --web`),
@@ -84,6 +84,11 @@ const schema = z
      */
     PLAY_PACKAGE_NAME: optional(z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/)),
     PLAY_SERVICE_ACCOUNT_JSON: optional(z.string().min(1)),
+    /**
+     * Lets GitHub Actions publish over-the-air app updates (openssl rand -hex 32; the same value
+     * is a GitHub secret). Unset: publishing is off; updates already published are still served.
+     */
+    OTA_PUBLISH_TOKEN: optional(z.string().min(32)),
     /** Real-time developer notifications: the Pub/Sub push audience and signing account. */
     PLAY_RTDN_AUDIENCE: optional(z.string().min(1)),
     PLAY_RTDN_SERVICE_ACCOUNT: optional(z.email()),

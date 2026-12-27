@@ -59,6 +59,7 @@
         }
       ],
       "@react-native-google-signin/google-signin",
+      "@maplibre/maplibre-react-native",
       "./plugins/with-keep-rules.js"
     ],
     "experiments": {

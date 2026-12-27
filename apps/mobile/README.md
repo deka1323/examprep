@@ -37,6 +37,7 @@ Expo SDK 58 (React Native 0.88, React 19.3), Expo Router, TanStack Query, Zustan
   - The Play install referrer (a creator's link, a campaign) is sent once after install, for creator credit.
   - Guests are asked to sign in with their phone first. The web preview shows plans without a buy button.
   - Real purchases need a Play developer account, products in Play Console and an Android build installed from a Play testing track; the server side is tested against a stand-in for Play.
+- **Workout route map** (`src/components/route-map.tsx`): the summary draws the GPS route on a MapLibre map with OpenFreeMap tiles (free, no key; the credit on the map is required). The plain route drawing shows until the map loads, and stays when it can't: no connection, web, Expo Go, or an install without the native module. The live workout screen has no map, to save battery.
 - **Compete tab:** leaderboards for today, this week, this month and all time, in Assam or the student's district, block or village, for their exam or all exams, with their own place pinned and last period's top 3. Settings hold the name shown, whether to show it, and the place (district → block → panchayat → village).
 - **Result:** right, wrong and skipped counts, points, streak and goal, revise mistakes, a review of every question reached.
 - **Me:** totals, revision (due today, mistakes, guesses, saved), settings (languages, reading size, theme incl. sepia, daily goal, exam), phone sign-in.

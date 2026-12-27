@@ -5,8 +5,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Circle, Polyline } from "react-native-svg";
 
+import { RouteMap } from "@/components/route-map.tsx";
 import { Button, Card, Chip, Loading, Row, Text } from "@/components/ui.tsx";
 import { useT, type Key } from "@/i18n/index.ts";
 import { api } from "@/lib/api.ts";
@@ -16,47 +16,6 @@ import { lastWorkout } from "@/lib/tracker.ts";
 import type { ActivityDetail, Feel } from "@/lib/types.ts";
 
 const FEELS: Feel[] = ["EASY", "GOOD", "HARD", "TOO_HARD"];
-
-/** The route, drawn from the track itself (no map tiles: works offline, costs nothing). */
-function Route({
-  points,
-  width,
-  height,
-}: {
-  points: Array<{ lat: number; lng: number }>;
-  width: number;
-  height: number;
-}) {
-  const { c } = useTheme();
-  if (points.length < 2) return null;
-  const lat0 = points[0]!.lat;
-  const xs = points.map((p) => p.lng * Math.cos((lat0 * Math.PI) / 180));
-  const ys = points.map((p) => -p.lat);
-  const minX = Math.min(...xs);
-  const minY = Math.min(...ys);
-  const span = Math.max(Math.max(...xs) - minX, Math.max(...ys) - minY, 1e-6);
-  const pad = 20;
-  const scale = Math.min(width - pad * 2, height - pad * 2) / span;
-  const offX = (width - (Math.max(...xs) - minX) * scale) / 2;
-  const offY = (height - (Math.max(...ys) - minY) * scale) / 2;
-  const pts = xs.map((x, i) => `${(x - minX) * scale + offX},${(ys[i]! - minY) * scale + offY}`);
-  const [sx, sy] = pts[0]!.split(",").map(Number);
-  const [ex, ey] = pts.at(-1)!.split(",").map(Number);
-  return (
-    <Svg width={width} height={height} accessibilityLabel="route">
-      <Polyline
-        points={pts.join(" ")}
-        fill="none"
-        stroke={c.accent}
-        strokeWidth={5}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      <Circle cx={sx} cy={sy} r={7} fill={c.correct} stroke={c.surface} strokeWidth={3} />
-      <Circle cx={ex} cy={ey} r={7} fill={c.accent} stroke={c.surface} strokeWidth={3} />
-    </Svg>
-  );
-}
 
 /** After a workout (or opened from history): route, numbers, splits, bests and milestones. */
 export default function RunSummary() {
@@ -81,6 +40,12 @@ export default function RunSummary() {
     void queryClient.invalidateQueries({ queryKey: ["fitness"] });
   }, [queryClient]);
 
+  const polyline = remote.data?.polyline;
+  const points = useMemo(
+    () => (polyline ? decodePolyline(polyline) : (local?.points ?? [])),
+    [polyline, local],
+  );
+
   if (id && remote.isPending) return <Loading />;
   const a = remote.data;
   const kind = a?.kind ?? local?.kind ?? "RUN";
@@ -88,7 +53,6 @@ export default function RunSummary() {
   const movingSeconds = a?.movingSeconds ?? local?.movingSeconds ?? 0;
   const splits = a?.splits ?? local?.splits ?? [];
   const efforts = a?.bestEfforts ?? local?.bestEfforts ?? {};
-  const points = a?.polyline ? decodePolyline(a.polyline) : (local?.points ?? []);
   const flagged = a?.flagged ?? local?.saved?.flagged ?? false;
   const milestones = local?.result?.milestones ?? [];
   const startedAt = new Date(a?.startedAt ?? local?.startedAt ?? Date.now());
@@ -109,7 +73,7 @@ export default function RunSummary() {
           onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
           style={{ height: points.length > 1 ? 230 : 0, backgroundColor: c.surfaceMuted }}
         >
-          <Route points={points} width={width} height={230} />
+          <RouteMap points={points} width={width} height={230} />
         </View>
         <View style={{ padding: space[4], gap: space[4] }}>
           <View style={{ gap: 2 }}>

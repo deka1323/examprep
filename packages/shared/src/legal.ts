@@ -18,7 +18,7 @@ export const OPERATOR = {
   /** The support and grievance email. */
   email: "[support@your-domain]",
   /** The app's name as shown on Google Play. */
-  app: "Examprep",
+  app: "Jagoron",
 } as const;
 
 export const LEGAL_UPDATED = "2026-12-09";

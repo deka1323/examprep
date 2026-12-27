@@ -16,6 +16,8 @@ import { storage } from "./storage.ts";
  *    happens inside the app), or by opening the Play Store page where that isn't available.
  *    "Later" asks again after a few days;
  *  - after an update, the new release's notes show once as "What's new".
+ * Changes that are only JavaScript and images also arrive over the air, between releases, from our
+ * own server (apps/api/src/ota).
  */
 
 export interface ReleaseNotes {
@@ -76,6 +78,48 @@ function inAppUpdates(): InAppUpdates | null {
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-imports -- loaded lazily below
+type OtaUpdates = typeof import("expo-updates");
+
+/** Over-the-air updates, in the builds that have them (app.config.ts). */
+function otaUpdates(): OtaUpdates | null {
+  if (Platform.OS !== "android" || isExpoGo) return null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const updates = require("expo-updates") as OtaUpdates;
+    return updates.isEnabled ? updates : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The over-the-air update running now, shortened for support; null on the installed code. */
+export function runningUpdate(): string | null {
+  const updates = otaUpdates();
+  return updates && !updates.isEmbeddedLaunch ? (updates.updateId?.slice(0, 8) ?? null) : null;
+}
+
+const OTA_EVERY_MS = 30 * 60 * 1000;
+/** The app itself looks for an update when it starts. */
+let lastOta = Date.now();
+
+/**
+ * Phones keep the app in memory for days, so also look when it comes back to the foreground. The
+ * update only downloads here; it starts the next time the app opens, never under the student.
+ */
+async function downloadOta(): Promise<void> {
+  if (Date.now() - lastOta < OTA_EVERY_MS) return;
+  lastOta = Date.now();
+  const updates = otaUpdates();
+  if (!updates) return;
+  try {
+    const found = await updates.checkForUpdateAsync();
+    if (found.isAvailable || found.isRollBackToEmbedded) await updates.fetchUpdateAsync();
+  } catch {
+    // Offline, or the server is busy: next time.
+  }
+}
+
 let lastCheck = 0;
 
 /**
@@ -85,6 +129,8 @@ let lastCheck = 0;
 export async function checkForUpdates({ force = false } = {}): Promise<void> {
   if (!force && Date.now() - lastCheck < CHECK_EVERY_MS) return;
   lastCheck = Date.now();
+
+  void downloadOta();
 
   const seenRaw = storage.getString(SEEN_KEY);
   if (seenRaw === undefined) {

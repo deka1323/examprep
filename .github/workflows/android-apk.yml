@@ -35,6 +35,7 @@ jobs:
       EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.QA_API_URL }}
       # "Continue with Google": the OAuth web client id (not secret). Unset = email sign-up only.
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      OTA_CHANNEL: preview
       NODE_ENV: production
       CI: "1"
     steps:
@@ -60,6 +61,15 @@ jobs:
           jq --argjson code "$GITHUB_RUN_NUMBER" '.expo.android.versionCode = $code' app.json > app.tmp.json
           mv app.tmp.json app.json
           echo "versionCode $GITHUB_RUN_NUMBER, API $EXPO_PUBLIC_API_URL"
+
+      - name: Over-the-air updates (fingerprint of the native code)
+        run: |
+          if [[ ! -f "apps/mobile/certs/ota-$OTA_CHANNEL.pem" ]]; then
+            echo "::warning::No apps/mobile/certs/ota-$OTA_CHANNEL.pem: this build can't receive over-the-air updates (see deploy/README.md)."
+          fi
+          RUNTIME=$(apps/mobile/scripts/runtime.sh)
+          echo "OTA_RUNTIME_VERSION=$RUNTIME" >> "$GITHUB_ENV"
+          echo "Runtime version $RUNTIME"
 
       - name: Generate the native Android project
         working-directory: apps/mobile
@@ -99,6 +109,18 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT" | head -3
           echo "APK=$OUT" >> "$GITHUB_ENV"
           ls -lh "$OUT"
+
+      - name: Let updates target this build
+        if: hashFiles(format('apps/mobile/certs/ota-{0}.pem', env.OTA_CHANNEL)) != ''
+        env:
+          TOKEN: ${{ secrets.OTA_PREVIEW_PUBLISH_TOKEN }}
+        run: |
+          VERSION=$(jq -r .expo.version apps/mobile/app.json)
+          jq -n --arg r "$OTA_RUNTIME_VERSION" --arg v "$VERSION" --argjson b "$GITHUB_RUN_NUMBER" \
+            '{runtimeVersion: $r, appVersion: $v, build: $b}' \
+            | curl -fsS --retry 3 --max-time 20 -X POST "$EXPO_PUBLIC_API_URL/updates/publish/runtimes" \
+                -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data @- \
+            || echo "::warning::The server did not record this build, so over-the-air updates will be refused for it. Check OTA_PREVIEW_PUBLISH_TOKEN and run this workflow again."
 
       - uses: actions/upload-artifact@v5
         with:

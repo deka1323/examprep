@@ -11,6 +11,7 @@ import { playFromEnv } from "./billing/play.ts";
 import { runCreatorEarnings } from "./billing/earnings.ts";
 import { reconcilePurchases } from "./billing/sync.ts";
 import { createLogger } from "./logger.ts";
+import { pruneOta } from "./ota/prune.ts";
 import { createRedis } from "./redis.ts";
 import { handleEvent, snapshotFinishedPeriods } from "./worker/jobs.ts";
 import { pruneOutbox, relayOutbox } from "./worker/outbox.ts";
@@ -73,6 +74,12 @@ await maintenance.upsertJobScheduler(
   { name: "creators:earnings" },
 );
 
+await maintenance.upsertJobScheduler(
+  "ota-prune",
+  { pattern: "50 3 * * *", tz: "Asia/Kolkata" },
+  { name: "ota:prune" },
+);
+
 // Warns in the logs well before Redis is full (it then refuses writes and every job stops).
 await maintenance.upsertJobScheduler(
   "redis-memory",
@@ -108,6 +115,8 @@ const maintenanceWorker = new Worker(
         return snapshotFinishedPeriods(deps);
       case "creators:earnings":
         return runCreatorEarnings(deps);
+      case "ota:prune":
+        return pruneOta(db);
       case "redis:memory":
         return checkRedisMemory(redis, logger);
       case "billing:reconcile":

@@ -16,6 +16,7 @@ Port ranges on the server: examprep 3021–3039, Sprengal ERP 3041–3049 (plann
 ```
 Internet ──▶ Cloudflare (proxied) ──443──▶ Nginx (host, shared, Let's Encrypt)
                                              │ api.<domain>    → API replicas 3023 + 3024
+                                             │ <domain>/admin  → redirect to admin.<domain>
                                              │ admin.<domain>  → admin 3022, and its /api/auth/*,
                                              │                   /admin/v1/* → API replicas
                                              ▼
@@ -84,7 +85,7 @@ A release is six images: `api`, `migrate`, `admin`, `creator`, `engine`, `browse
 
 **Prerequisites:**
 
-- **Domain:** decided later. Until then qa runs on sslip.io names, which resolve to the IP written in them and get normal Let's Encrypt certificates: `https://qa-admin.189-72-185-45.sslip.io` and `https://qa-api.189-72-185-45.sslip.io` (set up on 2026-11-29, no DNS records needed). When the domain arrives, run `setup-site.sh` for the new names, change `BETTER_AUTH_URL`, `ADMIN_URL` and `QA_API_URL`, and redeploy.
+- **Domain:** `jagoronapp.in`, bought at Hostinger on 2026-12-27, for the live instance. qa stays on sslip.io names, which resolve to the IP written in them and get normal Let's Encrypt certificates: `https://qa-admin.189-72-185-45.sslip.io` and `https://qa-api.189-72-185-45.sslip.io` (set up on 2026-11-29; installed tester APKs have that address built in).
 
 ### 0. Base server setup (once per server, done on 2026-11-29)
 
@@ -112,9 +113,11 @@ It sets up:
 - **System:** 4 GB swap, time zone Asia/Kolkata (every project's cron times are IST), automatic security updates without automatic reboots, the journal capped at 1 GB.
 - **Shared rules:** `/srv/README.md`, with the rules and port and night-time ranges for each project.
 
-### 1. DNS (Cloudflare)
+### 1. DNS
 
-Create A records for `api`, `admin`, `creators`, `qa-api`, `qa-admin` and `qa-creators` (on the chosen domain) → the VPS IP, **proxied** (orange cloud). Set SSL/TLS mode to **Full (strict)**.
+In Hostinger → Domains → `jagoronapp.in` → DNS, replace the parking records (`@` and `www`) and add the rest, so there are five **A** records → the VPS IP: `@`, `www`, `api`, `admin`, `creators`. No AAAA records.
+
+Cloudflare in front is optional and can come later: move the nameservers there, keep the same records **proxied**, and set SSL/TLS to **Full (strict)**. The Nginx files already restore the real visitor IP from Cloudflare.
 
 ### 2. Deploy key for GitHub Actions
 
@@ -180,6 +183,12 @@ sudo bash deploy/server/setup-site.sh you@example.com live api api.<domain>
 sudo bash deploy/server/setup-site.sh you@example.com live admin admin.<domain>
 ```
 
+The main domain (and `www`) has no website yet. Its site sends `/admin` to the admin panel, shows the legal pages at `/legal/<id>` (the privacy policy link for Play Console is `https://jagoronapp.in/legal/privacy`), and opens the FAQ at `/`:
+
+```bash
+sudo bash deploy/server/setup-site.sh you@example.com live site <domain>
+```
+
 The creator portal (onboarding links, creators' dashboard, and the `/c/<CODE>` links creators share) gets its own site, after `CREATOR_PORT`, `CREATOR_URL`, `LINK_BASE_URL` and `CREATOR_DATA_KEY` are in the instance's `.env`:
 
 ```bash
@@ -212,7 +221,7 @@ The script:
 | Variable         | Value                                               |
 | ---------------- | --------------------------------------------------- |
 | `QA_API_URL`     | `https://qa-api.<domain>`                           |
-| `LIVE_API_URL`   | `https://api.<domain>`                              |
+| `LIVE_API_URL`   | `https://api.jagoronapp.in`                         |
 | `DEPLOY_ENABLED` | `true`: switches on automatic qa deploys from `dev` |
 
 Optional: `VPS_USER` (default `examprep_deploy`), `VPS_SSH_PORT` (default 22).
@@ -232,6 +241,27 @@ Until these are set, the app shows the plans but no buy button, and the API answ
    - Add a **push** subscription to `https://api.<domain>/billing/play/rtdn` with authentication on, signed as a service account of yours, with that URL as the audience.
    - Set `PLAY_RTDN_AUDIENCE` (the URL) and `PLAY_RTDN_SERVICE_ACCOUNT` (that account's email), then enter the topic in Play Console → _Monetization setup_ and send a test notification.
 4. Redeploy. The worker starts its daily 04:10 IST reconcile once the Play settings are present.
+
+### 9. App updates without a new APK
+
+Changes to screens, text and pictures reach installed apps from our own API (`/updates`), free and without a third party. Set up once per instance (`preview` = tester APKs on qa, `production` = Play installs on live):
+
+1. **Signing key**, on your own computer. It commits nothing: it writes the certificate to `apps/mobile/certs/`, and sends the private key to GitHub as `OTA_PREVIEW_PRIVATE_KEY` (or `OTA_PRODUCTION_PRIVATE_KEY`). Commit the certificate, and back up `~/.jagoron-ota` offline. The key never goes on the server.
+
+   ```bash
+   apps/mobile/scripts/ota-keys.sh preview
+   ```
+
+2. **Publish token**: run `openssl rand -hex 32`, and put the same value in the instance's `.env` as `OTA_PUBLISH_TOKEN` and in GitHub as the secret `OTA_PREVIEW_PUBLISH_TOKEN` (or `OTA_PRODUCTION_PUBLISH_TOKEN`).
+3. **Nginx**: run `setup-site.sh` again for the instance's **api** site (step 5), so whole files may be uploaded to `/updates/publish/`.
+4. **Deploy** the API, then **build a new APK** (Android APK workflow; for Play, the release workflow). Apps built before this can't receive updates.
+5. For testers, set the GitHub variable `OTA_PREVIEW_ENABLED` to `true`: every push to `dev` then updates their apps after qa is deployed.
+
+**Sending an update to students:** deploy the API to production first, run the _App update_ workflow from `main` (channel: production), then in the admin panel open _App updates_ and send it to 10%, 50% and everyone. Phones download it when the app opens and use it the next time it opens.
+
+**Taking it back:** _Roll back_ returns every phone to the update before it. _Back to the installed app_ is the last resort. A phone where an update crashes at start goes back by itself.
+
+**When a new APK or Play release is needed:** a new or updated native module, a permission, the icon or splash screen, or a new Expo version. The workflow notices and refuses to publish.
 
 ## Everyday operations
 

@@ -67,8 +67,8 @@ const CALM = {
 const easeOut = Easing.out(Easing.cubic);
 
 /**
- * The opening screen on every cold start: the emblem rises out of a dawn glow, "Jagoron" turns
- * into "জাগৰণ", and both taglines follow. It stays (glow breathing) until the app is ready,
+ * The opening screen on every cold start: the emblem rises out of a dawn glow, "Assam Jagoron"
+ * turns into "অসম জাগৰণ", and both taglines follow. It stays (glow breathing) until the app is ready,
  * then fades into the first screen. A tap skips it once the app is ready.
  */
 export function Intro({ ready, onDone }: { ready: boolean; onDone: () => void }) {
@@ -212,7 +212,7 @@ export function Intro({ ready, onDone }: { ready: boolean; onDone: () => void })
         onPress={() => ready && leave()}
         accessible
         accessibilityRole="image"
-        accessibilityLabel="Jagoron, জাগৰণ. প্ৰতিদিনৰ প্ৰস্তুতি, সপোনৰ চাকৰি. Every day closer to your dream government job."
+        accessibilityLabel="Assam Jagoron, অসম জাগৰণ. প্ৰতিদিনৰ প্ৰস্তুতি, সপোনৰ চাকৰি. Every day closer to your dream government job."
       >
         <Animated.View style={[styles.fill, zoomStyle]}>
           <View style={styles.center}>
@@ -253,6 +253,20 @@ export function Intro({ ready, onDone }: { ready: boolean; onDone: () => void })
               </Animated.View>
             </View>
 
+            <View style={styles.placeBox}>
+              <Animated.Text
+                allowFontScaling={false}
+                style={[styles.placeEn, { color: p.red }, enStyle]}
+              >
+                Assam
+              </Animated.Text>
+              <Animated.Text
+                allowFontScaling={false}
+                style={[styles.placeAs, { color: p.red }, asStyle]}
+              >
+                অসম
+              </Animated.Text>
+            </View>
             <View style={styles.nameBox}>
               <Animated.Text
                 allowFontScaling={false}
@@ -340,8 +354,28 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24 },
   behind: { position: "absolute" },
+  placeBox: {
+    marginTop: 20,
+    height: 36,
+    alignSelf: "stretch",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  placeEn: {
+    position: "absolute",
+    fontFamily: "Inter_700Bold",
+    fontSize: 22,
+    lineHeight: 30,
+    includeFontPadding: false,
+  },
+  placeAs: {
+    position: "absolute",
+    fontFamily: "NotoSansBengali_700Bold",
+    fontSize: 24,
+    lineHeight: 36,
+    includeFontPadding: false,
+  },
   nameBox: {
-    marginTop: 28,
     height: 64,
     alignSelf: "stretch",
     alignItems: "center",

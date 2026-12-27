@@ -6,9 +6,10 @@ import { freeChoices, proRequired, useFreeChoice } from "../billing/limits.ts";
 import type { Redis } from "../redis.ts";
 import type { StudentApp, StudentDeps } from "./context.ts";
 import { allowance } from "./practice.ts";
-import { loadQuestions } from "./questions.ts";
+import { loadPaperQuestions, loadQuestions } from "./questions.ts";
 
 const uuid = z.uuid();
+const yearParam = z.coerce.number().int().min(1990).max(2100);
 
 /**
  * The study library of a paper: notes (published PDFs, grouped by subject in the app) and
@@ -171,22 +172,53 @@ export function registerLibrary(app: StudentApp, { db, redis }: StudentDeps & { 
     );
   });
 
-  /** One year's paper as a practice set, in the paper's order. */
-  app.get("/papers/:id/pyq/:year", async (c) => {
-    const id = uuid.safeParse(c.req.param("id"));
-    const year = z.coerce.number().int().min(1990).max(2100).safeParse(c.req.param("year"));
-    if (!id.success || !year.success) return c.json({ error: "NOT_FOUND" }, 404);
-    const userId = c.get("student").id;
-    const rows = await db.question.findMany({
+  /** The published questions of one year's paper, in the paper's order. */
+  const paperQuestions = (examPaperId: string, pyqYear: number) =>
+    db.question.findMany({
       where: {
-        pyqExamPaperId: id.data,
-        pyqYear: year.data,
+        pyqExamPaperId: examPaperId,
+        pyqYear,
         origin: "PYQ_OFFICIAL",
         status: "PUBLISHED",
       },
       orderBy: { number: "asc" },
       select: { id: true },
     });
+
+  /**
+   * One year's whole paper to read, without answers. Reading is free: it does not use the
+   * day's questions.
+   */
+  app.get("/papers/:id/pyq/:year/paper", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    const year = yearParam.safeParse(c.req.param("year"));
+    if (!id.success || !year.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const [rows, imports] = await Promise.all([
+      paperQuestions(id.data, year.data),
+      db.pyqImport.findMany({
+        where: { examPaperId: id.data, year: year.data, status: "DONE" },
+        orderBy: { createdAt: "asc" },
+        select: { paperUrl: true },
+      }),
+    ]);
+    if (rows.length === 0) return c.json({ error: "NOT_FOUND" }, 404);
+    return c.json({
+      year: year.data,
+      questions: await loadPaperQuestions(
+        db,
+        rows.map((r) => r.id),
+      ),
+      officialPdfs: imports.map((i) => i.paperUrl),
+    });
+  });
+
+  /** One year's paper as a practice set, in the paper's order. */
+  app.get("/papers/:id/pyq/:year", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    const year = yearParam.safeParse(c.req.param("year"));
+    if (!id.success || !year.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const userId = c.get("student").id;
+    const rows = await paperQuestions(id.data, year.data);
     if (rows.length === 0) return c.json({ error: "NOT_FOUND" }, 404);
     const allowed = await allowance(db, redis, userId, id.data, rows.length);
     if (allowed.blocked) return c.json(allowed.blocked, 402);

@@ -37,16 +37,16 @@ export function smtpEmailSender(env: Env, logger: Logger): EmailSender {
     secure: env.SMTP_PORT === 465,
     auth: { user: env.SMTP_USER!, pass: env.SMTP_PASS! },
   });
-  const from = env.MAIL_FROM ?? `Examprep <${env.SMTP_USER}>`;
+  const from = env.MAIL_FROM ?? `Jagoron <${env.SMTP_USER}>`;
   return {
     async sendCode(email, code) {
       try {
         await transport.sendMail({
           from,
           to: email,
-          subject: `${code} is your Examprep code`,
+          subject: `${code} is your Jagoron code`,
           text:
-            `Your Examprep sign-in code is ${code}.\n\n` +
+            `Your Jagoron sign-in code is ${code}.\n\n` +
             `It works for 10 minutes. If you didn't ask for it, ignore this email: ` +
             `nobody can sign in without the code.\n`,
           html: codeHtml(code),
@@ -64,7 +64,7 @@ export function smtpEmailSender(env: Env, logger: Logger): EmailSender {
 function codeHtml(code: string) {
   return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#faf9f6;font-family:system-ui,-apple-system,sans-serif;color:#1b1d24">
 <div style="max-width:420px;margin:0 auto;background:#fff;border:1px solid #e6e4df;border-radius:16px;padding:28px">
-<p style="margin:0 0 6px;font-size:15px;color:#5f6472">Examprep</p>
+<p style="margin:0 0 6px;font-size:15px;color:#5f6472">Jagoron</p>
 <p style="margin:0 0 18px;font-size:17px">Your sign-in code:</p>
 <p style="margin:0 0 18px;font-size:34px;font-weight:700;letter-spacing:8px;color:#3b45d1">${code}</p>
 <p style="margin:0;font-size:14px;color:#5f6472">It works for 10 minutes. If you didn't ask for it, ignore this email: nobody can sign in without the code.</p>

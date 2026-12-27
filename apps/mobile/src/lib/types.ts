@@ -35,6 +35,19 @@ export interface Question {
   note: string | null;
 }
 
+/** A question of a previous year's paper as printed: no key, no explanation. */
+export interface PyqPaperQuestion {
+  id: string;
+  translations: Partial<Record<Lang, Pick<QuestionText, "stem" | "options" | "math">>>;
+}
+
+export interface PyqPaper {
+  year: number;
+  questions: PyqPaperQuestion[];
+  /** The board's own PDFs of this year's paper. */
+  officialPdfs: string[];
+}
+
 export interface Profile {
   displayName: string;
   appLanguage: "AS" | "EN";

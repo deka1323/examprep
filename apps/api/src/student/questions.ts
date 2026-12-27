@@ -88,6 +88,37 @@ export async function loadQuestions(
   });
 }
 
+/** A question as printed in its paper: no key, no explanation. */
+export interface PaperQuestion {
+  id: string;
+  translations: Partial<
+    Record<"as" | "en", { stem: string; options: string[]; math: RenderedMathMap | null }>
+  >;
+}
+
+/** Loads questions to read, in the given order, without anything that gives the answer away. */
+export async function loadPaperQuestions(db: Database, ids: string[]): Promise<PaperQuestion[]> {
+  const translations = await db.questionTranslation.findMany({
+    where: { questionId: { in: ids } },
+  });
+  await fillMissingMath(db, translations);
+  const byId = new Map<string, PaperQuestion>(ids.map((id) => [id, { id, translations: {} }]));
+  for (const t of translations) {
+    const options = t.options as string[];
+    const printed = [t.stem, ...options].join("\n");
+    // The stored drawings cover the explanation too: keep only those of the printed text.
+    const math = Object.entries((t.renderedMath as RenderedMathMap | null) ?? {}).filter(([key]) =>
+      printed.includes(key.slice(2)),
+    );
+    byId.get(t.questionId)!.translations[t.language === "AS" ? "as" : "en"] = {
+      stem: t.stem,
+      options,
+      math: math.length ? Object.fromEntries(math) : null,
+    };
+  }
+  return [...byId.values()];
+}
+
 /**
  * Questions approved before maths rendering existed (or edited outside the admin API) get their
  * SVGs the first time they are served, and keep them.

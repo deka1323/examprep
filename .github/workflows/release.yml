@@ -106,3 +106,15 @@ jobs:
     permissions:
       contents: read
       packages: read
+
+  # Testers' APKs get the same change over the air, once the qa API it needs is running. Red here
+  # with "No installed app can take this update" means the change needs a new APK (Android APK).
+  update-testers:
+    name: Update testers' apps
+    if: github.ref == 'refs/heads/dev' && vars.OTA_PREVIEW_ENABLED == 'true'
+    needs: deploy-qa
+    uses: ./.github/workflows/app-update.yml
+    with:
+      channel: preview
+      message: ${{ github.event.head_commit.message }}
+    secrets: inherit

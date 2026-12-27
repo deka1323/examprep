@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   BadgePercent,
+  CloudDownload,
   Compass,
   BookMarked,
   BookOpenCheck,
@@ -99,6 +100,12 @@ const nav = [
     label: "App releases",
     Icon: Rocket,
     keywords: "version update build play store whats new minimum",
+  },
+  {
+    href: "/ota",
+    label: "App updates",
+    Icon: CloudDownload,
+    keywords: "ota over the air rollout rollback javascript",
   },
   { href: "/flags", label: "Feature flags", Icon: Flag, keywords: "rollout toggle switch" },
   {

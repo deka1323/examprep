@@ -1,0 +1,88 @@
+# Sends the app's JavaScript and images to installed apps, without a new APK or Play release.
+#
+#   preview     → tester APKs (qa API). Automatic after each qa deploy (Release workflow), to all.
+#   production  → students' Play installs (live API). Run by hand from main, after deploying the
+#                 API; it starts at 0% and is rolled out from the admin panel (App updates).
+#
+# The signing key is only here, never on the server: secrets OTA_<CHANNEL>_PRIVATE_KEY and
+# OTA_<CHANNEL>_PUBLISH_TOKEN (see "App updates without a new APK" in deploy/README.md). A change
+# outside JavaScript (a native module, permission, icon, Expo version) can't go this way: the
+# server refuses it, and it needs a new build.
+name: App update
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Who gets it
+        type: choice
+        options: [production, preview]
+        default: production
+      message:
+        description: What changed (shown in the admin panel)
+        required: true
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      message:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-update-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to ${{ inputs.channel }}
+    # Production runs only from main, like the Deploy workflow.
+    if: inputs.channel == 'preview' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # The same as in the build workflows: they decide the runtime version and the app's settings.
+      OTA_CHANNEL: ${{ inputs.channel }}
+      EXPO_PUBLIC_API_URL: ${{ inputs.channel == 'production' && vars.LIVE_API_URL || vars.QA_API_URL }}
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+      NODE_ENV: production
+      CI: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Fingerprint of the native code
+        run: |
+          RUNTIME=$(apps/mobile/scripts/runtime.sh)
+          echo "OTA_RUNTIME_VERSION=$RUNTIME" >> "$GITHUB_ENV"
+
+      - name: Bundle the JavaScript and images
+        working-directory: apps/mobile
+        run: pnpm exec expo export --platform android --output-dir dist-ota
+
+      - name: Sign and publish
+        working-directory: apps/mobile
+        env:
+          OTA_PRIVATE_KEY: ${{ inputs.channel == 'production' && secrets.OTA_PRODUCTION_PRIVATE_KEY || secrets.OTA_PREVIEW_PRIVATE_KEY }}
+          OTA_PUBLISH_TOKEN: ${{ inputs.channel == 'production' && secrets.OTA_PRODUCTION_PUBLISH_TOKEN || secrets.OTA_PREVIEW_PUBLISH_TOKEN }}
+          OTA_MESSAGE: ${{ inputs.message }}
+          OTA_ROLLOUT: ${{ inputs.channel == 'production' && '0' || '100' }}
+        # Named so that it stops when publishing fails, not only when tee does (pipefail).
+        shell: bash
+        run: |
+          node scripts/ota-publish.mts | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$OTA_CHANNEL" == production ]]; then
+            echo "Next: admin panel → App updates → start the rollout at 10%." >> "$GITHUB_STEP_SUMMARY"
+          fi

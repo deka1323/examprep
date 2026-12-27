@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ESNext"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext"
+  },
+  "include": ["app.config.ts", "scripts/**/*.mts"],
+  "exclude": []
+}

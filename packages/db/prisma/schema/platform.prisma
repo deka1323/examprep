@@ -81,3 +81,74 @@ model OutboxEvent {
   @@index([publishedAt, id])
   @@map("outbox_events")
 }
+
+/// A native build that over-the-air updates can target: the fingerprint of everything outside
+/// JavaScript. Recorded by the build workflows; publishing for an unknown one is refused, because
+/// no installed app could take the update.
+model OtaRuntime {
+  runtimeVersion String   @id @map("runtime_version")
+  appVersion     String   @map("app_version")
+  /// The newest build (versionCode) with this fingerprint.
+  build          Int
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updates OtaUpdate[]
+
+  @@map("ota_runtimes")
+}
+
+enum OtaStatus {
+  /// Served to `rollout_pct` of phones.
+  ACTIVE
+  /// Everyone gets the update that was live before it.
+  ROLLED_BACK
+  /// Everyone gets the code inside the installed app.
+  EMBEDDED
+}
+
+/// An over-the-air update: JavaScript and images for installed apps. Everything a phone may be
+/// told about it is signed when it is published (the key never reaches the server), including the
+/// two ways back. Bodies are kept as the exact text that was signed.
+model OtaUpdate {
+  id                String    @id @db.Uuid
+  runtimeVersion    String    @map("runtime_version")
+  message           String
+  gitSha            String?   @map("git_sha")
+  status            OtaStatus @default(ACTIVE)
+  rolloutPct        Int       @default(0) @map("rollout_pct") @db.SmallInt
+  manifest          String
+  signature         String
+  /// The update live before this one, signed again as a newer update (null: there was none).
+  undoId            String?   @unique @map("undo_id") @db.Uuid
+  undoManifest      String?   @map("undo_manifest")
+  undoSignature     String?   @map("undo_signature")
+  /// "Go back to the code inside the app".
+  embeddedDirective String    @map("embedded_directive")
+  embeddedSignature String    @map("embedded_signature")
+  /// Files of the manifest and of the undo manifest (ota_assets).
+  assetHashes       String[]  @map("asset_hashes")
+  /// The manifest's own creation time: phones take the newest.
+  createdAt         DateTime  @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  runtime OtaRuntime @relation(fields: [runtimeVersion], references: [runtimeVersion])
+
+  @@index([runtimeVersion, createdAt(sort: Desc)])
+  @@map("ota_updates")
+}
+
+/// The files of updates, shared between them (in Postgres, so every API replica serves them).
+model OtaAsset {
+  /// SHA-256 of the file, base64url: what phones check the download against.
+  hash        String   @id
+  contentType String   @map("content_type")
+  /// Size of the file itself, before compression.
+  sizeBytes   Int      @map("size_bytes")
+  /// `bytes` are gzip-compressed.
+  gzipped     Boolean
+  bytes       Bytes
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("ota_assets")
+}

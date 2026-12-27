@@ -10,6 +10,7 @@ import type { PlayApi } from "../billing/play.ts";
 import type { Logger } from "../logger.ts";
 import { registerBilling } from "./billing.ts";
 import { registerAdsAdmin } from "./ads.ts";
+import { registerOtaAdmin } from "./ota.ts";
 import { registerReleasesAdmin } from "./releases.ts";
 import type { ReleaseCache } from "../releases.ts";
 import { registerPayments } from "./payments.ts";
@@ -625,6 +626,7 @@ export function createAdminRouter({
   registerPayments(app, { db, redis, play, logger });
   registerAdsAdmin(app, { db, redis });
   registerReleasesAdmin(app, { db, redis, releases });
+  registerOtaAdmin(app, { db, redis });
   registerCoupons(app, { db });
   registerCreators(app, { db, redis, key, creatorUrl, linkBase });
   registerPyq(app, { db });

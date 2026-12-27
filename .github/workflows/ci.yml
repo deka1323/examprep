@@ -83,7 +83,7 @@ jobs:
       - run: pnpm build
 
       - name: Shellcheck deploy scripts
-        run: shellcheck -x -P SCRIPTDIR deploy/scripts/*.sh deploy/server/*.sh
+        run: shellcheck -x -P SCRIPTDIR deploy/scripts/*.sh deploy/server/*.sh apps/mobile/scripts/*.sh
 
       - name: Production compose file is valid
         run: |
