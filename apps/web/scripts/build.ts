@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 
-import { ADMIN_URL, API_URL, SITE_URL } from "../src/config.ts";
+import { API_URL, SITE_URL } from "../src/config.ts";
 import { renderPage } from "../src/page.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -38,30 +38,13 @@ const css = (await readFile(join(root, "src/style.css"), "utf8"))
   .replace(/\s*\n\s*/g, " ")
   .trim();
 
-const html = renderPage({ url, css });
-const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
-const styleHash = `'sha256-${createHash("sha256").update(style).digest("base64")}'`;
+// The page carries its own security policy: only this exact CSS, and no scripts at all.
+const page = renderPage({ url, css });
+const style = /<style>([\s\S]*?)<\/style>/.exec(page)?.[1] ?? "";
+const styleHash = createHash("sha256").update(style).digest("base64");
+const html = page.replace("{{STYLE_HASH}}", styleHash);
 await writeFile(join(dist, "index.html"), html);
 
-// Cloudflare reads _redirects and _headers, and shows 404.html for unknown addresses.
-await writeFile(
-  join(dist, "_redirects"),
-  `/legal ${API_URL}/legal/faq 302
-/legal/* ${API_URL}/legal/:splat 302
-/admin ${ADMIN_URL}/ 302
-/admin/* ${ADMIN_URL}/:splat 302
-`,
-);
-await writeFile(
-  join(dist, "_headers"),
-  `/*
-  Content-Security-Policy: default-src 'none'; img-src 'self' data:; font-src 'self'; style-src ${styleHash}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: strict-origin-when-cross-origin
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
-`,
-);
 await writeFile(
   join(dist, "404.html"),
   `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>404 – Jagoron</title><h1>This page was not found</h1><p><a href="/">Go to Jagoron</a></p></html>\n`,
@@ -88,7 +71,6 @@ if (process.argv.includes("--serve")) {
     ".xml": "application/xml",
     ".txt": "text/plain; charset=utf-8",
   };
-  const csp = `default-src 'none'; img-src 'self' data:; font-src 'self'; style-src ${styleHash}`;
   createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
     if (path.startsWith("/legal/")) {
@@ -98,7 +80,7 @@ if (process.argv.includes("--serve")) {
     readFile(join(dist, path.endsWith("/") ? `${path}index.html` : path)).then(
       (data) => {
         const type = types[extname(path)] ?? types[".html"];
-        response.writeHead(200, { "content-type": type, "content-security-policy": csp }).end(data);
+        response.writeHead(200, { "content-type": type }).end(data);
       },
       () => response.writeHead(404).end("Not found"),
     );

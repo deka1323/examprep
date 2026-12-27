@@ -115,7 +115,7 @@ It sets up:
 
 ### 1. DNS
 
-In Hostinger → Domains → `jagoronapp.in` → DNS, replace the parking records (`@` and `www`) and add the rest, so there are five **A** records (if the landing page is on Cloudflare, follow [apps/web/README.md](../apps/web/README.md) for `@` and `www` instead) → the VPS IP: `@`, `www`, `api`, `admin`, `creators`. No AAAA records.
+In Hostinger → Domains → `jagoronapp.in` → DNS, replace the parking records (`@` and `www`) and add the rest, so there are five **A** records → the VPS IP: `@`, `www`, `api`, `admin`, `creators`. No AAAA records.
 
 Cloudflare in front is optional and can come later: move the nameservers there, keep the same records **proxied**, and set SSL/TLS to **Full (strict)**. The Nginx files already restore the real visitor IP from Cloudflare.
 
@@ -183,7 +183,7 @@ sudo bash deploy/server/setup-site.sh you@example.com live api api.<domain>
 sudo bash deploy/server/setup-site.sh you@example.com live admin admin.<domain>
 ```
 
-The landing page (`apps/web`) is made for Cloudflare, which then serves the main domain and forwards `/legal` and `/admin` itself: see [apps/web/README.md](../apps/web/README.md), and skip this command. Until then, the server can answer for the main domain. Its site sends `/admin` to the admin panel, shows the legal pages at `/legal/<id>` (the privacy policy link for Play Console is `https://jagoronapp.in/legal/privacy`), and opens the FAQ at `/`:
+The main domain shows the landing page ([apps/web](../apps/web/README.md)), sends `/admin` to the admin panel and shows the legal pages at `/legal/<id>` (the privacy policy link for Play Console is `https://jagoronapp.in/legal/privacy`). The **Website** workflow uploads the page; before the first upload, `/` opens the FAQ. Run this again after changing `site.conf.template`:
 
 ```bash
 sudo bash deploy/server/setup-site.sh you@example.com live site <domain>

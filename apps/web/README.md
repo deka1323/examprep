@@ -12,25 +12,10 @@ pnpm --filter @examprep/web dev
 
 This previews the site on http://localhost:3002. `build` writes it to `dist/`.
 
-## Hosting on Cloudflare (free)
+## Hosting
 
-Cloudflare serves only `jagoronapp.in` and `www`. The API, admin panel and creator portal stay on the VPS. `wrangler.jsonc` in the repository root tells Cloudflare to publish `apps/web/dist`.
+The page is served by Nginx on the VPS, from `/var/www/examprep_live/current`. The API, admin panel and creator portal are separate sites and are not touched.
 
-In this order, only the main domain changes; the VPS addresses stay up.
-
-1. **Project.** Workers & Pages → `examprep` (connected to this repository, production branch `main`) → Settings → Build:
-   - Build command: `node apps/web/scripts/build.ts`
-   - Deploy command: `npx wrangler deploy`
-   - Root directory: `/`
-   - Build variable: `SKIP_DEPENDENCY_INSTALL` = `1`
-   - Build watch paths, include: `apps/web/*`, `wrangler.jsonc` (so other changes don't rebuild the page)
-
-   Check the `*.workers.dev` address it gives you.
-
-2. **Move the DNS.** In Cloudflare, add the domain `jagoronapp.in` (Free plan). Before going on, check that every record was copied: `@`, `www`, `api`, `admin`, `creators` → the VPS, all set to **DNS only**, plus the MX and TXT records. Then, in Hostinger → Domains → `jagoronapp.in` → Nameservers, enter the two Cloudflare gives you and wait for Cloudflare to show the domain as **Active**.
-3. **Connect the domain.** In Cloudflare's DNS, delete only the `@` A record and the `www` record (a custom domain can't be added over an existing CNAME). Straight after, in the `examprep` project → Domains, add `jagoronapp.in`, then `www.jagoronapp.in`. Leave `api`, `admin` and `creators` alone.
-4. **One address.** Rules → Redirect Rules: send `www.jagoronapp.in` to `https://jagoronapp.in` (the "Redirect from WWW to root" template).
-
-To undo step 3, remove the two custom domains and add `@` and `www` A records with the VPS IP again.
-
-`/legal/*` is forwarded to `api.jagoronapp.in` and `/admin` to `admin.jagoronapp.in` (the build writes `_redirects`). The privacy policy link for Play Console stays `https://jagoronapp.in/legal/privacy`.
+- **Publishing:** merging a change in `apps/web` into `main` runs the **Website** workflow (`.github/workflows/website.yml`), which builds the page, uploads it and checks that the live page is the new one. It can also be run by hand from GitHub → Actions.
+- **Going back:** run the workflow by hand with an older commit's SHA. The server keeps the last three uploads.
+- **Server setup (once):** `setup-site.sh … live site jagoronapp.in`, see [deploy/README.md](../../deploy/README.md), step 5. It also sends `/admin` to the admin panel and `/legal` to the API.

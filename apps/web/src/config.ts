@@ -7,6 +7,5 @@ export const SITE_URL = "https://jagoronapp.in";
  */
 export const PLAY_URL: string = "";
 
-/** Where /legal and /admin live. The main domain only forwards to them. */
+/** Where the local preview sends /legal links. On the live site Nginx passes them to the API. */
 export const API_URL = "https://api.jagoronapp.in";
-export const ADMIN_URL = "https://admin.jagoronapp.in";
