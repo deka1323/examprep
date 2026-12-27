@@ -1,0 +1,12 @@
+{
+  // The landing page (apps/web) on Cloudflare: static files only, no code runs there.
+  // Cloudflare builds it from main: `node apps/web/scripts/build.ts`, then `npx wrangler deploy`.
+  // The name must stay the same as the project's name in the Cloudflare dashboard.
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "examprep",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./apps/web/dist",
+    "not_found_handling": "404-page",
+  },
+}

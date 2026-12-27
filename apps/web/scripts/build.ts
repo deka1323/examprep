@@ -43,8 +43,7 @@ const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
 const styleHash = `'sha256-${createHash("sha256").update(style).digest("base64")}'`;
 await writeFile(join(dist, "index.html"), html);
 
-// Cloudflare Pages reads _redirects and _headers. Without a 404.html it would answer every
-// unknown address with the home page.
+// Cloudflare reads _redirects and _headers, and shows 404.html for unknown addresses.
 await writeFile(
   join(dist, "_redirects"),
   `/legal ${API_URL}/legal/faq 302
