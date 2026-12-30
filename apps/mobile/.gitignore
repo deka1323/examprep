@@ -30,6 +30,8 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+# The update certificates are public and built into the app (the private keys stay outside).
+!certs/ota-*.pem
 
 # local env files
 .env*.local

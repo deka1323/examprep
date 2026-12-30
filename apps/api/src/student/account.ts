@@ -9,6 +9,17 @@ import type { Redis } from "../redis.ts";
 import type { StudentApp } from "./context.ts";
 
 /**
+ * Deletes a student and everything about them: profile, answers, progress, fitness, quizzes,
+ * groups, sessions. Purchase records are kept, as the law requires, but no longer point to
+ * anyone (and give no access). Can't be undone. Used by the app and by staff (emailed requests).
+ */
+export async function deleteStudent(deps: { auth: Auth; redis: Redis }, userId: string) {
+  const context = await deps.auth.$context;
+  await context.internalAdapter.deleteUser(userId);
+  await forgetAccess(deps.redis, userId).catch(() => undefined);
+}
+
+/**
  * The account itself: the mobile number given at sign-up, and deleting the account (Google Play
  * requires that a student can do it inside the app).
  */
@@ -51,18 +62,12 @@ export function registerAccount(
     }
   });
 
-  /**
-   * Deletes the account and everything about the student: profile, answers, progress, fitness,
-   * quizzes, groups, sessions. Purchase records are kept, as the law requires, but no longer
-   * point to anyone (and give no access). Can't be undone.
-   */
+  /** The student deletes their own account. */
   app.delete("/me", async (c) => {
     const student = c.get("student");
     const body = await readBody(c, z.object({ confirm: z.literal("DELETE") }).strict());
     if (!body.ok) return body.response;
-    const context = await auth.$context;
-    await context.internalAdapter.deleteUser(student.id);
-    await forgetAccess(redis, student.id).catch(() => undefined);
+    await deleteStudent({ auth, redis }, student.id);
     // No personal data in the log: only that an account went, for the deletion count.
     logger.info({ userId: student.id }, "account: deleted by the student");
     return c.body(null, 204);

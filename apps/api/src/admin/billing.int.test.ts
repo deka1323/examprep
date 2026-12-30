@@ -131,4 +131,65 @@ describe("admin billing", () => {
     );
     expect(view.entitlements[0]!.revokedAt).not.toBeNull();
   });
+
+  it("finds a student by email and deletes them, keeping the purchase and an anonymous log", async () => {
+    const student = await runtime.db.user.create({
+      data: { name: "D", email: "dipa@example.test", kind: "STUDENT" },
+    });
+    const keep = await runtime.db.user.create({
+      data: { name: "K", email: "keep@example.test", kind: "STUDENT" },
+    });
+    const plan = await runtime.db.plan.findFirstOrThrow();
+    const purchase = await runtime.db.purchase.create({
+      data: { userId: student.id, planId: plan.id, purchaseToken: "tok-delete", state: "ACTIVE" },
+    });
+
+    // The whole address, in any case; part of one finds nobody.
+    const found = await send<Array<{ id: string; email: string }>>(
+      "GET",
+      "/students?q=Dipa%40example.test",
+    );
+    expect(found).toMatchObject([{ id: student.id, email: "dipa@example.test" }]);
+    expect(await send<unknown[]>("GET", "/students?q=%40example.test")).toHaveLength(0);
+
+    await send("DELETE", `/students/${student.id}`, {}, 400);
+    const remove = (id: string) =>
+      jsonRequest(runtime, "DELETE", `/admin/v1/students/${id}`, { confirm: "DELETE" }, cookie);
+    expect((await remove(student.id)).status).toBe(204);
+
+    expect(await runtime.db.user.findUnique({ where: { id: student.id } })).toBeNull();
+    expect(await runtime.db.user.findUnique({ where: { id: keep.id } })).not.toBeNull();
+    expect(
+      await runtime.db.purchase.findUniqueOrThrow({ where: { id: purchase.id } }),
+    ).toMatchObject({ userId: null });
+    const log = await runtime.db.auditLog.findFirstOrThrow({ where: { action: "student.delete" } });
+    expect(log).toMatchObject({ entityId: student.id, before: null, after: null });
+    expect((await remove(student.id)).status).toBe(404);
+  });
+
+  it("won't delete staff or creators, and only the owner can delete", async () => {
+    const owner = await runtime.db.user.findUniqueOrThrow({
+      where: { email: "owner@example.test" },
+    });
+    await send("DELETE", `/students/${owner.id}`, { confirm: "DELETE" }, 404);
+
+    const student = await runtime.db.user.create({
+      data: { name: "C", email: "c@example.test", kind: "STUDENT" },
+    });
+    const creator = await runtime.db.creator.create({
+      data: { name: "Channel", code: "CHANNEL", userId: student.id },
+    });
+    await send("DELETE", `/students/${student.id}`, { confirm: "DELETE" }, 409);
+    await runtime.db.creator.delete({ where: { id: creator.id } });
+
+    await runtime.db.user.update({ where: { id: owner.id }, data: { role: null } });
+    await runtime.redis.flushdb();
+    try {
+      await send("DELETE", `/students/${student.id}`, { confirm: "DELETE" }, 403);
+    } finally {
+      await runtime.db.user.update({ where: { id: owner.id }, data: { role: "admin" } });
+      await runtime.redis.flushdb();
+    }
+    expect(await runtime.db.user.count({ where: { id: student.id } })).toBe(1);
+  });
 });

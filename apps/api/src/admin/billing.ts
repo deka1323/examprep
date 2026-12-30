@@ -8,7 +8,9 @@ import {
   tierConfig,
   tiersWithDefaults,
 } from "../billing/access.ts";
+import type { Auth } from "../auth.ts";
 import type { Redis } from "../redis.ts";
+import { deleteStudent } from "../student/account.ts";
 import {
   DEFAULT_SIGNUP,
   forgetSignupConfig,
@@ -118,7 +120,10 @@ const dates = <T extends { validFrom?: string | null; validUntil?: string | null
 });
 
 /** Plans, offers, tier limits, and each student's purchases and access. */
-export function registerBilling(app: AdminApp, { db, redis }: AdminDeps & { redis: Redis }) {
+export function registerBilling(
+  app: AdminApp,
+  { db, redis, auth }: AdminDeps & { redis: Redis; auth: Auth },
+) {
   // ---- Plans ----------------------------------------------------------------------------------
   app.get("/plans", async (c) =>
     c.json(
@@ -401,29 +406,66 @@ export function registerBilling(app: AdminApp, { db, redis }: AdminDeps & { redi
   });
 
   // ---- A student's plan ------------------------------------------------------------------------
-  /** Find a student by phone number (or user id) to see their purchases and access. */
+  /** Find a student by phone number, full email or user id, to see their purchases and access. */
   app.get("/students", async (c) => {
     const q = (c.req.query("q") ?? "").trim();
     if (q.length < 4) return c.json([]);
     const byId = uuid.safeParse(q).success;
-    const digits = q.replace(/\D/g, "");
+    // An email must match in full (and its digits aren't a phone number).
+    const byEmail = q.includes("@");
+    const digits = byEmail ? "" : q.replace(/\D/g, "");
     const users = await db.user.findMany({
       where: {
         kind: "STUDENT",
         OR: [
           ...(byId ? [{ id: q }] : []),
+          ...(byEmail ? [{ email: q.toLowerCase(), isAnonymous: false }] : []),
           ...(digits.length >= 4 ? [{ phoneNumber: { contains: digits } }] : []),
         ],
       },
       take: 20,
       select: {
         id: true,
+        email: true,
+        isAnonymous: true,
         phoneNumber: true,
         createdAt: true,
         profile: { select: { displayName: true } },
       },
     });
-    return c.json(users);
+    // Guests and phone-only accounts have a made-up placeholder address.
+    const real = (u: (typeof users)[number]) => !u.isAnonymous && !u.email.endsWith(".invalid");
+    return c.json(users.map((u) => ({ ...u, email: real(u) ? u.email : null })));
+  });
+
+  /**
+   * Deletes a student who asked by email (/legal/delete-account promises this within 30 days).
+   * Owner only. The audit log keeps the account's id, never who it was.
+   */
+  app.delete("/students/:id", async (c) => {
+    const staff = c.get("staff");
+    if (staff.role !== "admin")
+      return c.json({ error: "FORBIDDEN", message: "only the owner can delete a student" }, 403);
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const body = await readBody(c, z.object({ confirm: z.literal("DELETE") }).strict());
+    if (!body.ok) return body.response;
+    const user = await db.user.findFirst({
+      where: { id: id.data, kind: "STUDENT" },
+      select: { creatorProfile: { select: { id: true } } },
+    });
+    if (!user) return c.json({ error: "NOT_FOUND" }, 404);
+    // Creators have payouts and tax records on their account.
+    if (user.creatorProfile)
+      return c.json({ error: "LOCKED", message: "this account belongs to a creator" }, 409);
+    await deleteStudent({ auth, redis }, id.data);
+    await audit(db, {
+      actorId: staff.id,
+      action: "student.delete",
+      entity: "users",
+      entityId: id.data,
+    });
+    return c.body(null, 204);
   });
 
   app.get("/students/:id/billing", async (c) => {

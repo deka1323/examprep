@@ -6,11 +6,17 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { LocationNotice } from "@/components/location-notice.tsx";
 import { Button, Chip, IconButton, Row, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { km } from "@/lib/fitness.ts";
 import { useTheme } from "@/lib/theme.tsx";
-import { resumeTracking, useWorkout } from "@/lib/tracker.ts";
+import {
+  answerScreenOffNotice,
+  resumeTracking,
+  screenOffNotice,
+  useWorkout,
+} from "@/lib/tracker.ts";
 import type { ActivityKind } from "@/lib/types.ts";
 
 const KINDS: ActivityKind[] = ["RUN", "WALK", "CYCLE"];
@@ -33,11 +39,14 @@ export default function RunScreen() {
   const [starting, setStarting] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [tooShort, setTooShort] = useState(false);
+  const [notice, setNotice] = useState(false);
+  const [declined, setDeclined] = useState(false);
   const [typed, setTyped] = useState("");
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     void resumeTracking();
+    void screenOffNotice().then((state) => setDeclined(state === "declined"));
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
@@ -50,11 +59,24 @@ export default function RunScreen() {
     return () => void deactivateKeepAwake("workout").catch(() => undefined);
   }, [keepAwake]);
 
-  async function begin(mode: "gps" | "stopwatch") {
+  /** Start with GPS: first the notice about location with the screen off, if it's still needed. */
+  async function beginGps() {
+    if ((await screenOffNotice()) === "ask") setNotice(true);
+    else await begin("gps");
+  }
+
+  async function answerNotice(accepted: boolean) {
+    setNotice(false);
+    answerScreenOffNotice(accepted);
+    setDeclined(!accepted);
+    await begin("gps", accepted);
+  }
+
+  async function begin(mode: "gps" | "stopwatch", askBackground = false) {
     setStarting(true);
     setTooShort(false);
     try {
-      await start(kind, mode);
+      await start(kind, mode, askBackground);
     } finally {
       setStarting(false);
     }
@@ -110,7 +132,7 @@ export default function RunScreen() {
             </View>
           ) : null}
           <Pressable
-            onPress={() => begin("gps")}
+            onPress={() => void beginGps()}
             disabled={starting}
             accessibilityRole="button"
             accessibilityLabel={t("runStart")}
@@ -135,10 +157,23 @@ export default function RunScreen() {
             icon="stopwatch-outline"
             onPress={() => begin("stopwatch")}
           />
+          {declined ? (
+            <Button
+              title={t("runNoticeAgain")}
+              variant="ghost"
+              icon="location-outline"
+              onPress={() => setNotice(true)}
+            />
+          ) : null}
           <Text variant="caption" color={c.textMuted} style={{ textAlign: "center" }}>
             {t("runBatteryTip")}
           </Text>
         </View>
+        <LocationNotice
+          visible={notice}
+          onAnswer={(accepted) => void answerNotice(accepted)}
+          onClose={() => setNotice(false)}
+        />
       </SafeAreaView>
     );
   }

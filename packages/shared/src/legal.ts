@@ -23,7 +23,8 @@ export const OPERATOR = {
 
 export const LEGAL_UPDATED = "2026-12-30";
 
-export type LegalId = "terms" | "privacy" | "refund" | "cancellation" | "faq" | "ads" | "contact";
+export type LegalId =
+  "terms" | "privacy" | "refund" | "cancellation" | "faq" | "ads" | "delete-account" | "contact";
 
 export interface LegalSection {
   heading?: string;
@@ -394,6 +395,53 @@ const contact: LegalDoc = {
   ],
 };
 
+/** Google Play needs this page: how to ask for deletion on the web, without the app installed. */
+const deleteAccount: LegalDoc = {
+  id: "delete-account",
+  title: "Delete your account",
+  summary: "How to delete your account and data, with or without the app.",
+  sections: [
+    {
+      body: [
+        `You can delete your ${o.app} account and the data in it at any time. It is free, and it can't be undone.`,
+      ],
+    },
+    {
+      heading: "In the app",
+      body: [
+        "• Open Me → Settings → Delete account.",
+        "• Type DELETE and confirm.",
+        "Your account and data are deleted at once. If you use the app without signing up, this is the only way, because we can't tell which guest is you.",
+      ],
+    },
+    {
+      heading: "Without the app",
+      body: [
+        `• Email ${o.email} from the email address on your ${o.app} account.`,
+        `• Use the subject "Delete my ${o.app} account".`,
+        "We may write back to check that the request is really yours. We delete the account within 30 days and tell you when it is done.",
+      ],
+    },
+    {
+      heading: "What is deleted",
+      body: [
+        "• Your name, email, mobile number, district and chosen exams.",
+        "• Your answers, results, bookmarks, progress, streaks and leaderboard places.",
+        "• Your runs and other fitness records, including their routes.",
+        "• Your quizzes, challenges and groups.",
+        "• Pro, if you have it. It ends at once, without a refund for unused time.",
+      ],
+    },
+    {
+      heading: "What is kept, and for how long",
+      body: [
+        "• Purchase records, for up to 8 years because the law requires it, without your name, email or number.",
+        "• Copies in our backups, which only we can access, for up to 30 days.",
+      ],
+    },
+  ],
+};
+
 export const LEGAL_DOCS: Record<LegalId, LegalDoc> = {
   terms,
   privacy,
@@ -401,6 +449,7 @@ export const LEGAL_DOCS: Record<LegalId, LegalDoc> = {
   cancellation,
   faq,
   ads,
+  "delete-account": deleteAccount,
   contact,
 };
 
@@ -411,10 +460,17 @@ export const LEGAL_ORDER: LegalId[] = [
   "refund",
   "cancellation",
   "ads",
+  "delete-account",
   "contact",
 ];
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+/** Escaped text with the support email as a link. */
+const rich = (text: string) =>
+  escape(text).replaceAll(
+    OPERATOR.email,
+    `<a href="mailto:${OPERATOR.email}">${OPERATOR.email}</a>`,
+  );
 
 /** A plain, readable web page for a document (for Play Console and links outside the app). */
 export function legalHtml(doc: LegalDoc): string {
@@ -428,10 +484,10 @@ export function legalHtml(doc: LegalDoc): string {
         bullets = [];
       };
       for (const p of s.body) {
-        if (p.startsWith("• ")) bullets.push(`<li>${escape(p.slice(2))}</li>`);
+        if (p.startsWith("• ")) bullets.push(`<li>${rich(p.slice(2))}</li>`);
         else {
           flush();
-          parts.push(`<p>${escape(p)}</p>`);
+          parts.push(`<p>${rich(p)}</p>`);
         }
       }
       flush();

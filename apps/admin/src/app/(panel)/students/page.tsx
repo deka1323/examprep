@@ -13,6 +13,8 @@ import { METHOD_LABEL, type Method } from "@/lib/creators";
 
 interface Found {
   id: string;
+  /** Null for a guest. */
+  email: string | null;
   phoneNumber: string | null;
   createdAt: string;
   profile: { displayName: string } | null;
@@ -55,6 +57,8 @@ export default function StudentsPage() {
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.trim());
   const [openId, setOpenId] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
+  const queryClient = useQueryClient();
   const found = useQuery({
     queryKey: ["students", search],
     queryFn: () => api<Found[]>(`/students?q=${encodeURIComponent(search)}`),
@@ -70,7 +74,8 @@ export default function StudentsPage() {
         meta: { alwaysVisible: true },
         cell: ({ getValue }) => <span className="font-semibold">{getValue()}</span>,
       }),
-      col.accessor((s) => s.phoneNumber ?? "guest", { id: "phone", header: "Phone" }),
+      col.accessor((s) => s.email ?? "guest", { id: "email", header: "Email" }),
+      col.accessor((s) => s.phoneNumber ?? "–", { id: "phone", header: "Phone" }),
       col.accessor("createdAt", {
         header: "Joined",
         sortFn: "datetime",
@@ -84,7 +89,7 @@ export default function StudentsPage() {
     <>
       <PageHeader
         title="Students"
-        description="Find a student by phone number to see their Play purchases and what they can use. Paid access ends through a refund in Play Console; grants made here can be revoked here."
+        description="Find a student by phone number or email to see their Play purchases and what they can use. Paid access ends through a refund in Play Console; grants made here can be revoked here."
       />
       <Card className="mb-5 p-4">
         <label className="relative block max-w-md">
@@ -95,19 +100,27 @@ export default function StudentsPage() {
           />
           <Input
             type="search"
-            placeholder="Phone number (at least 4 digits) or user id"
+            placeholder="Phone number (at least 4 digits), full email or user id"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setDeleted(false);
+            }}
             className="pl-9"
             aria-label="Find a student"
             autoFocus
           />
         </label>
         <p className="mt-2 text-xs text-text-muted">
-          Students are only listed when you search, so phone numbers aren&apos;t on screen by
+          Students are only listed when you search, so personal details aren&apos;t on screen by
           default.
         </p>
       </Card>
+      {deleted ? (
+        <p role="status" className="mb-5 text-sm font-semibold text-correct">
+          The account was deleted. Reply to the student to tell them it&apos;s done.
+        </p>
+      ) : null}
       {search.length >= 4 ? (
         <DataTable
           key={search}
@@ -123,7 +136,7 @@ export default function StudentsPage() {
           onRetry={() => void found.refetch()}
           empty={{
             title: "No student found",
-            description: "Check the number, or try the last few digits.",
+            description: "Check the number, or try the last few digits. An email must be complete.",
           }}
         />
       ) : null}
@@ -131,14 +144,65 @@ export default function StudentsPage() {
         <Modal
           size="xl"
           title={nameOf(selected)}
-          subtitle={`${selected.phoneNumber ?? "guest"} · joined ${new Date(selected.createdAt).toLocaleDateString("en-IN")}`}
+          subtitle={`${[selected.email ?? "guest", selected.phoneNumber].filter(Boolean).join(" · ")} · joined ${new Date(selected.createdAt).toLocaleDateString("en-IN")}`}
           onClose={() => setOpenId(null)}
         >
           <StudentBilling id={selected.id} />
           <StudentSource id={selected.id} />
+          <DeleteStudent
+            student={selected}
+            onDeleted={() => {
+              setDeleted(true);
+              setOpenId(null);
+              void queryClient.invalidateQueries({ queryKey: ["students"] });
+            }}
+          />
         </Modal>
       ) : null}
     </>
+  );
+}
+
+/** For students who ask by email; those with the app can do it themselves in Settings. */
+function DeleteStudent({ student, onDeleted }: { student: Found; onDeleted: () => void }) {
+  const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: () =>
+      api(`/students/${student.id}`, { method: "DELETE", body: { confirm: "DELETE" } }),
+    onSuccess: onDeleted,
+  });
+  return (
+    <Section
+      title="Delete account"
+      description={`Only when the request came from ${student.email ?? "the student"}. It removes their profile, answers, progress, fitness and groups, and ends Pro without a refund. Purchase records stay, without their name. It can't be undone.`}
+      className="mt-6"
+    >
+      <ErrorNote error={remove.error} />
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (typed === "DELETE") remove.mutate();
+        }}
+        className="flex flex-wrap items-end gap-2"
+      >
+        <label className="w-56">
+          <Label>Type DELETE to confirm</Label>
+          <Input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <Button
+          type="submit"
+          variant="danger"
+          disabled={typed !== "DELETE" || remove.isPending || remove.isSuccess}
+        >
+          {remove.isPending ? "Deleting…" : "Delete account"}
+        </Button>
+      </form>
+    </Section>
   );
 }
 

@@ -9,6 +9,13 @@ describe("legal pages", () => {
     expect(text).not.toMatch(/\[[A-Z][^\]]*\]|\[support@|undefined/);
   });
 
+  it("explain account deletion without the app, as Google Play requires", () => {
+    const html = legalHtml(LEGAL_DOCS["delete-account"]);
+    expect(html).toContain("<h1>Delete your account</h1>");
+    expect(html).toContain(OPERATOR.app);
+    expect(html).toContain(`href="mailto:${OPERATOR.email}"`);
+  });
+
   it("name who runs the app and how to reach them", () => {
     for (const id of ["terms", "privacy", "contact"] as const) {
       const html = legalHtml(LEGAL_DOCS[id]);

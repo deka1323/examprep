@@ -101,6 +101,7 @@ describe("legal pages", () => {
     const html = await res.text();
     expect(html).toContain("<h1>Privacy Policy</h1>");
     expect(html).toContain('href="/legal/refund"');
+    expect((await app().request("/legal/delete-account")).status).toBe(200);
     expect((await app().request("/legal")).status).toBe(302);
     expect((await app().request("/legal/constructor")).status).toBe(404);
   });

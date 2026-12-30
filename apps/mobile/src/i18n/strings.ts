@@ -573,6 +573,14 @@ export const en = {
   runScreenOn:
     'Keep this screen open: tracking stops when the phone locks. Allow location "all the time" to track with the screen off.',
   runPermission: "Location is needed to measure your route.",
+  runNoticeTitle: "Measure with the screen off?",
+  runNoticeBody:
+    "Jagoron collects location data to measure the distance, pace and route of your runs, walks and rides, even when the app is closed or not in use.",
+  runNoticeWhen: "Only while a workout is running. It stops when you finish.",
+  runNoticeHow: 'Android asks next. Choose "Allow all the time".',
+  runNoticeYes: "Continue",
+  runNoticeNo: "No, keep the screen on",
+  runNoticeAgain: "Measure with the screen off",
   runOpenSettings: "Open settings",
   runBatteryTip:
     "If tracking stops on your phone, turn off battery saving for Jagoron in your phone's settings.",
@@ -1549,6 +1557,14 @@ export const as: Record<Key, string> = {
   runScreenOn:
     'এই স্ক্ৰীণ খোলা ৰাখক: ফোন লক হ\'লে ট্ৰেকিং বন্ধ হয়। স্ক্ৰীণ বন্ধ থাকোঁতেও ট্ৰেক কৰিবলৈ লোকেশ্বন "সদায়" অনুমতি দিয়ক।',
   runPermission: "আপোনাৰ পথ জুখিবলৈ লোকেশ্বনৰ প্ৰয়োজন।",
+  runNoticeTitle: "স্ক্ৰীণ বন্ধ থাকিলেও জুখিবনে?",
+  runNoticeBody:
+    "আপোনাৰ দৌৰ, খোজ আৰু চাইকেল যাত্ৰাৰ দূৰত্ব, গতি আৰু পথ জুখিবলৈ Jagoronএ লোকেশ্বনৰ তথ্য সংগ্ৰহ কৰে, এপটো বন্ধ থাকিলে বা ব্যৱহাৰ নকৰাৰ সময়তো।",
+  runNoticeWhen: "কেৱল ব্যায়াম চলি থকা সময়ত। শেষ কৰিলে বন্ধ হয়।",
+  runNoticeHow: 'ইয়াৰ পিছত Androidএ সুধিব। "Allow all the time" বাছক।',
+  runNoticeYes: "আগবাঢ়ক",
+  runNoticeNo: "নালাগে, স্ক্ৰীণ খোলা ৰাখিম",
+  runNoticeAgain: "স্ক্ৰীণ বন্ধ থাকিলেও জোখক",
   runOpenSettings: "ছেটিংছ খোলক",
   runBatteryTip: "যদি আপোনাৰ ফোনত ট্ৰেকিং বন্ধ হয়, ফোনৰ ছেটিংছত Jagoronৰ বাবে বেটাৰী ছেভিং বন্ধ কৰক।",
   runDiscard: "বাতিল",

@@ -622,7 +622,7 @@ export function createAdminRouter({
   registerContent(app, { db });
   registerSyllabus(app, { db });
   registerTests(app, { db });
-  registerBilling(app, { db, redis });
+  registerBilling(app, { db, redis, auth });
   registerPayments(app, { db, redis, play, logger });
   registerAdsAdmin(app, { db, redis });
   registerReleasesAdmin(app, { db, redis, releases });
