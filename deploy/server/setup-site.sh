@@ -64,6 +64,12 @@ if [[ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]]; then
     "${CONTACT[@]}" --agree-tos --non-interactive
 fi
 
+if [[ "$ROLE" == "site" ]]; then
+  # Outside /srv/<instance>, which only the deploy user can read; Nginx must read this one.
+  echo "==> Landing page directory (filled by the Website workflow)"
+  install -d -m 755 -o examprep_deploy -g examprep_deploy "/var/www/examprep_$INSTANCE" "/var/www/examprep_$INSTANCE/releases"
+fi
+
 echo "==> Nginx site"
 export DOMAIN INSTANCE PORT_A PORT_B ADMIN_PORT REALTIME_PORT CREATOR_PORT APP_DIR_NAME ADMIN_URL
 # Literal names on purpose: envsubst replaces only these, leaving Nginx's own $variables alone.
@@ -75,9 +81,18 @@ if [[ "$ROLE" == "api" ]]; then
   HTTP_CONF="/etc/nginx/conf.d/examprep-$INSTANCE-api.http.conf"
   envsubst "$VARS" < "$HERE/../nginx/api.http.conf.template" > "$HTTP_CONF"
 fi
-envsubst "$VARS" < "$HERE/../nginx/$ROLE.conf.template" > "/etc/nginx/sites-available/$DOMAIN"
+# On a re-run, a mistake must leave the site as it was, not take it down.
+SITE_CONF="/etc/nginx/sites-available/$DOMAIN"
+PREVIOUS=""
+if [[ "$ROLE" != "api" && -f "$SITE_CONF" ]]; then PREVIOUS="$(mktemp)"; cp "$SITE_CONF" "$PREVIOUS"; fi
+envsubst "$VARS" < "$HERE/../nginx/$ROLE.conf.template" > "$SITE_CONF"
 ln -sf "/etc/nginx/sites-available/$DOMAIN" "/etc/nginx/sites-enabled/$DOMAIN"
 if ! nginx -t; then
+  if [[ -n "$PREVIOUS" ]]; then
+    install -m 644 "$PREVIOUS" "$SITE_CONF"
+    echo "nginx -t failed: put the previous $DOMAIN config back"
+    exit 1
+  fi
   echo "nginx -t failed: removing $DOMAIN again so the other sites keep running"
   rm -f "/etc/nginx/sites-enabled/$DOMAIN"
   if [[ -n "$HTTP_CONF" ]]; then rm -f "$HTTP_CONF"; fi
@@ -87,4 +102,8 @@ systemctl reload nginx
 
 echo "==> Renewal dry run"
 certbot renew --dry-run --no-random-sleep-on-renew --cert-name "$DOMAIN"
-echo "Done. https://$DOMAIN returns 502 until the first deploy starts the API."
+if [[ "$ROLE" == "site" ]]; then
+  echo "Done. https://$DOMAIN shows the FAQ until the Website workflow uploads the landing page."
+else
+  echo "Done. https://$DOMAIN returns 502 until the first deploy starts the API."
+fi

@@ -1,0 +1,93 @@
+# Publishes the landing page (apps/web) to jagoronapp.in: static files, served by Nginx on the VPS.
+# Separate from Deploy on purpose: nothing restarts, and the API and database are not touched.
+#
+# Needs the site set up once on the server (deploy/README.md, step 5) and the same secrets as
+# Deploy: VPS_HOST, VPS_SSH_KEY, VPS_KNOWN_HOSTS.
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/web/**", ".github/workflows/website.yml"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to publish (blank = the latest on main)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+env:
+  SITE_URL: https://jagoronapp.in
+  SITE_DIR: /var/www/examprep_live
+
+jobs:
+  publish:
+    name: Publish the landing page
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the commit
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          SHA="$(git rev-parse --verify "${INPUT_SHA:-$GITHUB_SHA}^{commit}")"
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+          git checkout --quiet "$SHA"
+          echo "RELEASE=${SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The page has no dependencies, so there is nothing to install.
+      - name: Test and build
+        working-directory: apps/web
+        run: |
+          node --test src/*.test.ts
+          node scripts/build.ts
+
+      - name: SSH setup
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ vars.VPS_SSH_PORT || '22' }}
+          VPS_USER: ${{ vars.VPS_USER || 'examprep_deploy' }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CFG
+          Host vps
+            HostName $VPS_HOST
+            Port $VPS_PORT
+            User $VPS_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          CFG
+
+      - name: Upload and switch
+        run: |
+          # shellcheck disable=SC2029  # values are meant to expand locally
+          tar -C apps/web/dist -cz . | ssh vps "SITE_DIR=$SITE_DIR RELEASE=$RELEASE bash -c '$(cat apps/web/scripts/publish.sh)'"
+
+      - name: The live page is the new one
+        run: |
+          for _ in $(seq 1 5); do
+            curl -fsS --max-time 10 "$SITE_URL/" | cmp -s - apps/web/dist/index.html && exit 0
+            sleep 2
+          done
+          echo "::error::$SITE_URL does not show the new page"; exit 1

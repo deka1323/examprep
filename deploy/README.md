@@ -183,7 +183,7 @@ sudo bash deploy/server/setup-site.sh you@example.com live api api.<domain>
 sudo bash deploy/server/setup-site.sh you@example.com live admin admin.<domain>
 ```
 
-The main domain (and `www`) has no website yet. Its site sends `/admin` to the admin panel, shows the legal pages at `/legal/<id>` (the privacy policy link for Play Console is `https://jagoronapp.in/legal/privacy`), and opens the FAQ at `/`:
+The main domain shows the landing page ([apps/web](../apps/web/README.md)), sends `/admin` to the admin panel and shows the legal pages at `/legal/<id>` (the privacy policy link for Play Console is `https://jagoronapp.in/legal/privacy`). The **Website** workflow uploads the page; before the first upload, `/` opens the FAQ. Run this again after changing `site.conf.template`:
 
 ```bash
 sudo bash deploy/server/setup-site.sh you@example.com live site <domain>
