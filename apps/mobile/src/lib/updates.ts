@@ -62,7 +62,7 @@ const SNOOZE_KEY = "updates.snooze";
 const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 10 * 60 * 1000;
 
-const PACKAGE = Constants.expoConfig?.android?.package ?? "com.jagoron.app";
+const PACKAGE = Constants.expoConfig?.android?.package ?? "com.jagoronapp.app";
 
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- loaded lazily below
 type InAppUpdates = typeof import("expo-in-app-updates");

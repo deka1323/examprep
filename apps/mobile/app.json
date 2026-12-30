@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#FAF9F6",
     "android": {
-      "package": "com.jagoron.app",
+      "package": "com.jagoronapp.app",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",

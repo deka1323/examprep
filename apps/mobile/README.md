@@ -85,4 +85,4 @@ On a phone: a development build (`npx eas-cli build --profile development --plat
 
 ## Not yet
 
-- Brand: app name "Jagoron", Play package `com.jagoron.app` (permanent once uploaded), link scheme `jagoron://`. Logo files live in `assets/brand/`.
+- Brand: app name "Jagoron", Play package `com.jagoronapp.app` (permanent once uploaded), link scheme `jagoron://`. Logo files live in `assets/brand/`.

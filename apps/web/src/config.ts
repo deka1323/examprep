@@ -3,7 +3,7 @@ export const SITE_URL = "https://jagoronapp.in";
 
 /**
  * The Play Store page. Empty = every download button says "Coming soon on Google Play".
- * On release day set it to https://play.google.com/store/apps/details?id=com.jagoron.app
+ * On release day set it to https://play.google.com/store/apps/details?id=com.jagoronapp.app
  */
 export const PLAY_URL: string = "";
 
