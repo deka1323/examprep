@@ -37,6 +37,12 @@ export interface AdsView {
 /** Real ads exist only in the Android app build (not the web preview, not Expo Go). */
 export const adsSupported = Platform.OS === "android" && !isExpoGo;
 
+/**
+ * Every ad request asks for non-personalised ads: students may be under 18 and the app can't tell
+ * who is, and the privacy policy promises it.
+ */
+export const AD_REQUEST = { requestNonPersonalizedAdsOnly: true } as const;
+
 type Ads = typeof GoogleAds;
 let adsPromise: Promise<Ads> | null = null;
 
@@ -130,7 +136,7 @@ AppState.addEventListener("change", (state) => {
 /** Loads a full-screen ad and shows it; gives up quietly if it isn't ready in a few seconds. */
 async function showInterstitial(unitId: string, placement: Placement) {
   const module = await loadAds();
-  const ad = module.InterstitialAd.createForAdRequest(unitId);
+  const ad = module.InterstitialAd.createForAdRequest(unitId, AD_REQUEST);
   trackAd(placement, "REQUESTED");
   return new Promise<boolean>((resolve) => {
     let settled = false;
@@ -206,6 +212,7 @@ export async function watchRewarded(
   if (!adsSupported || !unit) return "FAILED";
   const module = await loadAds();
   const ad = module.RewardedAd.createForAdRequest(unit, {
+    ...AD_REQUEST,
     serverSideVerificationOptions: { userId },
   });
   trackAd("REWARDED", "REQUESTED");

@@ -3,25 +3,25 @@
  * page, sign-in) and public web pages served by the API at /legal/<id> (Google Play Console
  * needs a privacy policy URL).
  *
- * BEFORE RELEASE: replace the placeholders in OPERATOR below with your real details, and have
- * the texts read by a lawyer. They are drafted for an individual (sole proprietor) in India
+ * BEFORE RELEASE: have the texts read by a lawyer. They are drafted for an individual (sole proprietor) in India
  * selling a one-time Pro pass through Google Play, not registered for GST.
  */
 
 export const OPERATOR = {
   /** Your full legal name, as on your PAN. */
-  name: "[Your Name]",
-  /** Town or city and state, for the address and the courts. */
-  city: "[City], Assam",
-  /** A postal address for legal notices. */
-  address: "[Your postal address], [City], Assam [PIN]",
+  name: "Chiman Deka",
+  /**
+   * Town or city and state, for the courts too. The full postal address is kept off these pages on
+   * purpose and given on request; Google Play shows it on the store page itself.
+   */
+  city: "Guwahati, Assam",
   /** The support and grievance email. */
-  email: "[support@your-domain]",
+  email: "infoexampreponlione@gmail.com",
   /** The app's name as shown on Google Play. */
   app: "Jagoron",
 } as const;
 
-export const LEGAL_UPDATED = "2026-12-09";
+export const LEGAL_UPDATED = "2026-12-30";
 
 export type LegalId = "terms" | "privacy" | "refund" | "cancellation" | "faq" | "ads" | "contact";
 
@@ -62,7 +62,7 @@ const terms: LegalDoc = {
       body: [
         "You can start without an account. To buy Pro or keep your progress on a new phone you sign in with your email and mobile number (a one-time code is sent to your email).",
         "Keep your phone and account to yourself. One account is for one person; please don't share, sell or transfer it.",
-        "If you are under 18, use the app with the consent of a parent or guardian.",
+        "The app is for exam candidates aged 13 and above. If you are under 18, use it only with the consent of a parent or guardian.",
       ],
     },
     {
@@ -110,7 +110,7 @@ const terms: LegalDoc = {
     {
       heading: "8. Fitness",
       body: [
-        "Running, walking and other fitness features are for practice only and are not medical advice. Check with a doctor before starting hard training, stop if you feel unwell, and stay safe on roads. While you track a run, the app uses your location to measure it.",
+        "Running, walking and other fitness features are for practice only and are not medical advice. Check with a doctor before starting hard training, stop if you feel unwell, and stay safe on roads. While you track a run, walk or ride, the app uses your location to measure it, including when the screen is off or the app is in the background.",
       ],
     },
     {
@@ -130,7 +130,7 @@ const terms: LegalDoc = {
     {
       heading: "11. Contact and grievances",
       body: [
-        `Grievance Officer: ${o.name}, ${o.address}. Email: ${o.email}. We acknowledge complaints within 24 hours and resolve them within 15 days.`,
+        `Grievance Officer: ${o.name}, ${o.city}. Email: ${o.email}. Our full postal address is available on request by email. We acknowledge complaints within 24 hours and resolve them within 15 days.`,
       ],
     },
   ],
@@ -151,10 +151,10 @@ const privacy: LegalDoc = {
       body: [
         "• Account: your email and mobile number (when you sign in), the name you choose, your district, and the exams you prepare for.",
         "• Study: the questions you answer, your answers and time taken, bookmarks, quizzes, mock test results and streaks.",
-        "• Fitness: the activities you record. While you track a run or walk, the app uses your phone's location to measure distance and pace; it is not used at other times or for anything else.",
+        "• Fitness: the activities you record. While you track a run, walk or ride, the app uses your location to measure distance and pace, including when the screen is off or the app is in the background. It stops when you end the activity, and location is not used for anything else.",
         "• Purchases: Google Play tells us your order number, product, price and status. We never receive your card, UPI or bank details.",
         "• Device: app version, device model and Android version, and crash reports, to keep the app working.",
-        "• Ads (Basic only): Google AdMob uses your device's advertising ID to show and measure ads. See the Ads page.",
+        "• Ads (Basic only): Google AdMob uses your device's advertising ID to show ads, limit repeats and measure them, not to personalise them. See the Ads page.",
       ],
     },
     {
@@ -167,7 +167,7 @@ const privacy: LegalDoc = {
       heading: "Who we share it with",
       body: [
         "• Google (Play billing and AdMob ads).",
-        "• Our hosting and SMS providers, only to run the app and send sign-in codes.",
+        "• Our hosting and email providers, only to run the app and send sign-in codes.",
         "• Other students see only your chosen name, district and quiz or leaderboard scores.",
         "• Authorities, when the law requires it.",
         "These providers may process data outside India under their own safeguards.",
@@ -176,7 +176,7 @@ const privacy: LegalDoc = {
     {
       heading: "How long we keep it",
       body: [
-        `We keep your data while your account is active. You can delete your account yourself in the app: Me → Settings → Delete account. Your account and personal data are deleted at once; copies in our encrypted backups are gone within 30 days. Purchase records are kept for up to 8 years because the law requires it, without your name, email or number. If you can't open the app, email ${o.email} from the address on your account and we delete it within 30 days.`,
+        `We keep your data while your account is active. You can delete your account yourself in the app: Me → Settings → Delete account. Your account and personal data are deleted at once; copies in our backups, which only we can access, are gone within 30 days. Purchase records are kept for up to 8 years because the law requires it, without your name, email or number. If you can't open the app, email ${o.email} from the address on your account and we delete it within 30 days.`,
       ],
     },
     {
@@ -188,7 +188,7 @@ const privacy: LegalDoc = {
     {
       heading: "Children",
       body: [
-        "The app is meant for exam candidates, who are mostly adults. If you are under 18, please use it only with a parent's or guardian's consent.",
+        "The app is for exam candidates aged 13 and above. If you are under 18, use it only with the consent of a parent or guardian. We don't show personalised ads.",
       ],
     },
     {
@@ -200,7 +200,7 @@ const privacy: LegalDoc = {
     {
       heading: "Contact",
       body: [
-        `Grievance Officer: ${o.name}, ${o.address}. Email: ${o.email}.`,
+        `Grievance Officer: ${o.name}, ${o.city}. Email: ${o.email}. Our full postal address is available on request by email.`,
         "We may update this policy; the date above will change.",
       ],
     },
@@ -373,7 +373,7 @@ const ads: LegalDoc = {
       heading: "What ads are allowed",
       body: [
         "We block gambling, betting, real-money games, fantasy sports, dating and adult ads, and allow only ads rated for a general audience.",
-        "Google may personalise ads using your device's advertising ID. You can reset it or opt out in your phone's Settings → Google → Ads.",
+        "We ask Google for non-personalised ads only: they are not chosen from your interests or past activity. You can reset or delete your phone's advertising ID in Settings → Google → Ads.",
       ],
     },
   ],
@@ -386,9 +386,9 @@ const contact: LegalDoc = {
   sections: [
     {
       body: [
-        `${o.app} is run by ${o.name}, ${o.address}.`,
+        `${o.app} is run by ${o.name}, ${o.city}. Our full postal address is available on request by email.`,
         `Email: ${o.email}. We reply within 2 working days.`,
-        `Grievance Officer (IT Rules, 2021 and DPDP Act, 2023): ${o.name}, at the same address and email. Complaints are acknowledged within 24 hours and resolved within 15 days.`,
+        `Grievance Officer (IT Rules, 2021 and DPDP Act, 2023): ${o.name}, at the same email. Complaints are acknowledged within 24 hours and resolved within 15 days.`,
       ],
     },
   ],

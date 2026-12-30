@@ -4,7 +4,7 @@ import { OPERATOR, type LegalSection } from "./legal.ts";
  * The agreement a creator accepts when they finish onboarding in the creator portal. Accepting
  * records this version, the time, their IP address and the full name they typed as signature.
  *
- * BEFORE RELEASE: fill in OPERATOR (legal.ts) and have a lawyer read this. Changing the terms
+ * BEFORE RELEASE: have a lawyer read this. Changing the terms
  * means a new CREATOR_TERMS_VERSION; creators who accepted an older version keep it until they
  * accept the new one.
  */

@@ -3,12 +3,13 @@ import { View } from "react-native";
 
 import { Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
-import { loadAds, placementOn, trackAd, useAds, type Placement } from "@/lib/ads.ts";
+import { AD_REQUEST, loadAds, placementOn, trackAd, useAds, type Placement } from "@/lib/ads.ts";
 import { useTheme } from "@/lib/theme.tsx";
 
 type BannerProps = {
   unitId: string;
   size: string;
+  requestOptions: typeof AD_REQUEST;
   onAdLoaded?: () => void;
   onAdFailedToLoad?: () => void;
   onAdOpened?: () => void;
@@ -63,6 +64,7 @@ export function AdBanner({ placement }: { placement: Extract<Placement, `${strin
       <Banner.C
         unitId={ads.units.banner}
         size={Banner.size}
+        requestOptions={AD_REQUEST}
         onAdLoaded={() => {
           setLoaded(true);
           trackAd(placement, "SHOWN");
