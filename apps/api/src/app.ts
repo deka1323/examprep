@@ -45,6 +45,21 @@ export interface AppDeps {
 
 type Variables = { requestId: string };
 
+/**
+ * Android keeps the cookies our replies set and sends them back, but the app signs in with its
+ * bearer token and has no Origin. Better Auth refuses a cookie without an Origin (its protection
+ * against other websites), so the app's cookies are dropped. Browsers are still checked: they
+ * send an Origin, and another website can't add X-App-Build without passing CORS.
+ */
+function withoutAppCookies(request: Request): Request {
+  const { headers } = request;
+  if (!headers.has("cookie") || !headers.has("x-app-build") || headers.has("origin"))
+    return request;
+  const kept = new Headers(headers);
+  kept.delete("cookie");
+  return new Request(request, { headers: kept });
+}
+
 export function createApp(deps: AppDeps) {
   const app = new Hono<{ Variables: Variables }>();
 
@@ -102,7 +117,7 @@ export function createApp(deps: AppDeps) {
       maxAge: 600,
     }),
   );
-  app.on(["GET", "POST"], "/api/auth/*", (c) => deps.authHandler(c.req.raw));
+  app.on(["GET", "POST"], "/api/auth/*", (c) => deps.authHandler(withoutAppCookies(c.req.raw)));
 
   if (deps.admin) {
     app.use(

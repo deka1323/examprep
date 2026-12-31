@@ -155,6 +155,9 @@ export function createAuth({ env, db, redis, otp, email, logger, google }: AuthD
       },
     },
     advanced: {
+      // The default, said out loud: Better Auth switches this check off by itself under test,
+      // which once hid that it refused the Android app.
+      disableOriginCheck: false,
       // Postgres generates UUIDv7 ids (schema default), not Better Auth.
       database: { generateId: false },
       ...(env.COOKIE_DOMAIN

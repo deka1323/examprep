@@ -77,6 +77,34 @@ describe("Continue with Google", () => {
     expect((await me(again.headers.get("set-auth-token")!)).id).toBe(account.id);
   });
 
+  it("works with the cookies Android sends back, and still refuses them from elsewhere", async () => {
+    const start = await request("POST", "/api/auth/sign-in/anonymous", {});
+    const cookie = start.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    expect(cookie).not.toBe("");
+    const send = (path: string, body: unknown, headers: Record<string, string>) =>
+      runtime.app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie, ...headers },
+        body: JSON.stringify(body),
+      });
+    const social = "/api/auth/sign-in/social";
+    const body = { provider: "google", idToken: { token: "google:444:dipa@gmail.com" } };
+
+    const app = { "X-App-Build": "1003" };
+    const bearer = { Authorization: `Bearer ${start.headers.get("set-auth-token")}` };
+    expect((await send(social, body, { ...app, ...bearer })).status).toBe(200);
+    // After deleting the account: cookies are still there, the bearer token is not.
+    expect((await send("/api/auth/sign-in/anonymous", {}, app)).status).toBe(200);
+
+    expect((await send(social, body, {})).status).toBe(403);
+    const evil = { Origin: "https://evil.example" };
+    expect((await send(social, body, evil)).status).toBe(403);
+    expect((await send(social, body, { ...app, ...evil })).status).toBe(403);
+  });
+
   it("reaches the account made earlier with an emailed code", async () => {
     const anon = await guest();
     await request(
