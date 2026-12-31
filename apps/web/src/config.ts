@@ -9,3 +9,6 @@ export const PLAY_URL: string = "";
 
 /** Where the local preview sends /legal links. On the live site Nginx passes them to the API. */
 export const API_URL = "https://api.jagoronapp.in";
+
+/** The AdMob account that sells the app's ads (public: it goes in app-ads.txt). */
+export const ADMOB_PUBLISHER_ID = "pub-9300152758731151";

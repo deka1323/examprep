@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 
-import { API_URL, SITE_URL } from "../src/config.ts";
+import { ADMOB_PUBLISHER_ID, API_URL, SITE_URL } from "../src/config.ts";
 import { renderPage } from "../src/page.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -52,6 +52,12 @@ await writeFile(
 await writeFile(
   join(dist, "robots.txt"),
   `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`,
+);
+// Tells ad buyers that only our AdMob account may sell ads in the app. AdMob looks for it at the
+// root of the developer website named in the Play listing.
+await writeFile(
+  join(dist, "app-ads.txt"),
+  `google.com, ${ADMOB_PUBLISHER_ID}, DIRECT, f08c47fec0942fa0\n`,
 );
 await writeFile(
   join(dist, "sitemap.xml"),
