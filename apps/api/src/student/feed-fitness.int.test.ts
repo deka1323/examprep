@@ -190,12 +190,22 @@ describe("previous years' papers", () => {
         },
       });
     }
+    const document = await db.sourceDocument.create({
+      data: {
+        url: "https://board.example/paper.pdf",
+        kind: "PDF",
+        contentHash: "paper-hash",
+        storageKey: "sources/paper.pdf",
+        file: { create: { bytes: Buffer.from("%PDF-1.7 paper") } },
+      },
+    });
     await db.pyqImport.create({
       data: {
         examPaperId: ids.pc!,
         year: 2021,
         paperUrl: "https://board.example/paper.pdf",
         status: "DONE",
+        sourceDocumentId: document.id,
       },
     });
     try {
@@ -203,12 +213,27 @@ describe("previous years' papers", () => {
       const paper = await json<{
         questions: Array<{ translations: { en: { stem: string; math: object } } }>;
         officialPdfs: string[];
+        officialFiles: Array<{ id: string; sha256: string; sizeBytes: number }>;
       }>("GET", `${path}/paper`, undefined, token);
       expect(paper.questions.map((q) => q.translations.en.stem)).toEqual(
         Array.from({ length: 19 }, (_, n) => `Printed ${n}: $x^2$`),
       );
       expect(Object.keys(paper.questions[0]!.translations.en.math)).toEqual(["I:x^2"]);
       expect(paper.officialPdfs).toEqual(["https://board.example/paper.pdf"]);
+      expect(paper.officialFiles).toEqual([
+        { id: document.id, sha256: "paper-hash", sizeBytes: 14 },
+      ]);
+      const pdf = await runtime.app.request(`/v1/pyq-files/${document.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(pdf.headers.get("content-type")).toBe("application/pdf");
+      expect(await pdf.text()).toBe("%PDF-1.7 paper");
+      // Not a finished import: the file isn't for students.
+      await db.pyqImport.updateMany({
+        where: { sourceDocumentId: document.id },
+        data: { status: "FAILED" },
+      });
+      await json("GET", `/v1/pyq-files/${document.id}`, undefined, token, 404);
       expect(JSON.stringify(paper)).not.toMatch(/correctOption|xplanation|Because|y\^3/);
       const practice = await json<{ questions: Array<{ correctOption: number }> }>(
         "GET",
@@ -221,6 +246,7 @@ describe("previous years' papers", () => {
     } finally {
       await db.question.deleteMany({ where: { pyqExamPaperId: ids.pc! } });
       await db.pyqImport.deleteMany({ where: { examPaperId: ids.pc! } });
+      await db.sourceDocument.delete({ where: { id: document.id } });
     }
   });
 });

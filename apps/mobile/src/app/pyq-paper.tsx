@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { FlatList, Linking, View } from "react-native";
+import { FlatList, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Segmented } from "@/components/motion.tsx";
@@ -11,6 +11,7 @@ import { RichText } from "@/components/rich-text.tsx";
 import { Button, Loading, Message, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { api, Offline } from "@/lib/api.ts";
+import { openPdf } from "@/lib/notes.ts";
 import { useSettings } from "@/lib/settings.ts";
 import { startPyq } from "@/lib/start.ts";
 import { useTheme } from "@/lib/theme.tsx";
@@ -30,6 +31,8 @@ export default function PyqPaperScreen() {
   const settings = useSettings();
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [pdfProblem, setPdfProblem] = useState(false);
   const title = params.label ? `${params.label} · ${params.year}` : params.year;
   const paper = useQuery({
     queryKey: ["pyq", params.paperId, params.year],
@@ -49,8 +52,20 @@ export default function PyqPaperScreen() {
     }
   }
 
+  async function openPaper(file: (typeof pdfs)[number], name: string) {
+    setOpening(file.id);
+    setPdfProblem(false);
+    try {
+      await openPdf({ ...file, path: `/pyq-files/${file.id}` }, name);
+    } catch {
+      setPdfProblem(true);
+    } finally {
+      setOpening(null);
+    }
+  }
+
   const questions = paper.data?.questions ?? [];
-  const pdfs = paper.data?.officialPdfs ?? [];
+  const pdfs = paper.data?.officialFiles ?? [];
   const shown = settings.showBilingual ? "both" : settings.questionLanguage;
 
   return (
@@ -84,15 +99,21 @@ export default function PyqPaperScreen() {
                 }
               />
             ) : null}
-            {pdfs.map((url, i) => (
-              <Button
-                key={url}
-                variant="secondary"
-                icon="document-text-outline"
-                title={pdfs.length > 1 ? `${t("pyqOfficialPdf")} ${i + 1}` : t("pyqOfficialPdf")}
-                onPress={() => void Linking.openURL(url).catch(() => undefined)}
-              />
-            ))}
+            {pdfs.map((file, i) => {
+              const name =
+                pdfs.length > 1 ? `${t("pyqOfficialPdf")} ${i + 1}` : t("pyqOfficialPdf");
+              return (
+                <Button
+                  key={file.id}
+                  variant="secondary"
+                  icon="document-text-outline"
+                  title={name}
+                  loading={opening === file.id}
+                  onPress={() => void openPaper(file, `${title} · ${name}`)}
+                />
+              );
+            })}
+            {pdfProblem ? <Text color={c.caution}>{t("pyqPdfFailed")}</Text> : null}
           </View>
         }
         ListEmptyComponent={

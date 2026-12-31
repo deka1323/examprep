@@ -1,5 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Image, Pressable, View } from "react-native";
@@ -23,10 +22,9 @@ import emblemPng from "../../assets/brand/jagoron-emblem-192.png";
 
 /**
  * "Save my progress": Google in one tap where the build has it, else the email sign-up screen.
- * `done` runs after a sign-in here (the email screen closes itself).
+ * `done` closes the ask before the next screen opens.
  */
 export function useSaveProgress(moment: SignupMoment, done?: () => void) {
-  const queryClient = useQueryClient();
   const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -37,8 +35,8 @@ export function useSaveProgress(moment: SignupMoment, done?: () => void) {
     setProblem(null);
     try {
       if ((await signInWithGoogle()) === "ok") {
-        await queryClient.invalidateQueries();
         done?.();
+        router.push("/signed-in");
       }
     } catch {
       setProblem(t("googleFailed"));

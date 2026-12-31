@@ -8,7 +8,7 @@ import { useT, type Key } from "@/i18n/index.ts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Sheet } from "@/components/sheet.tsx";
-import { deleteAccount } from "@/lib/account.ts";
+import { deleteAccount, logOut } from "@/lib/account.ts";
 
 import { api } from "@/lib/api.ts";
 import { readPack, refreshPack, remaining } from "@/lib/pack.ts";
@@ -44,6 +44,25 @@ export default function SettingsScreen() {
       router.replace("/onboarding");
     } catch {
       setDeleteFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logOutProblem, setLogOutProblem] = useState<Key | null>(null);
+
+  async function confirmLogOut() {
+    setBusy(true);
+    setLogOutProblem(null);
+    try {
+      const result = await logOut(queryClient);
+      if (result !== "DONE")
+        return setLogOutProblem(result === "WORKOUT" ? "logOutWorkout" : "logOutOffline");
+      setLoggingOut(false);
+      router.replace("/onboarding");
+    } catch {
+      setLogOutProblem("somethingWrong");
     } finally {
       setBusy(false);
     }
@@ -256,6 +275,15 @@ export default function SettingsScreen() {
             <>
               {me.data.email ? <Text>{me.data.email}</Text> : null}
               {me.data.phoneNumber ? <Text color={c.textMuted}>{me.data.phoneNumber}</Text> : null}
+              <Button
+                title={t("logOut")}
+                variant="secondary"
+                icon="log-out-outline"
+                onPress={() => {
+                  setLogOutProblem(null);
+                  setLoggingOut(true);
+                }}
+              />
             </>
           ) : (
             <>
@@ -279,6 +307,27 @@ export default function SettingsScreen() {
           />
         </View>,
       )}
+      <Sheet visible={loggingOut} onClose={() => !busy && setLoggingOut(false)}>
+        <Text variant="heading" weight="bold">
+          {t("logOutTitle")}
+        </Text>
+        <Text color={c.textMuted}>
+          {t("logOutText", { account: me.data?.email ?? me.data?.phoneNumber ?? "" })}
+        </Text>
+        {logOutProblem ? <Text color={c.wrong}>{t(logOutProblem)}</Text> : null}
+        <Button
+          title={t("logOut")}
+          icon="log-out-outline"
+          loading={busy}
+          onPress={() => void confirmLogOut()}
+        />
+        <Button
+          title={t("cancel")}
+          variant="ghost"
+          disabled={busy}
+          onPress={() => setLoggingOut(false)}
+        />
+      </Sheet>
       <Sheet visible={deleting} onClose={() => !busy && setDeleting(false)}>
         <Text variant="heading" weight="bold">
           {t("deleteAccountTitle")}

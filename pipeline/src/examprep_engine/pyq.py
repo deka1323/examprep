@@ -182,6 +182,7 @@ def import_pyqs(
         db.set_reference_status(conn, collection.id, "PROCESSING")
         try:
             paper, document_id = _fetch_pdf(fetcher, storage, conn, run_id, item.paper_url)
+            db.save_document_file(conn, document_id, paper.data)
             documents = [paper]
             key_document_id: str | None = None
             if item.answer_key_url:

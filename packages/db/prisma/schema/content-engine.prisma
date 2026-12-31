@@ -59,10 +59,21 @@ model SourceDocument {
   facts                FactEntry[]
   pyqImports           PyqImport[]
   referenceCollections ReferenceCollection[]
+  file                 SourceDocumentFile?
 
   @@unique([url, contentHash])
   @@index([sourceId, fetchedAt])
   @@map("source_documents")
+}
+
+/// The PDF bytes of an official question paper, which students open in the app (in Postgres, like
+/// NoteFile: the boards' own links die).
+model SourceDocumentFile {
+  documentId String         @id @map("document_id") @db.Uuid
+  document   SourceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  bytes      Bytes
+
+  @@map("source_document_files")
 }
 
 enum ProposalStatus {

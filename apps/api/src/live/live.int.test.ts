@@ -1,7 +1,7 @@
 import type { AddressInfo } from "node:net";
 
 import { io as connect, type Socket } from "socket.io-client";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createTestRuntime } from "../../test/runtime.ts";
 import { timing } from "./engine.ts";
@@ -221,7 +221,14 @@ describe("live quiz", () => {
     expect(podium.ranks[1]!.score).toBe(0);
 
     // Saved: the session, ranks, and each player's answers as a LIVE attempt (learning, points).
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Written just after the podium is shown, one player at a time: wait until it's all there.
+    await vi.waitFor(
+      async () =>
+        expect(
+          await runtime.db.attempt.count({ where: { liveSessionId: created.sessionId } }),
+        ).toBe(2),
+      { timeout: 5000, interval: 50 },
+    );
     const session = await runtime.db.liveSession.findUniqueOrThrow({
       where: { id: created.sessionId },
       include: { participants: { orderBy: { finalRank: "asc" } } },

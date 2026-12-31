@@ -232,6 +232,9 @@ def test_a_previous_year_paper_becomes_pyq_drafts(conn, engine_conn, tmp_path):
         "SELECT status, questions_found, drafts_created FROM pyq_imports"
     ).fetchone()
     assert (status, found, created) == ("DONE", 3, 2)
+    # The paper itself is kept for students; the answer key isn't.
+    files = conn.execute("SELECT bytes FROM source_document_files").fetchall()
+    assert [bytes(f[0]) for f in files] == [b"%PDF-1.7 paper"]
 
 
 def test_an_unreachable_paper_fails_the_import_clearly(conn, engine_conn, tmp_path):

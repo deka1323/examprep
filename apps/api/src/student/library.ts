@@ -198,17 +198,41 @@ export function registerLibrary(app: StudentApp, { db, redis }: StudentDeps & { 
       db.pyqImport.findMany({
         where: { examPaperId: id.data, year: year.data, status: "DONE" },
         orderBy: { createdAt: "asc" },
-        select: { paperUrl: true },
+        select: { paperUrl: true, sourceDocumentId: true },
       }),
     ]);
     if (rows.length === 0) return c.json({ error: "NOT_FOUND" }, 404);
+    const documentIds = imports.flatMap((i) => i.sourceDocumentId ?? []);
+    const files = documentIds.length
+      ? await db.$queryRaw<Array<{ id: string; sha256: string; sizeBytes: number }>>`
+          SELECT d.id, d.content_hash AS sha256, length(f.bytes) AS "sizeBytes"
+            FROM source_document_files f JOIN source_documents d ON d.id = f.document_id
+           WHERE d.id = ANY(${documentIds}::uuid[])`
+      : [];
     return c.json({
       year: year.data,
       questions: await loadPaperQuestions(
         db,
         rows.map((r) => r.id),
       ),
+      officialFiles: documentIds.flatMap((docId) => files.find((f) => f.id === docId) ?? []),
+      // Links to the boards' websites, for app builds up to 1004.
       officialPdfs: imports.map((i) => i.paperUrl),
+    });
+  });
+
+  /** The printed question paper itself (only papers whose questions are in the app). */
+  app.get("/pyq-files/:id", async (c) => {
+    const id = uuid.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "NOT_FOUND" }, 404);
+    const file = await db.sourceDocumentFile.findFirst({
+      where: { documentId: id.data, document: { pyqImports: { some: { status: "DONE" } } } },
+    });
+    if (!file) return c.json({ error: "NOT_FOUND" }, 404);
+    return c.body(new Uint8Array(file.bytes), 200, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": "inline",
+      "Cache-Control": "private, max-age=86400",
     });
   });
 

@@ -36,39 +36,48 @@ export function fileSize(bytes: number) {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+/** A PDF from our server, kept on the phone once opened. */
+export interface PdfFile {
+  /** Where the API serves it, e.g. "/notes/<id>/file". */
+  path: string;
+  id: string;
+  sha256: string;
+}
+
+const noteFile = (note: NoteItem): PdfFile => ({ ...note, path: `/notes/${note.id}/file` });
+
 const folder = () => new Directory(Paths.document, "notes");
 /** One file per version: a re-uploaded PDF (new hash) downloads again, the old one is left. */
-const fileFor = (note: NoteItem) =>
-  new File(folder(), `${note.id}-${note.sha256.slice(0, 12)}.pdf`);
+const fileFor = (pdf: PdfFile) => new File(folder(), `${pdf.id}-${pdf.sha256.slice(0, 12)}.pdf`);
 
-/** Whether the note is already on the phone (always false in the web preview). */
-export function isSaved(note: NoteItem) {
+/** Whether the PDF is already on the phone (always false in the web preview). */
+function isSaved(pdf: PdfFile) {
   if (Platform.OS === "web") return false;
   try {
-    return fileFor(note).exists;
+    return fileFor(pdf).exists;
   } catch {
     return false;
   }
 }
 
-async function download(note: NoteItem): Promise<File> {
+async function download(pdf: PdfFile): Promise<File> {
   const token = await ensureSession();
   const dir = folder();
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  const target = fileFor(note);
+  const target = fileFor(pdf);
   if (target.exists) return target;
-  return File.downloadFileAsync(`${API_URL}/v1/notes/${note.id}/file`, target, {
+  return File.downloadFileAsync(`${API_URL}/v1${pdf.path}`, target, {
     headers: { Authorization: `Bearer ${token}`, "X-App-Build": String(APP_BUILD) },
     idempotent: true,
   });
 }
 
 /** Opens the PDF in the phone's reader, downloading it first if needed. */
-export async function openNote(note: NoteItem, title: string) {
+export async function openPdf(pdf: PdfFile, title: string) {
   if (Platform.OS === "web") {
     // The web preview: fetch with the session and show the PDF in a new tab.
     const token = await ensureSession();
-    const response = await fetch(`${API_URL}/v1/notes/${note.id}/file`, {
+    const response = await fetch(`${API_URL}/v1${pdf.path}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!response.ok) throw new Error(`download failed (${response.status})`);
@@ -76,22 +85,24 @@ export async function openNote(note: NoteItem, title: string) {
     globalThis.open?.(url, "_blank");
     return;
   }
-  const file = await download(note);
+  const file = await download(pdf);
   await File.preview(file, { title, mimeType: "application/pdf" });
 }
 
+export const openNote = (note: NoteItem, title: string) => openPdf(noteFile(note), title);
+
 /** Download and open state for one note row. */
 export function useNote(note: NoteItem, title: string) {
-  const [saved, setSaved] = useState(() => isSaved(note));
+  const [saved, setSaved] = useState(() => isSaved(noteFile(note)));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => setSaved(isSaved(note)), [note]);
+  useEffect(() => setSaved(isSaved(noteFile(note))), [note]);
   const open = useCallback(async () => {
     setBusy(true);
     setFailed(false);
     try {
       await openNote(note, title);
-      setSaved(isSaved(note));
+      setSaved(isSaved(noteFile(note)));
     } catch {
       setFailed(true);
     } finally {

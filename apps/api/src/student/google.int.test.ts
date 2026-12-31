@@ -7,11 +7,11 @@ const google = {
   verify: async (token: string) => token.startsWith("google:"),
   user: async (token: string) => {
     const [, id, email] = token.split(":");
-    return id && email ? { id, email, name: "Student" } : null;
+    return id && email ? { id, email, name: "Asha Rani Das" } : null;
   },
 };
 
-const { runtime, emailCodes } = createTestRuntime({
+const { runtime, emailCodes, welcomes } = createTestRuntime({
   env: { GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com" },
   overrides: { google },
 });
@@ -20,6 +20,7 @@ type Me = {
   id: string;
   isAnonymous: boolean;
   email: string | null;
+  suggestedName: string | null;
   stats: { totalAnswered: number };
 };
 
@@ -103,6 +104,36 @@ describe("Continue with Google", () => {
     const evil = { Origin: "https://evil.example" };
     expect((await send(social, body, evil)).status).toBe(403);
     expect((await send(social, body, { ...app, ...evil })).status).toBe(403);
+  });
+
+  it("welcomes a new account once, and suggests only the first name", async () => {
+    const app = { "Content-Type": "application/json", "X-App-Build": "1005" };
+    const signIn = (from: string) =>
+      runtime.app.request("/api/auth/sign-in/social", {
+        method: "POST",
+        headers: { ...app, Authorization: `Bearer ${from}` },
+        body: JSON.stringify({
+          provider: "google",
+          idToken: { token: "google:555:rina@gmail.com" },
+        }),
+      });
+    welcomes.clear();
+    const anon = await guest();
+    expect((await me(anon)).suggestedName).toBeNull();
+    const first = await signIn(anon);
+    expect((await me(first.headers.get("set-auth-token")!)).suggestedName).toBe("Asha");
+    expect([...welcomes]).toEqual([["rina@gmail.com", "Asha"]]);
+
+    welcomes.clear();
+    expect((await signIn(await guest())).status).toBe(200);
+    expect(welcomes.size).toBe(0);
+  });
+
+  it("signs out: the old session no longer works", async () => {
+    const res = await withGoogle("google:666:out@gmail.com", await guest());
+    const token = res.headers.get("set-auth-token")!;
+    expect((await request("POST", "/api/auth/sign-out", {}, token)).status).toBe(200);
+    expect((await request("GET", "/v1/me", undefined, token)).status).toBe(401);
   });
 
   it("reaches the account made earlier with an emailed code", async () => {

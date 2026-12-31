@@ -8,6 +8,8 @@ export function createTestRuntime(
   const sentCodes = new Map<string, string>();
   /** Codes "emailed" during the test, by address. */
   const emailCodes = new Map<string, string>();
+  /** Welcome emails "sent" during the test: address → first name. */
+  const welcomes = new Map<string, string | null>();
   const runtime = createRuntime(
     readEnv({
       NODE_ENV: "test",
@@ -22,10 +24,13 @@ export function createTestRuntime(
     {
       ...extra.overrides,
       otp: { send: async (phone, code) => void sentCodes.set(phone, code) },
-      email: { sendCode: async (address, code) => void emailCodes.set(address, code) },
+      email: {
+        sendCode: async (address, code) => void emailCodes.set(address, code),
+        sendWelcome: async (address, name) => void welcomes.set(address, name),
+      },
     },
   );
-  return { runtime, sentCodes, emailCodes };
+  return { runtime, sentCodes, emailCodes, welcomes };
 }
 
 export function jsonRequest(

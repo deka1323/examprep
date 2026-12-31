@@ -746,6 +746,17 @@ def insert_unlinked_document(
     return str(row["id"])
 
 
+def save_document_file(
+    conn: psycopg.Connection[dict[str, Any]], document_id: str, data: bytes | str
+) -> None:
+    """Keeps an official question paper's PDF where the app can serve it to students."""
+    conn.execute(
+        """INSERT INTO source_document_files (document_id, bytes) VALUES (%s, %s)
+           ON CONFLICT (document_id) DO NOTHING""",
+        (document_id, data),
+    )
+
+
 # ---- Reference library ------------------------------------------------------------------------
 
 

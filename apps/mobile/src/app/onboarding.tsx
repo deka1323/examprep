@@ -179,6 +179,11 @@ export default function Onboarding() {
         </Rise>
         <Rise index={2}>
           <Button title={t("onbGetStarted")} icon="arrow-forward" onPress={() => setStep("exam")} />
+          <Button
+            title={t("onbHaveAccount")}
+            variant="ghost"
+            onPress={() => router.push("/sign-in")}
+          />
         </Rise>
       </Screen>
     );

@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
 import { TextInput, View } from "react-native";
@@ -19,15 +18,12 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export default function SignIn() {
   const { c, space, radius } = useTheme();
   const { t } = useT();
-  const queryClient = useQueryClient();
   const [email, setEmail] = useState("");
   const [digits, setDigits] = useState("");
   const [code, setCode] = useState("");
-  const [step, setStep] = useState<"details" | "code" | "phone">("details");
+  const [step, setStep] = useState<"details" | "code">("details");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  /** Signed in with Google: the mobile number is then optional. */
-  const [viaGoogle, setViaGoogle] = useState(false);
   const address = email.trim().toLowerCase();
   const phone = `+91${digits}`;
   const detailsOk = EMAIL.test(address) && /^[6-9]\d{9}$/.test(digits);
@@ -68,23 +64,9 @@ export default function SignIn() {
     }
   }
 
-  /** Saves the number on the account; false when another account already has it. */
-  async function savePhone() {
-    try {
-      await api("/me/phone", { method: "PUT", body: { phoneNumber: phone } });
-      return true;
-    } catch (error) {
-      // A number already verified on this account stays as it is.
-      if (error instanceof ApiError && error.code === "PHONE_VERIFIED") return true;
-      if (error instanceof ApiError && error.code === "PHONE_TAKEN") return false;
-      throw error;
-    }
-  }
-
-  async function finish() {
-    await queryClient.invalidateQueries();
-    if (router.canGoBack()) router.back();
-    else router.replace("/(tabs)");
+  /** Signed in: the next screen says so, and asks for a name (and number) if there is none. */
+  function signedIn(phoneTaken = false) {
+    router.replace({ pathname: "/signed-in", params: phoneTaken ? { phone: "taken" } : {} });
   }
 
   async function verify() {
@@ -99,12 +81,11 @@ export default function SignIn() {
       return setProblem(t("wrongCode"));
     }
     try {
-      if (await savePhone()) return await finish();
-      setStep("phone");
-      setProblem(t("phoneTaken"));
-    } catch {
-      // Signed in; the number can be added later.
-      await finish();
+      await api("/me/phone", { method: "PUT", body: { phoneNumber: phone } });
+      signedIn();
+    } catch (error) {
+      // Signed in all the same; a number can be added later.
+      signedIn(error instanceof ApiError && error.code === "PHONE_TAKEN");
     } finally {
       setBusy(false);
     }
@@ -114,28 +95,9 @@ export default function SignIn() {
     setBusy(true);
     setProblem(null);
     try {
-      if ((await signInWithGoogle()) === "cancelled") return;
-      setViaGoogle(true);
-      // A returning student may already have their number on the account.
-      const me = await api<{ phoneNumber: string | null }>("/me").catch(() => null);
-      if (me?.phoneNumber) return await finish();
-      setStep("phone");
+      if ((await signInWithGoogle()) === "ok") signedIn();
     } catch {
       setProblem(t("googleFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function retryPhone() {
-    if (!/^[6-9]\d{9}$/.test(digits)) return setProblem(t("invalidPhone"));
-    setBusy(true);
-    setProblem(null);
-    try {
-      if (await savePhone()) return await finish();
-      setProblem(t("phoneTaken"));
-    } catch {
-      setProblem(t("somethingWrong"));
     } finally {
       setBusy(false);
     }
@@ -171,16 +133,10 @@ export default function SignIn() {
         <IconButton icon="chevron-back" label={t("close")} onPress={() => router.back()} />
       </Row>
       <Text variant="title" weight="bold">
-        {step === "code" ? t("codeTitle") : step === "phone" ? t("phoneTitle") : t("signUpTitle")}
+        {step === "code" ? t("codeTitle") : t("signUpTitle")}
       </Text>
       <Text color={c.textMuted}>
-        {step === "code"
-          ? t("codeHint", { phone: address })
-          : step === "phone"
-            ? viaGoogle
-              ? t("phoneOptionalHint")
-              : t("phoneAgainHint")
-            : t("signUpHint")}
+        {step === "code" ? t("codeHint", { phone: address }) : t("signUpHint")}
       </Text>
 
       {step === "details" && googleAvailable ? (
@@ -234,7 +190,6 @@ export default function SignIn() {
           style={[input, { fontSize: 24, letterSpacing: 6 }]}
         />
       ) : null}
-      {step === "phone" ? phoneField : null}
 
       {problem ? <Message title={problem} icon="alert-circle-outline" /> : null}
 
@@ -263,12 +218,6 @@ export default function SignIn() {
               }}
             />
           </Row>
-        </>
-      ) : null}
-      {step === "phone" ? (
-        <>
-          <Button title={t("savePhone")} onPress={retryPhone} loading={busy} />
-          <Button title={t("later")} variant="ghost" onPress={() => void finish()} />
         </>
       ) : null}
 

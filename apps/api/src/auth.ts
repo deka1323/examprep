@@ -122,6 +122,20 @@ export function createAuth({ env, db, redis, otp, email, logger, google }: AuthD
         }
       : {}),
     databaseHooks: {
+      user: {
+        create: {
+          // Welcome a student who signed up in the app (it sends X-App-Build; the creator portal
+          // doesn't). Not awaited: a slow or failed email must not hold up the sign-in.
+          after: async (user, context) => {
+            const headers = context?.request?.headers ?? context?.headers;
+            if (!headers?.has("x-app-build") || UNDELIVERABLE.test(user.email)) return;
+            const name = user.name.trim().split(/\s+/)[0] || null;
+            void email
+              .sendWelcome(user.email, name)
+              .catch((error: unknown) => logger.error({ err: error }, "mail: welcome not sent"));
+          },
+        },
+      },
       account: {
         create: {
           // Staff sign in with a password and 2FA only: never let a Google login attach to a

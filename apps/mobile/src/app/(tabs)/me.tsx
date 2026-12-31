@@ -100,6 +100,7 @@ export default function MeScreen() {
   const home = useQuery({ queryKey: ["home"], queryFn: () => api<Home>("/home") });
   const [empty, setEmpty] = useState(false);
   const stats = me.data?.stats;
+  const signedInAs = me.data?.email ?? me.data?.phoneNumber;
   const name = me.data?.isAnonymous
     ? t("guestName")
     : me.data?.profile?.displayName || me.data?.phoneNumber || t("guestName");
@@ -119,9 +120,9 @@ export default function MeScreen() {
             <Text variant="heading" weight="bold" numberOfLines={1}>
               {name}
             </Text>
-            {me.data?.phoneNumber && !me.data.isAnonymous ? (
-              <Text variant="caption" style={{ opacity: 0.85 }}>
-                {t("signedInAs", { phone: me.data.phoneNumber })}
+            {signedInAs && !me.data?.isAnonymous ? (
+              <Text variant="caption" style={{ opacity: 0.85 }} numberOfLines={1}>
+                {t("signedInAs", { account: signedInAs })}
               </Text>
             ) : null}
             <Row style={{ marginTop: space[1] }}>

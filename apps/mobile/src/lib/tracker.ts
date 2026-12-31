@@ -10,7 +10,7 @@ import {
 } from "@examprep/shared/track";
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
-import { Platform } from "react-native";
+import { PermissionsAndroid, Platform } from "react-native";
 import { create } from "zustand";
 
 import { translate } from "@/i18n/index.ts";
@@ -30,7 +30,7 @@ export const EFFORT_DISTANCES = [400, 800, 1000, 1600, 2400, 5000, 10000];
 
 /**
  * How the route is measured. "background": a foreground service keeps GPS going with the screen
- * off (needs "allow all the time"). "screen": only while this screen is open (it stays awake).
+ * off. "screen": only while this screen is open (it stays awake).
  * "stopwatch": no GPS; time only, distance typed at the end (laps of a track, Expo Go).
  */
 export type TrackingMode = "background" | "screen" | "stopwatch";
@@ -71,11 +71,7 @@ interface WorkoutStore {
   gps: GpsState;
   accuracy: number | null;
   error: string | null;
-  start: (
-    kind: ActivityKind,
-    mode?: "gps" | "stopwatch",
-    askBackground?: boolean,
-  ) => Promise<TrackingMode | null>;
+  start: (kind: ActivityKind, mode?: "gps" | "stopwatch") => Promise<TrackingMode | null>;
   pause: () => void;
   resume: () => void;
   /** Ends the workout and saves it; null if it was too short to keep. */
@@ -98,32 +94,26 @@ function persist(current: Current | null, force = false) {
 const t = (key: Parameters<typeof translate>[1]) =>
   translate(useSettings.getState().appLanguage, key);
 
-const SCREEN_OFF_DECLINED = "workout.screenOffDeclined";
-
 /** Whether this install can measure with the screen off at all. */
 const backgroundPossible = async () =>
   Platform.OS !== "web" && !isExpoGo && (await TaskManager.isAvailableAsync().catch(() => false));
 
 /**
- * Google Play: before Android asks for location "all the time", the app must say itself what it
- * collects and why. "ask" = show that notice before starting; "declined" = the student said no
- * earlier (offer it again, don't insist); "none" = already allowed, or Android won't ask again.
+ * Whether to show our own notice first: what location is for, before Android asks for it. Not
+ * once it's allowed, or when Android won't ask again (then the settings are the only way).
  */
-export async function screenOffNotice(): Promise<"ask" | "declined" | "none"> {
-  if (!(await backgroundPossible())) return "none";
-  const bg = await Location.getBackgroundPermissionsAsync().catch(() => null);
-  if (!bg || bg.granted || !bg.canAskAgain) return "none";
-  return readJson<boolean>(SCREEN_OFF_DECLINED) ? "declined" : "ask";
+export async function locationNoticeNeeded(): Promise<boolean> {
+  if (!(await backgroundPossible())) return false;
+  const fg = await Location.getForegroundPermissionsAsync().catch(() => null);
+  return Boolean(fg && !fg.granted && fg.canAskAgain);
 }
 
-export const answerScreenOffNotice = (accepted: boolean) =>
-  writeJson(SCREEN_OFF_DECLINED, !accepted);
-
-/** `askBackground`: the student has just accepted the notice above. */
-async function startGps(
-  kind: ActivityKind,
-  askBackground: boolean,
-): Promise<TrackingMode | "denied"> {
+/**
+ * "While using the app" is enough with the screen off too: the workout starts on this screen and
+ * runs as a foreground service with a notification. (No background location: Google Play reviews
+ * that separately, and the app doesn't need it.)
+ */
+async function startGps(kind: ActivityKind): Promise<TrackingMode | "denied"> {
   const fg = await Location.requestForegroundPermissionsAsync();
   if (!fg.granted) return "denied";
   const options = {
@@ -132,20 +122,17 @@ async function startGps(
     distanceInterval: kind === "CYCLE" ? 8 : 4,
   };
   if (await backgroundPossible()) {
-    // Android needs both permissions for tracking with the screen off. It is only asked for after
-    // the notice; otherwise just used if already allowed.
-    const bg = await (
-      askBackground
-        ? Location.requestBackgroundPermissionsAsync()
-        : Location.getBackgroundPermissionsAsync()
-    ).catch(() => null);
-    if (bg?.granted) {
+    // Android 13+ hides the workout's notification unless allowed; tracking works either way.
+    if (Platform.OS === "android" && Platform.Version >= 33)
+      await PermissionsAndroid.request("android.permission.POST_NOTIFICATIONS").catch(
+        () => undefined,
+      );
+    try {
       if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false))
         await Location.stopLocationUpdatesAsync(LOCATION_TASK);
       await Location.startLocationUpdatesAsync(LOCATION_TASK, {
         ...options,
         activityType: Location.ActivityType.Fitness,
-        showsBackgroundLocationIndicator: true,
         pausesUpdatesAutomatically: false,
         foregroundService: {
           notificationTitle: t("runNotification"),
@@ -155,6 +142,8 @@ async function startGps(
         },
       });
       return "background";
+    } catch {
+      // The service couldn't start: measure while this screen is open.
     }
   }
   subscription = await Location.watchPositionAsync(options, (location) =>
@@ -188,12 +177,12 @@ export const useWorkout = create<WorkoutStore>((set, get) => ({
   accuracy: null,
   error: null,
 
-  start: async (kind, mode = "gps", askBackground = false) => {
+  start: async (kind, mode = "gps") => {
     if (get().current) return get().current!.mode;
     set({ error: null, gps: "searching", accuracy: null });
     let tracking: TrackingMode = "stopwatch";
     if (mode === "gps") {
-      const started = await startGps(kind, askBackground).catch(() => "denied" as const);
+      const started = await startGps(kind).catch(() => "denied" as const);
       if (started === "denied") {
         set({ error: t("runPermission") });
         return null;

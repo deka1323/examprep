@@ -92,3 +92,20 @@ export function resetSettings() {
   writeJson(KEY, null);
   useSettings.setState({ ...defaults });
 }
+
+/** After logging out: the exams go, how the phone's reader likes the app stays. Nothing is sent. */
+export function forgetStudentSettings() {
+  const { appLanguage, questionLanguage, showBilingual, fontScale, theme, packSize } =
+    useSettings.getState();
+  const kept = {
+    ...defaults,
+    appLanguage,
+    questionLanguage,
+    showBilingual,
+    fontScale,
+    theme,
+    packSize,
+  };
+  writeJson(KEY, { ...kept, version: 3 });
+  useSettings.setState(kept);
+}

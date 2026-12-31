@@ -22,6 +22,8 @@ const profilePatch = z
   })
   .strict();
 
+const firstName = (name: string) => name.trim().split(/\s+/)[0]?.slice(0, 40) || null;
+
 /** The student's account, preferences and target exams (onboarding writes these). */
 export function registerProfile(app: StudentApp, { db }: StudentDeps) {
   app.get("/me", async (c) => {
@@ -29,7 +31,7 @@ export function registerProfile(app: StudentApp, { db }: StudentDeps) {
     const [user, profile, targets, stats] = await Promise.all([
       db.user.findUniqueOrThrow({
         where: { id },
-        select: { phoneNumber: true, phoneNumberVerified: true, email: true },
+        select: { phoneNumber: true, phoneNumberVerified: true, email: true, name: true },
       }),
       db.studentProfile.findUnique({ where: { userId: id } }),
       db.userTargetExam.findMany({
@@ -46,6 +48,8 @@ export function registerProfile(app: StudentApp, { db }: StudentDeps) {
       phoneNumberVerified: user.phoneNumberVerified,
       // Placeholder addresses (phone-only and guest accounts) aren't shown.
       email: user.email.endsWith(".invalid") ? null : user.email,
+      // The first name from Google, offered when they choose the name others see.
+      suggestedName: isAnonymous || user.name === "Aspirant" ? null : firstName(user.name),
       profile: profile ? { ...profile, readingFontScale: Number(profile.readingFontScale) } : null,
       targets,
       stats: stats

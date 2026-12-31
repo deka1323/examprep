@@ -21,7 +21,7 @@ export const OPERATOR = {
   app: "Jagoron",
 } as const;
 
-export const LEGAL_UPDATED = "2026-12-30";
+export const LEGAL_UPDATED = "2026-12-31";
 
 export type LegalId =
   "terms" | "privacy" | "refund" | "cancellation" | "faq" | "ads" | "delete-account" | "contact";
@@ -61,7 +61,7 @@ const terms: LegalDoc = {
     {
       heading: "2. Your account",
       body: [
-        "You can start without an account. To buy Pro or keep your progress on a new phone you sign in with your email and mobile number (a one-time code is sent to your email).",
+        "You can start without an account. To buy Pro or keep your progress on a new phone you sign in with Google, or with your email and mobile number (a one-time code is sent to your email).",
         "Keep your phone and account to yourself. One account is for one person; please don't share, sell or transfer it.",
         "The app is for exam candidates aged 13 and above. If you are under 18, use it only with the consent of a parent or guardian.",
       ],
@@ -150,12 +150,13 @@ const privacy: LegalDoc = {
     {
       heading: "What we collect",
       body: [
-        "• Account: your email and mobile number (when you sign in), the name you choose, your district, and the exams you prepare for.",
+        "• Account: your email and mobile number (when you sign in; the number is optional with Google), the name you choose, your district, and the exams you prepare for. If you sign in with Google, Google also gives us your name, email and profile picture link.",
         "• Study: the questions you answer, your answers and time taken, bookmarks, quizzes, mock test results and streaks.",
-        "• Fitness: the activities you record. While you track a run, walk or ride, the app uses your location to measure distance and pace, including when the screen is off or the app is in the background. It stops when you end the activity, and location is not used for anything else.",
+        "• Fitness: the activities and exercises you record, and Men, Women or Other if you choose it, to compare you with the right physical test standard. While you track a run, walk or ride, the app uses your location to measure distance and pace, including when the screen is off or the app is in the background. It stops when you end the activity, and location is not used for anything else.",
         "• Purchases: Google Play tells us your order number, product, price and status. We never receive your card, UPI or bank details.",
-        "• Device: app version, device model and Android version, and crash reports, to keep the app working.",
-        "• Ads (Basic only): Google AdMob uses your device's advertising ID to show ads, limit repeats and measure them, not to personalise them. See the Ads page.",
+        "• Device: app version and device model, to keep the app working, and a scrambled form of your phone's Android ID, which can't be turned back into the ID, to stop misuse of the free days.",
+        "• How you found us: the link or code that brought you to the app, and your answer if we ask where you heard about it.",
+        "• Ads (Basic only): Google AdMob uses your device's advertising ID to show ads, limit repeats and measure them, not to personalise them. It also receives your IP address, which gives an approximate location, and ad performance and crash information. See the Ads page.",
       ],
     },
     {
@@ -167,8 +168,8 @@ const privacy: LegalDoc = {
     {
       heading: "Who we share it with",
       body: [
-        "• Google (Play billing and AdMob ads).",
-        "• Our hosting and email providers, only to run the app and send sign-in codes.",
+        "• Google (sign-in, Play billing and AdMob ads).",
+        "• Our hosting and email providers, only to run the app and send sign-in codes and account emails.",
         "• Other students see only your chosen name, district and quiz or leaderboard scores.",
         "• Authorities, when the law requires it.",
         "These providers may process data outside India under their own safeguards.",
@@ -299,7 +300,7 @@ const faq: LegalDoc = {
     {
       heading: "How do I pay?",
       body: [
-        "Through Google Play, with UPI, card, net banking, Google Play balance or gift cards. You need to sign in (email and mobile number) first, so Pro stays with you on a new phone.",
+        "Through Google Play, with UPI, card, net banking, Google Play balance or gift cards. You need to sign in first, so Pro stays with you on a new phone.",
       ],
     },
     {

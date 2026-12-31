@@ -44,8 +44,8 @@ export interface PyqPaperQuestion {
 export interface PyqPaper {
   year: number;
   questions: PyqPaperQuestion[];
-  /** The board's own PDFs of this year's paper. */
-  officialPdfs: string[];
+  /** The printed papers (PDF), opened from our server. */
+  officialFiles?: Array<{ id: string; sha256: string; sizeBytes: number }>;
 }
 
 export interface Profile {
@@ -65,6 +65,8 @@ export interface Me {
   phoneNumber: string | null;
   phoneNumberVerified?: boolean;
   email?: string | null;
+  /** First name from Google, to offer when choosing a name. */
+  suggestedName?: string | null;
   profile: Profile | null;
   targets: Array<{ examPaperId: string; isPrimary: boolean }>;
   stats: {
