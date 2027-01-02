@@ -84,12 +84,15 @@ export function FeatureShortcut({
   color,
   title,
   badge,
+  iconSize = 56,
   onPress,
 }: {
   art: Icon3DName;
   color: FeatureColor;
   title: string;
   badge?: number;
+  /** Smaller on short phones, so Home fits on one screen. */
+  iconSize?: number;
   onPress: () => void;
 }) {
   const { c, space, radius, shadow } = useTheme();
@@ -103,9 +106,9 @@ export function FeatureShortcut({
       style={{
         flex: 1,
         alignItems: "center",
-        gap: space[2],
-        paddingTop: space[3],
-        paddingBottom: space[3],
+        justifyContent: "center",
+        gap: iconSize < 40 ? space[1] : 6,
+        paddingVertical: iconSize < 40 ? space[1] : iconSize < 50 ? space[2] : space[3],
         paddingHorizontal: space[1],
         borderRadius: radius.card,
         backgroundColor: c.surface,
@@ -116,7 +119,7 @@ export function FeatureShortcut({
       pressedStyle={{ backgroundColor: c.surfaceMuted }}
     >
       <View>
-        <IconTile art={art} color={color} size={56} />
+        <IconTile art={art} color={color} size={iconSize} />
         {badge ? (
           <View
             style={{
@@ -144,7 +147,7 @@ export function FeatureShortcut({
         variant="caption"
         weight="semibold"
         numberOfLines={2}
-        style={{ textAlign: "center", fontSize: 13, lineHeight: 16 }}
+        style={{ textAlign: "center", fontSize: iconSize < 40 ? 12 : 13, lineHeight: 16 }}
       >
         {title}
       </Text>

@@ -1,10 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import { Image, Pressable, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, View } from "react-native";
 
+import { Rise } from "@/components/motion.tsx";
 import { Sheet } from "@/components/sheet.tsx";
-import { Button, Message, Row, Text } from "@/components/ui.tsx";
+import { Button, Message, PressableScale, Row, Text } from "@/components/ui.tsx";
 import { useT } from "@/i18n/index.ts";
 import { googleAvailable, signInWithGoogle } from "@/lib/google.ts";
 import {
@@ -125,8 +126,9 @@ export function SignupSheet() {
 }
 
 /**
- * On Home: "Your progress is only on this phone" while asking is allowed (dismissible), or
- * "Sign up to keep practising" once it's required (not dismissible).
+ * On Home, one slim row: "Save your progress" while asking is allowed (dismissible), or "Sign up
+ * to keep practising" once it's required (not dismissible). The button is Google where the build
+ * has it; a tap on the row opens sign-up, with email too.
  */
 export function SignupCard() {
   const { c, space, radius } = useTheme();
@@ -135,31 +137,78 @@ export function SignupCard() {
   const [hidden, setHidden] = useState(false);
   const required = status.data?.required === true && !status.data.signedUp;
   const show = required || (!hidden && cardAllowed(status.data));
+  const save = useSaveProgress(required ? "REQUIRED" : "HOME_CARD");
 
   useEffect(() => {
     if (show && !required) cardSeen();
   }, [show, required]);
 
   if (!show) return null;
+  const title = required ? t("requiredTitle") : t("saveTitle");
   return (
-    <View
-      style={{
-        padding: space[4],
-        gap: space[3],
-        borderRadius: radius.lg,
-        borderWidth: 1,
-        borderColor: required ? c.accent : c.border,
-        backgroundColor: required ? c.accentSoft : c.surface,
-      }}
-    >
-      <Row style={{ alignItems: "flex-start", gap: space[3] }}>
-        <Image source={emblemPng} style={{ width: 40, height: 40 }} accessible={false} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text weight="bold">{required ? t("requiredTitle") : t("saveTitle")}</Text>
-          <Text variant="caption" color={c.textMuted}>
-            {required ? t("requiredCardText") : t("saveHomeText")}
+    <Rise index={1}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space[2],
+          paddingVertical: space[2],
+          paddingHorizontal: space[3],
+          borderRadius: radius.lg,
+          borderWidth: 1,
+          borderColor: required ? c.accent : c.border,
+          backgroundColor: required ? c.accentSoft : c.surface,
+        }}
+      >
+        <PressableScale
+          onPress={save.email}
+          accessibilityRole="button"
+          accessibilityLabel={`${title}. ${required ? t("requiredCardText") : t("saveHomeText")}`}
+          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}
+        >
+          <Image source={emblemPng} style={{ width: 30, height: 30 }} accessible={false} />
+          <Text
+            variant="caption"
+            weight="bold"
+            color={save.problem ? c.caution : undefined}
+            numberOfLines={2}
+            style={{ flex: 1 }}
+          >
+            {save.problem ?? title}
           </Text>
-        </View>
+        </PressableScale>
+        <PressableScale
+          onPress={() => (googleAvailable ? void save.google() : save.email())}
+          disabled={save.busy}
+          haptics="light"
+          accessibilityRole="button"
+          accessibilityLabel={googleAvailable ? t("saveGoogle") : t("signUpFree")}
+          hitSlop={6}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            minHeight: 36,
+            minWidth: 72,
+            paddingHorizontal: space[3],
+            borderRadius: radius.pill,
+            backgroundColor: c.accent,
+          }}
+        >
+          {save.busy ? (
+            <ActivityIndicator color={c.onAccent} />
+          ) : (
+            <>
+              {googleAvailable ? (
+                <Ionicons name="logo-google" size={14} color={c.onAccent} />
+              ) : null}
+              <Text variant="caption" weight="bold" color={c.onAccent}>
+                {t("signUpShort")}
+              </Text>
+            </>
+          )}
+        </PressableScale>
         {required ? null : (
           <Pressable
             onPress={() => {
@@ -173,9 +222,8 @@ export function SignupCard() {
             <Ionicons name="close" size={20} color={c.textMuted} />
           </Pressable>
         )}
-      </Row>
-      <SaveButtons moment={required ? "REQUIRED" : "HOME_CARD"} />
-    </View>
+      </View>
+    </Rise>
   );
 }
 

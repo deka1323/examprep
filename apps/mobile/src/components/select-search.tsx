@@ -5,13 +5,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fontFamily, useTheme } from "@/lib/theme.tsx";
 
-import { PressableScale, Text } from "./ui.tsx";
+import { PressableScale, Text, type IconName } from "./ui.tsx";
 
 export interface SelectOption {
   id: string;
   label: string;
   /** Other names to match when searching (e.g. the Assamese name). */
   keywords?: string[];
+  /** A quiet note on the right of the row (e.g. how many questions). */
+  hint?: string;
+  disabled?: boolean;
 }
 
 /**
@@ -26,6 +29,8 @@ export function SearchableSelect({
   searchPlaceholder,
   emptyText,
   accessibilityLabel,
+  icon = "location-outline",
+  focusSearch = true,
 }: {
   value: string | null;
   options: SelectOption[];
@@ -34,6 +39,9 @@ export function SearchableSelect({
   searchPlaceholder: string;
   emptyText: string;
   accessibilityLabel: string;
+  icon?: IconName;
+  /** Opens the keyboard at once; off for short lists, where it would cover them. */
+  focusSearch?: boolean;
 }) {
   const { c, space, radius } = useTheme();
   const { height } = useWindowDimensions();
@@ -75,7 +83,7 @@ export function SearchableSelect({
           backgroundColor: c.surface,
         }}
       >
-        <Ionicons name="location-outline" size={20} color={selected ? c.accent : c.textMuted} />
+        <Ionicons name={icon} size={20} color={selected ? c.accent : c.textMuted} />
         <Text
           style={{ flex: 1 }}
           weight={selected ? "semibold" : "regular"}
@@ -132,7 +140,7 @@ export function SearchableSelect({
               placeholder={searchPlaceholder}
               placeholderTextColor={c.textMuted}
               accessibilityLabel={searchPlaceholder}
-              autoFocus
+              autoFocus={focusSearch}
               autoCorrect={false}
               style={{
                 flex: 1,
@@ -161,24 +169,32 @@ export function SearchableSelect({
               const on = item.id === value;
               return (
                 <Pressable
+                  disabled={item.disabled}
                   onPress={() => {
                     onChange(item.id);
                     close();
                   }}
                   accessibilityRole="radio"
-                  accessibilityState={{ checked: on }}
+                  accessibilityState={{ checked: on, disabled: Boolean(item.disabled) }}
                   style={({ pressed }) => ({
                     flexDirection: "row",
                     alignItems: "center",
+                    gap: space[2],
                     minHeight: 48,
                     paddingHorizontal: space[3],
                     borderRadius: radius.md,
+                    opacity: item.disabled ? 0.5 : 1,
                     backgroundColor: on ? c.accentSoft : pressed ? c.surfaceMuted : "transparent",
                   })}
                 >
                   <Text style={{ flex: 1 }} weight={on ? "semibold" : "regular"}>
                     {item.label}
                   </Text>
+                  {item.hint ? (
+                    <Text variant="caption" color={c.textMuted}>
+                      {item.hint}
+                    </Text>
+                  ) : null}
                   {on ? <Ionicons name="checkmark" size={20} color={c.accent} /> : null}
                 </Pressable>
               );

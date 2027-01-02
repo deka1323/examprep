@@ -12,6 +12,12 @@ export interface LiveSnapshot {
   isHost: boolean;
   index: number;
   total: number;
+  perQuestionSec: number;
+  /** Which exam, and the subject or topic the host chose (null: the whole exam). */
+  about: {
+    exam: { nameEn: string; nameAs: string | null } | null;
+    focus: { nameEn: string; nameAs: string | null } | null;
+  } | null;
   endsAt: number;
   serverTime: number;
   question: (Omit<Question, "correctOption"> & { correctOption: number | null }) | null;

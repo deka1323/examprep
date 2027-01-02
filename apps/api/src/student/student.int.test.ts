@@ -101,7 +101,7 @@ async function seed() {
 beforeAll(async () => {
   await runtime.redis.flushdb();
   await runtime.db.$executeRawUnsafe(
-    "TRUNCATE users, recruitment_bodies, exams, exam_papers, subjects, topics, syllabi, questions, quizzes, content_items, outbox_events RESTART IDENTITY CASCADE",
+    "TRUNCATE users, recruitment_bodies, exams, exam_papers, subjects, topics, syllabi, questions, quizzes, content_items, outbox_events, app_config RESTART IDENTITY CASCADE",
   );
   await seed();
 });

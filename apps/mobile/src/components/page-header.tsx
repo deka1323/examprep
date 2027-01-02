@@ -13,23 +13,40 @@ export function PageHeader({
   subtitle,
   right,
   back = true,
+  compact = false,
 }: {
   title: string;
   subtitle?: string;
   right?: ReactNode;
   back?: boolean;
+  /** Back, title and action on one line, for pages that are mostly a list. */
+  compact?: boolean;
 }) {
   const { c, space } = useTheme();
   const { t } = useT();
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)"));
+  if (compact)
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -space[3] }}>
+        <IconButton icon="chevron-back" label={t("close")} onPress={goBack} />
+        <View style={{ flex: 1, gap: 1 }}>
+          <Text variant="heading" weight="bold" numberOfLines={2}>
+            {title}
+          </Text>
+          {subtitle ? (
+            <Text variant="caption" color={c.textMuted}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+        {right}
+      </View>
+    );
   return (
     <View style={{ gap: space[1] }}>
       {back ? (
         <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -space[3] }}>
-          <IconButton
-            icon="chevron-back"
-            label={t("close")}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
-          />
+          <IconButton icon="chevron-back" label={t("close")} onPress={goBack} />
           <View style={{ flex: 1 }} />
           {right}
         </View>

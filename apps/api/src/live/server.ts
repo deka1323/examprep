@@ -127,9 +127,9 @@ export function createLiveServer(
 
   // Every instance looks for due games; a Redis lock makes sure only one moves each.
   const timer = setInterval(() => {
-    advanceDue(db, redis, emit).catch((error: unknown) =>
-      logger.error({ err: error }, "live tick failed"),
-    );
+    advanceDue(db, redis, emit, new Date(), (error, sessionId) =>
+      logger.error({ err: error, sessionId }, "live step failed; it will be tried again"),
+    ).catch((error: unknown) => logger.error({ err: error }, "live tick failed"));
   }, options.tickMs ?? 250);
 
   async function close() {

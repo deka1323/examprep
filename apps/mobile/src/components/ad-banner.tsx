@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { Text } from "@/components/ui.tsx";
@@ -15,11 +15,23 @@ type BannerProps = {
   onAdOpened?: () => void;
 };
 
+/** The "Ad" label plus a typical adaptive banner on a phone. */
+const HELD_HEIGHT = 84;
+
 /**
  * A small banner for browse screens (Home, lists). Renders nothing for Pro, on the web, in Expo
  * Go, or when the placement is off; takes no space until an ad has loaded.
+ *
+ * With a `fallback`, the slot is never empty: the fallback shows wherever no ad can (Pro
+ * included), and the ad's space is held while it loads so nothing jumps under a finger.
  */
-export function AdBanner({ placement }: { placement: Extract<Placement, `${string}_BANNER`> }) {
+export function AdBanner({
+  placement,
+  fallback = null,
+}: {
+  placement: Extract<Placement, `${string}_BANNER`>;
+  fallback?: ReactNode;
+}) {
   const { c, space, radius } = useTheme();
   const { t } = useT();
   const ads = useAds();
@@ -28,6 +40,7 @@ export function AdBanner({ placement }: { placement: Extract<Placement, `${strin
     null,
   );
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!on) return;
@@ -40,17 +53,23 @@ export function AdBanner({ placement }: { placement: Extract<Placement, `${strin
             size: module.BannerAdSize.ANCHORED_ADAPTIVE_BANNER,
           });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setFailed(true);
+      });
     return () => {
       active = false;
     };
   }, [on]);
 
-  if (!on || !Banner || !ads.units?.banner) return null;
+  const held = fallback ? HELD_HEIGHT : undefined;
+  if (!on || !ads.units?.banner || (failed && fallback)) return <>{fallback}</>;
+  if (!Banner) return held ? <View style={{ minHeight: held }} /> : null;
   return (
     <View
       style={{
         alignItems: "center",
+        justifyContent: "flex-end",
+        minHeight: held,
         gap: space[1],
         borderRadius: radius.md,
         overflow: "hidden",
@@ -69,7 +88,11 @@ export function AdBanner({ placement }: { placement: Extract<Placement, `${strin
           setLoaded(true);
           trackAd(placement, "SHOWN");
         }}
-        onAdFailedToLoad={() => trackAd(placement, "FAILED")}
+        onAdFailedToLoad={() => {
+          trackAd(placement, "FAILED");
+          // A failed refresh keeps the ad already on screen.
+          if (!loaded) setFailed(true);
+        }}
         onAdOpened={() => trackAd(placement, "CLICKED")}
       />
     </View>

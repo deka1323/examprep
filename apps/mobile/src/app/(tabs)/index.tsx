@@ -1,8 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, RefreshControl, ScrollView, View } from "react-native";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  RefreshControl,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/backdrop.tsx";
@@ -61,9 +68,20 @@ function quoteOfDay(now: number): Key {
 }
 
 /**
- * Home: a greeting and the exam, a thought for the day with today's goal, one big button for
- * today's practice, and every feature as a large tile. Plain on purpose: everything the app
- * does is one tap from here.
+ * Sizes for the space Home has, so everything fits without scrolling: tighter on short phones,
+ * roomier on tall ones. Each step leaves room for the sign-up row and the ad. (Large system
+ * text can still scroll.)
+ */
+function fitFor(height: number) {
+  if (height < 632) return { tight: true, pad: 6, gap: 6, icon: 34, tile: 76, grid: 200 };
+  if (height < 670) return { tight: false, pad: 10, gap: 10, icon: 42, tile: 92, grid: 260 };
+  if (height < 745) return { tight: false, pad: 12, gap: 12, icon: 46, tile: 100, grid: 290 };
+  return { tight: false, pad: 14, gap: 16, icon: 56, tile: 116, grid: 330 };
+}
+
+/**
+ * Home, on one screen: a greeting and the exam, today's practice, progress, and the six
+ * features. The ad comes last; Pro students see the thought for the day in its place.
  */
 export default function HomeScreen() {
   const { isPro } = usePlan();
@@ -93,7 +111,12 @@ export default function HomeScreen() {
   const goal = daily.data?.goal ?? home.data?.today.goal ?? dailyGoal;
   const done = answered >= goal;
   const streak = home.data?.streak.current ?? 0;
-  const several = exams.papers.length > 1;
+  const greeting = t(greetingKey(new Date(now).getHours()));
+  const dailyInk = done ? "#15803D" : "#C2410C";
+  // Until the page is measured: the window without the status bar and the tab bar.
+  const window = useWindowDimensions();
+  const [height, setHeight] = useState(window.height - 104);
+  const fit = fitFor(height);
 
   function say(text: string) {
     setNotice(text);
@@ -172,7 +195,13 @@ export default function HomeScreen() {
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: c.background }}>
       <Backdrop tone="violet" />
       <ScrollView
-        contentContainerStyle={{ padding: space[4], gap: space[4], paddingBottom: space[12] }}
+        onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+        contentContainerStyle={{
+          flexGrow: 1,
+          paddingHorizontal: space[4],
+          paddingVertical: fit.pad,
+          gap: fit.gap,
+        }}
         refreshControl={
           <RefreshControl
             refreshing={home.isRefetching}
@@ -186,7 +215,7 @@ export default function HomeScreen() {
           />
         }
       >
-        {/* Greeting, exam and streak */}
+        {/* Greeting with the exam under it, and the streak */}
         <Rise index={0}>
           <Row style={{ alignItems: "center", gap: space[3] }}>
             <PressableScale
@@ -195,34 +224,30 @@ export default function HomeScreen() {
               accessibilityLabel={t("tabMe")}
               scale={0.92}
             >
-              <Avatar name={name ?? t("guestName")} size={46} />
+              <Avatar name={name ?? t("guestName")} size={48} />
             </PressableScale>
-            {/* With a name: "Good afternoon" over "Hi, Asha". Without one, just the greeting. */}
             <View style={{ flex: 1, gap: 2 }}>
-              {name ? (
-                <Text variant="caption" color={c.textMuted}>
-                  {t(greetingKey(new Date(now).getHours()))}
-                </Text>
-              ) : null}
-              <Text variant="heading" weight="bold" numberOfLines={1}>
-                {name ? t("homeHello", { name }) : t(greetingKey(new Date(now).getHours()))}
+              <Text weight="bold" numberOfLines={1}>
+                {name ? `${greeting}, ${name}` : greeting}
               </Text>
+              <ExamSwitcher compact />
             </View>
             <PressableScale
               onPress={() => router.push("/(tabs)/me")}
               accessibilityRole="button"
               accessibilityLabel={t("streakDays", { n: streak })}
+              hitSlop={6}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 4,
-                minHeight: 40,
+                minHeight: 36,
                 paddingHorizontal: space[3],
                 borderRadius: radius.pill,
                 backgroundColor: streak ? c.highlightSoft : c.surfaceMuted,
               }}
             >
-              <Icon3D name="fire" size={20} style={{ opacity: streak ? 1 : 0.5 }} />
+              <Icon3D name="fire" size={18} style={{ opacity: streak ? 1 : 0.5 }} />
               <Text weight="bold" color={streak ? c.onHighlightSoft : c.textMuted}>
                 {String(streak)}
               </Text>
@@ -230,156 +255,83 @@ export default function HomeScreen() {
           </Row>
         </Rise>
 
-        <Rise index={1}>
-          <ExamSwitcher />
-        </Rise>
-
         {/* Guests: "Save your progress" (or "Sign up to keep practising" once it's required) */}
-        <Rise index={2}>
-          <SignupCard />
-        </Rise>
+        <SignupCard />
 
-        {/* Thought for the day, with today's goal */}
-        <Rise index={2}>
-          <HeroCard style={{ gap: space[3], paddingRight: space[3] }}>
-            <Row style={{ alignItems: "flex-start", gap: space[2] }}>
-              <View style={{ flex: 1, gap: space[2], paddingTop: space[1] }}>
-                <Text
-                  variant="caption"
-                  weight="semibold"
-                  style={{ opacity: 0.85, letterSpacing: 0.5 }}
-                >
-                  {t("homeQuoteLabel").toUpperCase()}
-                </Text>
-                <Text variant="heading" weight="bold">
-                  {`“${t(quoteOfDay(now))}”`}
-                </Text>
-              </View>
-              <Image
-                source={welcomePng}
-                accessible={false}
-                accessibilityIgnoresInvertColors
-                resizeMode="contain"
-                style={{ width: 104, height: 104 }}
-              />
-            </Row>
-          </HeroCard>
-        </Rise>
-
-        {/* Continue an open set or mock */}
-        {resume ? (
-          <Rise index={3}>
-            <PressableScale
-              onPress={resume.onPress}
-              haptics="light"
-              accessibilityRole="button"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: space[3],
-                padding: space[3],
-                borderRadius: radius.lg,
-                backgroundColor: c.accentSoft,
-              }}
-            >
-              <Ionicons name="play-circle" size={30} color={c.onAccentSoft} />
-              <View style={{ flex: 1 }}>
-                <Text variant="caption" color={c.onAccentSoft}>
-                  {t("homeResume")}
-                </Text>
-                <Text weight="bold" color={c.onAccentSoft} numberOfLines={1}>
-                  {resume.title}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={c.onAccentSoft} />
-            </PressableScale>
-          </Rise>
-        ) : null}
-
-        {/* Daily practice: today's goal, and the one big button */}
-        <Rise index={4}>
+        {/* Daily practice: today's goal and one button */}
+        <Rise index={1}>
           <View
             style={{
-              padding: space[4],
-              gap: space[3],
+              padding: space[3],
+              gap: space[2] + 2,
               borderRadius: radius.card,
               overflow: "hidden",
               boxShadow: shadow.md,
             }}
           >
             <Gradient colors={done ? ["#15803D", "#22C55E"] : ["#EA580C", "#F59E0B"]} />
-            <PressableScale
-              onPress={() => router.push("/daily")}
-              haptics="light"
-              scale={0.98}
-              accessibilityRole="button"
-              accessibilityLabel={t("dailyTitle")}
-              style={{ gap: space[3] }}
-            >
-              <Row style={{ gap: space[3], alignItems: "center" }}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text
-                    variant="caption"
-                    weight="semibold"
-                    color="#FFFFFF"
-                    style={{ opacity: 0.9, letterSpacing: 0.5 }}
-                  >
-                    {t("dailyTitle").toUpperCase()}
+            <Row style={{ gap: space[3], alignItems: "center" }}>
+              <PressableScale
+                onPress={() => router.push("/daily")}
+                haptics="light"
+                scale={0.98}
+                accessibilityRole="button"
+                accessibilityLabel={`${t("dailyTitle")}, ${t("dailyHomeBody", { n: answered, goal })}`}
+                style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[3] }}
+              >
+                <Icon3D name={done ? "party" : "bullseye"} size={44} />
+                <View style={{ flex: 1, gap: 1 }}>
+                  <Text weight="bold" color="#FFFFFF" numberOfLines={1}>
+                    {t("dailyTitle")}
                   </Text>
-                  <Text variant="heading" weight="bold" color="#FFFFFF">
-                    {done ? t("dailyDoneTitle") : t("dailyHomeBody", { n: answered, goal })}
-                  </Text>
-                  <Text
-                    variant="caption"
-                    color="#FFFFFF"
-                    style={{ opacity: 0.92 }}
-                    numberOfLines={1}
-                  >
-                    {several || !exams.current
-                      ? t("dailyFromAll")
-                      : t("dailyFromOne", { exam: exams.current.label })}
+                  <Text variant="caption" weight="medium" color="#FFFFFF" numberOfLines={1}>
+                    {done ? t("dailyDoneTitle") : t("dailyHomeShort", { n: answered, goal })}
                   </Text>
                 </View>
-                <Icon3D name={done ? "party" : "bullseye"} size={64} />
-              </Row>
-              <ProgressBar
-                value={answered / Math.max(1, goal)}
-                color="#FFFFFF"
-                trackColor="rgba(255,255,255,0.3)"
-              />
-            </PressableScale>
-            <PressableScale
-              onPress={() => (done ? router.push("/daily-review") : void practise())}
-              disabled={starting}
-              haptics="light"
-              accessibilityRole="button"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: space[2],
-                minHeight: 48,
-                borderRadius: radius.pill,
-                backgroundColor: "#FFFFFF",
-              }}
-            >
-              {starting ? (
-                <ActivityIndicator color="#EA580C" />
-              ) : (
-                <Ionicons
-                  name={done ? "refresh" : "play"}
-                  size={18}
-                  color={done ? "#15803D" : "#EA580C"}
-                />
-              )}
-              <Text weight="bold" color={done ? "#15803D" : "#EA580C"}>
-                {done
-                  ? t("dailyRevise")
-                  : answered
-                    ? t("dailyContinue", { n: goal - answered })
-                    : t("dailyStart")}
-              </Text>
-            </PressableScale>
+              </PressableScale>
+              <PressableScale
+                onPress={() => (done ? router.push("/daily-review") : void practise())}
+                disabled={starting}
+                haptics="light"
+                accessibilityRole="button"
+                accessibilityLabel={
+                  done
+                    ? t("dailyRevise")
+                    : answered
+                      ? t("dailyContinue", { n: goal - answered })
+                      : t("dailyStart")
+                }
+                hitSlop={4}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  minHeight: 42,
+                  minWidth: 96,
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.pill,
+                  backgroundColor: "#FFFFFF",
+                }}
+              >
+                {starting ? (
+                  <ActivityIndicator color={dailyInk} />
+                ) : (
+                  <>
+                    <Ionicons name={done ? "refresh" : "play"} size={16} color={dailyInk} />
+                    <Text variant="label" weight="bold" color={dailyInk}>
+                      {done ? t("dailyGoRevise") : answered ? t("dailyGoOn") : t("dailyGo")}
+                    </Text>
+                  </>
+                )}
+              </PressableScale>
+            </Row>
+            <ProgressBar
+              value={answered / Math.max(1, goal)}
+              color="#FFFFFF"
+              trackColor="rgba(255,255,255,0.3)"
+              height={6}
+            />
           </View>
         </Rise>
 
@@ -389,57 +341,160 @@ export default function HomeScreen() {
           </Text>
         ) : null}
 
-        {/* Progress: readiness, syllabus and accuracy for the exam */}
-        <Rise index={5}>
-          <PressableScale
-            onPress={() => router.push("/progress")}
-            haptics="light"
-            accessibilityRole="button"
-            accessibilityLabel={t("progHomeTitle")}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space[3],
-              padding: space[3],
-              borderRadius: radius.card,
-              backgroundColor: c.surface,
-              borderWidth: 1,
-              borderColor: c.border,
-              boxShadow: shadow.sm,
-            }}
-          >
-            <Icon3D name="chart" size={40} />
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text weight="bold">{t("progHomeTitle")}</Text>
-              <Text variant="caption" color={c.textMuted}>
-                {t("progHomeSub")}
-              </Text>
-            </View>
-            {isPro ? null : <ProBadge />}
-            <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
-          </PressableScale>
+        {/* My progress, sharing its row with an open set or mock when there is one */}
+        <Rise index={2}>
+          <Row style={{ gap: space[2] + 2, alignItems: "stretch" }}>
+            {resume ? (
+              <LinkCard
+                icon={<Ionicons name="play-circle" size={28} color={c.onAccentSoft} />}
+                title={t("dailyGoOn")}
+                sub={resume.title}
+                label={`${t("homeResume")}: ${resume.title}`}
+                tinted
+                onPress={resume.onPress}
+              />
+            ) : null}
+            <LinkCard
+              icon={<Icon3D name="chart" size={30} />}
+              title={t("progHomeTitle")}
+              sub={resume ? undefined : t("progHomeSub")}
+              badge={isPro ? null : <ProBadge small />}
+              chevron={!resume}
+              onPress={() => router.push("/progress")}
+            />
+          </Row>
         </Rise>
 
-        <AdBanner placement="HOME_BANNER" />
-
-        {/* Every feature */}
-        <Rise index={6}>
-          <Text variant="heading" weight="bold">
-            {t("homeEverything")}
-          </Text>
-        </Rise>
-        <Rise index={7}>
-          <View style={{ gap: space[3] }}>
-            {rows.map((row) => (
-              <Row key={row[0]!.key} style={{ gap: space[3], alignItems: "stretch" }}>
+        {/* Every feature. The tiles take up spare height on tall phones. */}
+        <View style={{ gap: space[2], flexGrow: 1, maxHeight: fit.grid }}>
+          {fit.tight ? null : (
+            <Rise index={3}>
+              <Text weight="bold">{t("homeEverything")}</Text>
+            </Rise>
+          )}
+          {rows.map((row, i) => (
+            <Rise
+              key={row[0]!.key}
+              index={3 + i}
+              style={{ flexGrow: 1, flexShrink: 0, flexBasis: fit.tile, minHeight: fit.tile }}
+            >
+              <Row style={{ gap: space[2] + 2, alignItems: "stretch", flexGrow: 1 }}>
                 {row.map(({ key, ...tile }) => (
-                  <FeatureShortcut key={key} {...tile} />
+                  <FeatureShortcut key={key} {...tile} iconSize={fit.icon} />
                 ))}
               </Row>
-            ))}
-          </View>
+            </Rise>
+          ))}
+        </View>
+
+        {/* Last: the ad; for Pro (or when no ad is available) the thought for the day */}
+        <Rise index={5} style={{ flexGrow: 1, justifyContent: "flex-end" }}>
+          <AdBanner
+            placement="HOME_BANNER"
+            fallback={<ThoughtCard text={t(quoteOfDay(now))} tight={fit.tight} />}
+          />
         </Rise>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/** A slim card that opens a page: an icon, a title and a line under it. */
+function LinkCard({
+  icon,
+  title,
+  sub,
+  label,
+  badge,
+  tinted,
+  chevron,
+  onPress,
+}: {
+  icon: ReactNode;
+  title: string;
+  sub?: string;
+  label?: string;
+  badge?: ReactNode;
+  tinted?: boolean;
+  chevron?: boolean;
+  onPress: () => void;
+}) {
+  const { c, space, radius, shadow } = useTheme();
+  const ink = tinted ? c.onAccentSoft : c.text;
+  return (
+    <PressableScale
+      onPress={onPress}
+      haptics="light"
+      accessibilityRole="button"
+      accessibilityLabel={label ?? title}
+      style={{
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space[2] + 2,
+        minHeight: 56,
+        paddingHorizontal: space[3],
+        paddingVertical: space[2],
+        borderRadius: radius.lg,
+        backgroundColor: tinted ? c.accentSoft : c.surface,
+        borderWidth: 1,
+        borderColor: tinted ? c.accentSoft : c.border,
+        boxShadow: tinted ? undefined : shadow.sm,
+      }}
+    >
+      {icon}
+      <View style={{ flex: 1, gap: 1 }}>
+        <Text variant="label" weight="bold" color={ink} numberOfLines={1}>
+          {title}
+        </Text>
+        {sub ? (
+          <Text variant="caption" color={tinted ? ink : c.textMuted} numberOfLines={1}>
+            {sub}
+          </Text>
+        ) : badge ? (
+          <View style={{ alignSelf: "flex-start" }}>{badge}</View>
+        ) : null}
+      </View>
+      {sub ? badge : null}
+      {chevron ? <Ionicons name="chevron-forward" size={18} color={c.textMuted} /> : null}
+    </PressableScale>
+  );
+}
+
+/** The thought for the day, where Basic students see the ad. Grows a little on tall phones. */
+function ThoughtCard({ text, tight }: { text: string; tight: boolean }) {
+  const { space } = useTheme();
+  const { t } = useT();
+  const art = tight ? 48 : 76;
+  return (
+    <HeroCard
+      style={{
+        flexGrow: 1,
+        maxHeight: 136,
+        justifyContent: "center",
+        paddingVertical: space[2] + 2,
+        paddingHorizontal: space[4],
+      }}
+    >
+      <Row style={{ gap: space[3] }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          {tight ? null : (
+            <Text variant="caption" weight="semibold" style={{ opacity: 0.85 }}>
+              {t("homeQuoteLabel")}
+            </Text>
+          )}
+          <Text variant="label" weight="bold" numberOfLines={3}>
+            {`“${text}”`}
+          </Text>
+        </View>
+        <Image
+          source={welcomePng}
+          accessible={false}
+          accessibilityIgnoresInvertColors
+          resizeMode="contain"
+          style={{ width: art, height: art }}
+        />
+      </Row>
+    </HeroCard>
   );
 }

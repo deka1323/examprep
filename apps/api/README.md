@@ -85,16 +85,19 @@ Anonymous sign-in is rate-limited per IP generously (30/min), because Indian mob
 
 Same image, `node dist/realtime.js` (Socket.IO on its own port; Nginx sends `/socket.io/` there with WebSocket upgrade). Players connect with their session token (`auth.token`).
 
-- **Hosting:** `POST /v1/live` picks the questions (as practice does), creates the quiz and a game with a 6-letter code. `GET /v1/live/:code` previews it.
+- **Hosting:** `POST /v1/live` opens a game with a 6-letter code for an exam paper, optionally narrowed to a subject or topic. `GET /v1/live/:code` previews it.
+- **Questions** are picked when the host starts, once it's known who plays: 40% easy, 40% medium, 20% hard (a short level is topped up from the others), by syllabus weight, and questions none of the players has met come first.
 - **Socket events:**
   - from the app: `live:join {code}`, `live:start`, `live:answer {index, option}`, `live:sync`
   - from the server: `live:players`, `live:countdown`, `live:question` (no key), `live:progress`, `live:reveal` (key, counts, leaders), `live:you` (to each player), `live:podium`, `live:final`, `live:cancelled`
 - **The server runs the game** (`src/live/engine.ts`):
-  - state and deadlines live in Redis (`live:due`); every instance looks for due games and a lock lets only one move each, so the Redis adapter plus sticky sessions scale it out, and a restart resumes running games
+  - state and deadlines live in Redis (`live:due`); every instance looks for due games and a lock lets only one move each, so the Redis adapter plus sticky sessions scale it out
+  - a crash can't freeze a game: it stays in the due queue until it has moved on, and the move (phase, next deadline, points) is one atomic script that applies once; a failed step is retried, and a game in play that keeps failing is closed
+  - results are saved one player at a time and the game stays due until all are in, so a cut-short save carries on without doubling anything
   - one answer per player per question, accepted until the deadline plus 750 ms; the question ends early once everyone has answered
   - scoring: 500 for a right answer, plus up to 500 for speed
 - **Saved at the end:** ranks and scores on `live_participants`, and each player's answers as a LIVE attempt, which feeds learning, streaks and leaderboards like practice. Lobbies nobody starts close after 30 minutes.
-- **Tests:** `src/live/live.int.test.ts` plays a whole game over real sockets.
+- **Tests:** `src/live/live.int.test.ts` plays a whole game over real sockets; `src/live/engine.int.test.ts` covers question picking and crashes between steps.
 
 ### Challenges and groups
 

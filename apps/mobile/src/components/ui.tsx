@@ -38,7 +38,7 @@ import { fontFamily, useTheme, type TextStyleName, type Weight } from "@/lib/the
 
 import { Backdrop, type BackdropTone } from "./backdrop.tsx";
 
-type IconName = ComponentProps<typeof Ionicons>["name"];
+export type IconName = ComponentProps<typeof Ionicons>["name"];
 
 const BENGALI = /[ঀ-৿]/;
 

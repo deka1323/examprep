@@ -34,6 +34,12 @@ const ERRORS: Record<string, Key> = {
   FINISHED: "liveEnded",
   FULL: "liveFull",
 };
+const START_ERRORS: Record<string, Key> = {
+  TOO_FEW_QUESTIONS: "liveTooFew",
+  TIMEOUT: "liveOffline",
+};
+/** Nothing heard this long after a phase should have ended: ask the server where the game is. */
+const OVERDUE_MS = 3000;
 const MEDAL = ["#C9A227", "#9AA3AE", "#B07A4A"];
 
 /**
@@ -43,7 +49,7 @@ const MEDAL = ["#C9A227", "#9AA3AE", "#B07A4A"];
  */
 export default function LiveScreen() {
   const { c, space, radius } = useTheme();
-  const { t } = useT();
+  const { t, pick } = useT();
   const settings = useSettings();
   const { code } = useLocalSearchParams<{ code: string }>();
   const [game, setGame] = useState<LiveSnapshot | null>(null);
@@ -61,6 +67,8 @@ export default function LiveScreen() {
     correct: number;
     total: number;
   } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startProblem, setStartProblem] = useState<Key | null>(null);
   const [now, setNow] = useState(Date.now());
   const offset = useRef(0);
   /** How long the current question lasts (for the timer bar). */
@@ -71,8 +79,37 @@ export default function LiveScreen() {
     return () => clearInterval(timer);
   }, []);
 
+  /** Takes over the server's picture, keeping the question on screen while its answer shows. */
+  const show = (next: LiveSnapshot) => {
+    offset.current = next.serverTime - Date.now();
+    setGame((g) =>
+      g && next.phase === "reveal" && g.index === next.index
+        ? { ...next, question: next.question ?? g.question }
+        : next,
+    );
+    if (next.answered) setMine((m) => m ?? -1);
+  };
+
+  // A message can get lost (or the server restart): when a phase is overdue, ask again.
+  const sessionId = game?.sessionId;
+  const overdue =
+    game !== null &&
+    ["countdown", "question", "reveal"].includes(game.phase) &&
+    now + offset.current > game.endsAt + OVERDUE_MS;
+  useEffect(() => {
+    if (!overdue || !sessionId) return;
+    const ask = async () => {
+      const result = await send<LiveSnapshot>("live:sync", { sessionId });
+      if (result.ok) show(result.data);
+    };
+    void ask();
+    const timer = setInterval(ask, OVERDUE_MS);
+    return () => clearInterval(timer);
+  }, [overdue, sessionId]);
+
   useEffect(() => {
     let active = true;
+    let joined: string | null = null;
     const patch = (p: Partial<LiveSnapshot>) => setGame((g) => (g ? { ...g, ...p } : g));
     const sync = (serverTime: number) => (offset.current = serverTime - Date.now());
     async function join() {
@@ -85,11 +122,15 @@ export default function LiveScreen() {
           router.back();
           return;
         }
+        // It ended while we were away: show how it went.
+        if (joined && result.error === "FINISHED") {
+          const last = await send<LiveSnapshot>("live:sync", { sessionId: joined });
+          if (active && last.ok) return show(last.data);
+        }
         return setProblem(ERRORS[result.error] ?? "somethingWrong");
       }
-      sync(result.data.serverTime);
-      setGame(result.data);
-      if (result.data.answered) setMine(-1);
+      joined = result.data.sessionId;
+      show(result.data);
     }
     const handlers: Record<string, (payload: never) => void> = {
       "live:players": (p: { players: LiveSnapshot["players"] }) => patch({ players: p.players }),
@@ -180,6 +221,17 @@ export default function LiveScreen() {
     await send("live:answer", { sessionId: game.sessionId, index: game.index, option });
   }
 
+  async function start() {
+    if (!game) return;
+    setStarting(true);
+    setStartProblem(null);
+    const result = await send("live:start", { sessionId: game.sessionId });
+    setStarting(false);
+    // Already started (a second tap, or a slow reply): the countdown is on its way.
+    if (!result.ok && result.error !== "NOT_IN_LOBBY")
+      setStartProblem(START_ERRORS[result.error] ?? "somethingWrong");
+  }
+
   const header = (
     <Row
       style={{
@@ -219,6 +271,24 @@ export default function LiveScreen() {
             onPress={() => Share.share({ message: t("liveShareText", { code }) })}
           />
         </Card>
+        <Card>
+          <Text variant="caption" weight="semibold" color={c.textMuted}>
+            {t("liveAbout")}
+          </Text>
+          {game.about ? (
+            <Text weight="bold">
+              {[
+                pick(game.about.exam),
+                game.about.focus ? pick(game.about.focus) : t("liveAllSubjects"),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          ) : null}
+          <Text color={c.textMuted}>
+            {t("liveRules", { n: game.total, s: game.perQuestionSec })}
+          </Text>
+        </Card>
         <Text variant="heading" weight="semibold">
           {t("livePlayers", { n: game.players.length })}
         </Text>
@@ -238,11 +308,10 @@ export default function LiveScreen() {
           ))}
         </Row>
         {game.isHost ? (
-          <Button
-            title={t("liveStart")}
-            icon="play"
-            onPress={() => send("live:start", { sessionId: game.sessionId })}
-          />
+          <>
+            {startProblem ? <Message title={t(startProblem)} icon="alert-circle-outline" /> : null}
+            <Button title={t("liveStart")} icon="play" loading={starting} onPress={start} />
+          </>
         ) : (
           <Text color={c.textMuted}>{t("liveWaiting")}</Text>
         )}

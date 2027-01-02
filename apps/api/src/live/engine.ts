@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
+
 import type { Database } from "@examprep/db";
 
 import type { Redis } from "../redis.ts";
 import { loadQuestions, type AppQuestion } from "../student/questions.ts";
-import { levelsFor, pickQuestions, resolveScope, ScopeError } from "../student/selection.ts";
-import { submitAttempt } from "../student/submit.ts";
+import { pickForGroup, resolveScope, ScopeError, type ScopeTopic } from "../student/selection.ts";
+import { submitAttempt, SubmitError } from "../student/submit.ts";
 
 /**
  * Live quizzes: friends play the same questions at the same time. The server runs the game:
@@ -14,12 +16,26 @@ import { submitAttempt } from "../student/submit.ts";
  *   lobby ──start──▶ countdown (3 s) ──▶ question (per-question time) ──▶ reveal (5 s) ──┐
  *                                            ▲───────────── next question ◀───────────────┘
  *                                       last reveal ──▶ finished (podium; results saved)
+ *
+ * A crash can't freeze a game. Its entry in the due queue is only replaced together with the move
+ * to the next phase, in one atomic step; until then the same step is simply tried again, by
+ * whichever instance gets there first. So everything before the move must be safe to repeat.
  */
 
 /** Pauses between phases (tests shorten them). */
 export const timing = { countdownMs: 3_000, revealMs: 5_000 };
 /** Answers sent just before the deadline still arrive a little after it. */
 export const ANSWER_GRACE_MS = 750;
+/** A failed step is tried again after this long (times the number of tries), then given up on. */
+export const RETRY_MS = 1_000;
+const MAX_RETRY_MS = 60_000;
+/** Tries before a game in play is closed (players are waiting), and before results are given up. */
+const MAX_TRIES = 6;
+const MAX_SAVE_TRIES = 200;
+/** A crashed instance's lock on a game goes by itself after this long. */
+const LOCK_MS = 15_000;
+/** A game needs at least this many questions. */
+const MIN_QUESTIONS = 3;
 /** An unstarted lobby closes itself. */
 export const LOBBY_TTL_MS = 30 * 60_000;
 const KEEP_FINISHED_S = 60 * 60;
@@ -73,6 +89,19 @@ interface State {
   perQuestionMs: number;
   /** When the current phase ends (ms since epoch). */
   endsAt: number;
+  about: LiveAbout | null;
+}
+
+interface Names {
+  nameEn: string;
+  nameAs: string | null;
+}
+
+/** What a game is about, for the lobby: everyone sees which exam and topic they will play. */
+export interface LiveAbout {
+  exam: Names | null;
+  /** The subject or topic the host chose; null for the whole exam. */
+  focus: Names | null;
 }
 
 async function readState(redis: Redis, id: string): Promise<State | null> {
@@ -86,14 +115,74 @@ async function readState(redis: Redis, id: string): Promise<State | null> {
     total: Number(raw.total),
     perQuestionMs: Number(raw.perQuestionMs),
     endsAt: Number(raw.endsAt),
+    about: raw.about ? (JSON.parse(raw.about) as LiveAbout) : null,
   };
 }
 
-async function writeState(redis: Redis, id: string, patch: Partial<State>) {
-  await redis.hset(
+const strings = (patch: object) =>
+  Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, String(value)]));
+
+/**
+ * Moves a game to its next phase: state, next deadline and points together, and only if the game
+ * is still in the phase (and question) the caller worked from. So a step that runs twice, or on
+ * two instances at once, counts once.
+ */
+const MOVE_SCRIPT = `
+if redis.call('HGET', KEYS[1], 'phase') ~= ARGV[1] or redis.call('HGET', KEYS[1], 'index') ~= ARGV[2] then
+  return 0
+end
+local move = cjson.decode(ARGV[4])
+for field, value in pairs(move.state) do redis.call('HSET', KEYS[1], field, value) end
+redis.call('HDEL', KEYS[1], 'tries')
+redis.call('ZADD', KEYS[2], move.due, ARGV[3])
+for user, points in pairs(move.points) do redis.call('ZINCRBY', KEYS[3], points, user) end
+for _, user in ipairs(move.correct) do redis.call('HINCRBY', KEYS[4], user, 1) end
+return 1`;
+
+async function move(
+  redis: Redis,
+  id: string,
+  from: State,
+  to: Partial<State>,
+  due: number,
+  results: { points?: Record<string, string>; correct?: string[] } = {},
+): Promise<boolean> {
+  const done = await redis.eval(
+    MOVE_SCRIPT,
+    4,
     k.state(id),
-    Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, String(value)])),
+    k.due,
+    k.scores(id),
+    k.correct(id),
+    from.phase,
+    String(from.index),
+    id,
+    JSON.stringify({
+      state: strings(to),
+      due: String(due),
+      points: results.points ?? {},
+      correct: results.correct ?? [],
+    }),
   );
+  return Number(done) === 1;
+}
+
+/** Runs `work` holding the game's lock; false when someone else has it. */
+async function withLock(redis: Redis, id: string, work: () => Promise<void>): Promise<boolean> {
+  const token = randomUUID();
+  if (!(await redis.set(k.lock(id), token, "PX", LOCK_MS, "NX"))) return false;
+  try {
+    await work();
+  } finally {
+    // Only our own lock: if ours ran out, another instance may hold it now.
+    await redis.eval(
+      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+      1,
+      k.lock(id),
+      token,
+    );
+  }
+  return true;
 }
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
@@ -120,34 +209,87 @@ function hideKey(q: AppQuestion) {
 
 // ---- Creating and joining -----------------------------------------------------------------------
 
+interface GameScope {
+  examPaperId?: string;
+  subjectId?: string;
+  topicId?: string;
+}
+
+/** What the game draws from. A topic of the paper's syllabus keeps the syllabus's ceiling. */
+async function gameScope(db: Database, input: GameScope): Promise<ScopeTopic[]> {
+  if (input.examPaperId && input.topicId) {
+    const paper = await resolveScope(db, {
+      examPaperId: input.examPaperId,
+      subjectId: input.subjectId,
+    });
+    const topic = paper.find((t) => t.topicId === input.topicId);
+    if (topic) return [topic];
+  }
+  return resolveScope(db, input);
+}
+
+async function describeGame(db: Database, input: GameScope): Promise<LiveAbout> {
+  const names = { nameEn: true, nameAs: true } as const;
+  const [paper, subject, topic] = await Promise.all([
+    input.examPaperId
+      ? db.examPaper.findUnique({
+          where: { id: input.examPaperId },
+          select: {
+            ...names,
+            code: true,
+            exam: {
+              select: {
+                ...names,
+                shortNameEn: true,
+                shortNameAs: true,
+                _count: { select: { papers: { where: { isActive: true } } } },
+              },
+            },
+          },
+        })
+      : null,
+    input.subjectId
+      ? db.subject.findUnique({ where: { id: input.subjectId }, select: names })
+      : null,
+    input.topicId ? db.topic.findUnique({ where: { id: input.topicId }, select: names }) : null,
+  ]);
+  let exam: Names | null = null;
+  if (paper) {
+    // As the app names papers: the exam, plus the paper when the exam has several.
+    const several = paper.code !== "WRITTEN" && paper.exam._count.papers > 1;
+    const en = paper.exam.shortNameEn ?? paper.exam.nameEn;
+    const as = paper.exam.shortNameAs ?? paper.exam.nameAs ?? en;
+    exam = {
+      nameEn: several ? `${en} · ${paper.nameEn}` : en,
+      nameAs: several ? `${as} · ${paper.nameAs ?? paper.nameEn}` : as,
+    };
+  }
+  return { exam, focus: topic ?? subject };
+}
+
+/**
+ * Opens a lobby. The questions are picked when the host starts, once it's known who plays; here
+ * we only make sure there are enough.
+ */
 export async function createLive(
   db: Database,
   redis: Redis,
-  input: {
-    hostId: string;
-    examPaperId?: string;
-    subjectId?: string;
-    topicId?: string;
-    questionCount: number;
-    perQuestionSec: number;
-  },
+  input: GameScope & { hostId: string; questionCount: number; perQuestionSec: number },
   now = new Date(),
 ) {
   let scope;
   try {
-    scope = await resolveScope(db, input);
+    scope = await gameScope(db, input);
   } catch (error) {
     if (error instanceof ScopeError) throw new LiveError("INVALID_SCOPE", error.message);
     throw error;
   }
-  const levels = await levelsFor(db, "MIXED", input.hostId, scope);
-  const picked = await pickQuestions(db, {
-    userId: input.hostId,
-    scope,
-    levels,
-    count: input.questionCount,
-  });
-  if (picked.ids.length < 3)
+  const [available, about] = await Promise.all([
+    pickForGroup(db, { userIds: [input.hostId], scope, count: input.questionCount }),
+    describeGame(db, input),
+  ]);
+  const questionCount = available.length;
+  if (questionCount < MIN_QUESTIONS)
     throw new LiveError("TOO_FEW_QUESTIONS", "not enough questions for a live quiz here yet");
 
   for (let tries = 0; ; tries++) {
@@ -162,11 +304,8 @@ export async function createLive(
             examPaperId: input.examPaperId ?? null,
             subjectId: input.subjectId ?? null,
             topicId: input.topicId ?? null,
-            questionCount: picked.ids.length,
+            questionCount,
             perQuestionSec: input.perQuestionSec,
-            questions: {
-              create: picked.ids.map((questionId, position) => ({ questionId, position })),
-            },
           },
         });
         return tx.liveSession.create({
@@ -178,17 +317,25 @@ export async function createLive(
           },
         });
       });
-      await writeState(redis, session.id, {
-        phase: "lobby",
-        hostId: input.hostId,
-        quizId: session.quizId,
-        index: -1,
-        total: picked.ids.length,
-        perQuestionMs: input.perQuestionSec * 1000,
-        endsAt: now.getTime() + LOBBY_TTL_MS,
-      });
-      await redis.zadd(k.due, now.getTime() + LOBBY_TTL_MS, session.id);
-      return { sessionId: session.id, joinCode: code, questionCount: picked.ids.length };
+      const endsAt = now.getTime() + LOBBY_TTL_MS;
+      await redis
+        .multi()
+        .hset(
+          k.state(session.id),
+          strings({
+            phase: "lobby",
+            hostId: input.hostId,
+            quizId: session.quizId,
+            index: -1,
+            total: questionCount,
+            perQuestionMs: input.perQuestionSec * 1000,
+            endsAt,
+            about: JSON.stringify(about),
+          }),
+        )
+        .zadd(k.due, endsAt, session.id)
+        .exec();
+      return { sessionId: session.id, joinCode: code, questionCount };
     } catch (error) {
       if (tries < 5 && (error as { code?: string }).code === "P2002") continue; // code taken
       throw error;
@@ -272,7 +419,8 @@ export async function joinLive(
 
 /** The whole current picture for one player (on joining or reconnecting). */
 export async function snapshot(redis: Redis, id: string, userId: string, now = new Date()) {
-  const state = (await readState(redis, id))!;
+  const state = await readState(redis, id);
+  if (!state) throw new LiveError("NOT_FOUND", "game not found");
   const players = await playerList(redis, id);
   const me = players.findIndex((p) => p.userId === userId);
   let question = null;
@@ -288,6 +436,8 @@ export async function snapshot(redis: Redis, id: string, userId: string, now = n
     isHost: state.hostId === userId,
     index: state.index,
     total: state.total,
+    perQuestionSec: state.perQuestionMs / 1000,
+    about: state.about,
     endsAt: state.endsAt,
     serverTime: now.getTime(),
     question,
@@ -307,35 +457,66 @@ export async function startLive(
   input: { sessionId: string; userId: string },
   now = new Date(),
 ) {
-  const state = await readState(redis, input.sessionId);
-  if (!state) throw new LiveError("NOT_FOUND", "game not found");
-  if (state.hostId !== input.userId) throw new LiveError("NOT_HOST", "only the host can start");
-  if (state.phase !== "lobby") throw new LiveError("NOT_IN_LOBBY", "the game has already started");
-  if ((await redis.hlen(k.players(input.sessionId))) === 0)
-    throw new LiveError("NO_PLAYERS", "nobody has joined yet");
-  const order = await db.quizQuestion.findMany({
-    where: { quizId: state.quizId },
-    orderBy: { position: "asc" },
-    select: { questionId: true },
+  const { sessionId } = input;
+  // Locked, so two taps (or a lobby closing right now) can't both act on the game.
+  const ours = await withLock(redis, sessionId, async () => {
+    const state = await readState(redis, sessionId);
+    if (!state) throw new LiveError("NOT_FOUND", "game not found");
+    if (state.hostId !== input.userId) throw new LiveError("NOT_HOST", "only the host can start");
+    if (state.phase !== "lobby")
+      throw new LiveError("NOT_IN_LOBBY", "the game has already started");
+    const players = await redis.hkeys(k.players(sessionId));
+    if (players.length === 0) throw new LiveError("NO_PLAYERS", "nobody has joined yet");
+
+    const ids = await gameQuestions(db, state, players);
+    const questions = await loadQuestions(db, ids, state.hostId);
+    await redis.set(k.questions(sessionId), JSON.stringify(questions));
+    await db.liveSession.update({
+      where: { id: sessionId },
+      data: { status: "RUNNING", startedAt: now },
+    });
+    const total = questions.length;
+    const endsAt = now.getTime() + timing.countdownMs;
+    if (!(await move(redis, sessionId, state, { phase: "countdown", total, endsAt }, endsAt)))
+      throw new LiveError("NOT_IN_LOBBY", "the game has already started");
+    emit.toGame(sessionId, "live:countdown", { endsAt, serverTime: now.getTime(), total });
   });
-  const questions = await loadQuestions(
-    db,
-    order.map((q) => q.questionId),
-    state.hostId,
-  );
-  await redis.set(k.questions(input.sessionId), JSON.stringify(questions));
-  const endsAt = now.getTime() + timing.countdownMs;
-  await writeState(redis, input.sessionId, { phase: "countdown", endsAt });
-  await redis.zadd(k.due, endsAt, input.sessionId);
-  await db.liveSession.update({
-    where: { id: input.sessionId },
-    data: { status: "RUNNING", startedAt: now },
+  if (!ours) throw new LiveError("NOT_IN_LOBBY", "the game is already starting");
+}
+
+/** The game's questions, picked for these players; the saved ones if it was picked before. */
+async function gameQuestions(db: Database, state: State, players: string[]): Promise<string[]> {
+  const quiz = await db.quiz.findUniqueOrThrow({
+    where: { id: state.quizId },
+    select: {
+      examPaperId: true,
+      subjectId: true,
+      topicId: true,
+      questions: { orderBy: { position: "asc" }, select: { questionId: true } },
+    },
   });
-  emit.toGame(input.sessionId, "live:countdown", {
-    endsAt,
-    serverTime: now.getTime(),
-    total: state.total,
-  });
+  // A start that was cut short, or a lobby opened before questions were picked at the start.
+  if (quiz.questions.length > 0) return quiz.questions.map((q) => q.questionId);
+  let ids: string[] = [];
+  try {
+    const scope = await gameScope(db, {
+      examPaperId: quiz.examPaperId ?? undefined,
+      subjectId: quiz.subjectId ?? undefined,
+      topicId: quiz.topicId ?? undefined,
+    });
+    ids = await pickForGroup(db, { userIds: players, scope, count: state.total });
+  } catch (error) {
+    if (!(error instanceof ScopeError)) throw error; // the syllabus was withdrawn: none left
+  }
+  if (ids.length < MIN_QUESTIONS)
+    throw new LiveError("TOO_FEW_QUESTIONS", "not enough questions for a live quiz here yet");
+  await db.$transaction([
+    db.quizQuestion.createMany({
+      data: ids.map((questionId, position) => ({ quizId: state.quizId, questionId, position })),
+    }),
+    db.quiz.update({ where: { id: state.quizId }, data: { questionCount: ids.length } }),
+  ]);
+  return ids;
 }
 
 /** One answer per player per question, only while the question is open. */
@@ -367,47 +548,95 @@ export async function answerLive(
   return { accepted: true };
 }
 
-/** Moves every game whose phase has ended. Safe to call from any number of instances. */
-export async function advanceDue(db: Database, redis: Redis, emit: Emitter, now = new Date()) {
+/**
+ * Moves every game whose phase has ended. Safe to call from any number of instances. A step that
+ * fails leaves its game in the queue for another try, and never holds up the other games.
+ */
+export async function advanceDue(
+  db: Database,
+  redis: Redis,
+  emit: Emitter,
+  now = new Date(),
+  onError: (error: unknown, sessionId: string) => void = () => undefined,
+) {
   const due = await redis.zrangebyscore(k.due, 0, now.getTime(), "LIMIT", 0, 50);
   let moved = 0;
   for (const id of due) {
-    const locked = await redis.set(k.lock(id), "1", "PX", 15_000, "NX");
-    if (!locked) continue;
     try {
-      await redis.zrem(k.due, id);
-      await advance(db, redis, emit, id, now);
-      moved += 1;
-    } finally {
-      await redis.del(k.lock(id));
+      const ours = await withLock(redis, id, async () => {
+        try {
+          await advance(db, redis, emit, id, now);
+        } catch (error) {
+          onError(error, id);
+          await retryLater(db, redis, emit, id, now);
+        }
+      });
+      if (ours) moved += 1;
+    } catch (error) {
+      onError(error, id); // Redis itself failed: the game is still in the queue
     }
   }
   return moved;
 }
 
+/** Puts a failed step off a little; a game that keeps failing is closed rather than stuck. */
+async function retryLater(db: Database, redis: Redis, emit: Emitter, id: string, now: Date) {
+  const tries = await redis.hincrby(k.state(id), "tries", 1);
+  const wait = Math.min(tries * RETRY_MS, MAX_RETRY_MS);
+  await redis.zadd(k.due, now.getTime() + wait, id);
+  const state = await readState(redis, id);
+  if (!state) return void (await redis.zrem(k.due, id));
+  if (state.phase === "finished") {
+    // Nobody is waiting any more, so results can sit out a long database outage.
+    if (tries >= MAX_SAVE_TRIES) await expireGame(redis, id, state.total);
+  } else if (tries >= MAX_TRIES) {
+    await cancel(db, redis, emit, id, state, now);
+  }
+}
+
+async function cancel(
+  db: Database,
+  redis: Redis,
+  emit: Emitter,
+  id: string,
+  state: State,
+  now: Date,
+) {
+  await redis.hset(k.state(id), "phase", "cancelled");
+  emit.toGame(id, "live:cancelled", {});
+  await db.liveSession.updateMany({ where: { id }, data: { status: "CANCELLED", endedAt: now } });
+  await expireGame(redis, id, state.total);
+}
+
 async function advance(db: Database, redis: Redis, emit: Emitter, id: string, now: Date) {
   const state = await readState(redis, id);
-  if (!state) return;
+  if (!state) return void (await redis.zrem(k.due, id));
   const t = now.getTime();
   switch (state.phase) {
-    case "lobby": {
-      if (t < state.endsAt) return redis.zadd(k.due, state.endsAt, id).then(() => undefined);
-      await writeState(redis, id, { phase: "cancelled" });
-      await db.liveSession.update({ where: { id }, data: { status: "CANCELLED", endedAt: now } });
-      emit.toGame(id, "live:cancelled", {});
-      await expireGame(redis, id, state.total);
-      return;
-    }
+    case "lobby":
     case "countdown":
-      return openQuestion(redis, emit, id, state, 0, t);
     case "reveal":
+      // Too early (a late answer pulled the deadline forward): wait for the phase to end.
+      if (t < state.endsAt) return void (await redis.zadd(k.due, state.endsAt, id));
+      if (state.phase === "lobby") return cancel(db, redis, emit, id, state, now);
       if (state.index + 1 < state.total)
         return openQuestion(redis, emit, id, state, state.index + 1, t);
       return finish(db, redis, emit, id, state, now);
-    case "question":
+    case "question": {
+      const closesAt = state.endsAt + ANSWER_GRACE_MS;
+      if (t < closesAt) {
+        const [answered, players] = await Promise.all([
+          redis.hlen(k.answers(id, state.index)),
+          redis.hlen(k.players(id)),
+        ]);
+        if (answered < players) return void (await redis.zadd(k.due, closesAt, id));
+      }
       return reveal(redis, emit, id, state, t);
-    default:
-      return;
+    }
+    case "finished":
+      return saveResults(db, redis, emit, id, state, now);
+    case "cancelled":
+      return cancel(db, redis, emit, id, state, now);
   }
 }
 
@@ -420,15 +649,16 @@ async function openQuestion(
   t: number,
 ) {
   const all = JSON.parse((await redis.get(k.questions(id))) ?? "[]") as AppQuestion[];
+  const question = hideKey(all[index]!);
   const endsAt = t + state.perQuestionMs;
-  await writeState(redis, id, { phase: "question", index, endsAt });
-  await redis.zadd(k.due, endsAt + ANSWER_GRACE_MS, id);
+  const to = { phase: "question", index, endsAt } as const;
+  if (!(await move(redis, id, state, to, endsAt + ANSWER_GRACE_MS))) return;
   emit.toGame(id, "live:question", {
     index,
     total: state.total,
     endsAt,
     serverTime: t,
-    question: hideKey(all[index]!),
+    question,
   });
 }
 
@@ -448,12 +678,15 @@ async function reveal(redis: Redis, emit: Emitter, id: string, state: State, t: 
       ? BASE_POINTS + Math.round((SPEED_POINTS * answer.remaining) / state.perQuestionMs)
       : 0;
     results.set(userId, { correct, points });
-    if (points) await redis.zincrby(k.scores(id), points, userId);
-    if (correct) await redis.hincrby(k.correct(id), userId, 1);
   }
+  const right = [...results].filter(([, r]) => r.correct);
   const endsAt = t + timing.revealMs;
-  await writeState(redis, id, { phase: "reveal", endsAt });
-  await redis.zadd(k.due, endsAt, id);
+  // Points and the move to the next phase go in together, so they can never be added twice.
+  const moved = await move(redis, id, state, { phase: "reveal", endsAt }, endsAt, {
+    points: Object.fromEntries(right.map(([userId, r]) => [userId, String(r.points)])),
+    correct: right.map(([userId]) => userId),
+  });
+  if (!moved) return;
   const players = await playerList(redis, id);
   emit.toGame(id, "live:reveal", {
     index: state.index,
@@ -480,7 +713,7 @@ async function reveal(redis: Redis, emit: Emitter, id: string, state: State, t: 
   });
 }
 
-/** Saves the game: final ranks, and each player's answers as a practice attempt (learning, streak, leaderboard points). */
+/** The end: the podium first, then the results. */
 async function finish(
   db: Database,
   redis: Redis,
@@ -489,34 +722,61 @@ async function finish(
   state: State,
   now: Date,
 ) {
-  await writeState(redis, id, { phase: "finished" });
+  // Stays in the due queue until everything is saved (see saveResults).
+  if (!(await move(redis, id, state, { phase: "finished" }, now.getTime()))) return;
+  await saveResults(db, redis, emit, id, state, now);
+}
+
+/**
+ * Saves the game: final ranks, and each player's answers as a practice attempt (learning, streak,
+ * leaderboard points). Runs again from the top if it was cut short; what was saved stays as it
+ * is, as each player has one attempt per game.
+ */
+async function saveResults(
+  db: Database,
+  redis: Redis,
+  emit: Emitter,
+  id: string,
+  state: State,
+  now: Date,
+) {
   const players = await playerList(redis, id);
   const correct = await redis.hgetall(k.correct(id));
-  const all = JSON.parse((await redis.get(k.questions(id))) ?? "[]") as AppQuestion[];
-  const answersByIndex = await Promise.all(all.map((_, i) => redis.hgetall(k.answers(id, i))));
-  const session = await db.liveSession.update({
-    where: { id },
-    data: { status: "FINISHED", endedAt: now },
-    select: {
-      startedAt: true,
-      quiz: { select: { examPaperId: true, subjectId: true, topicId: true } },
-    },
-  });
   emit.toGame(id, "live:podium", {
     ranks: players.slice(0, 10).map((p, i) => ({ rank: i + 1, name: p.name, score: p.score })),
     count: players.length,
   });
-  for (const [i, p] of players.entries()) {
+  for (const [i, p] of players.entries())
     emit.toPlayer(id, p.userId, "live:final", {
       rank: i + 1,
       score: p.score,
       correct: Number(correct[p.userId] ?? 0),
       total: state.total,
     });
-    await db.liveParticipant.update({
-      where: { sessionId_userId: { sessionId: id, userId: p.userId } },
+
+  const all = JSON.parse((await redis.get(k.questions(id))) ?? "[]") as AppQuestion[];
+  const answersByIndex = await Promise.all(all.map((_, i) => redis.hgetall(k.answers(id, i))));
+  await db.liveSession.updateMany({
+    where: { id, endedAt: null },
+    data: { status: "FINISHED", endedAt: now },
+  });
+  const session = await db.liveSession.findUnique({
+    where: { id },
+    select: {
+      startedAt: true,
+      quiz: { select: { examPaperId: true, subjectId: true, topicId: true } },
+    },
+  });
+  // The host deleted their account: the game went with it.
+  if (!session) return expireGame(redis, id, state.total);
+
+  let failed: unknown = null;
+  for (const [i, p] of players.entries()) {
+    const { count } = await db.liveParticipant.updateMany({
+      where: { sessionId: id, userId: p.userId },
       data: { score: p.score, correctCount: Number(correct[p.userId] ?? 0), finalRank: i + 1 },
     });
+    if (count === 0) continue; // deleted their account during the game
     const mine = all.flatMap((q, index) => {
       const raw = answersByIndex[index]?.[p.userId];
       const answer = raw
@@ -537,35 +797,42 @@ async function finish(
       ];
     });
     if (mine.every((a) => a.selectedOption === null)) continue; // joined but never played
-    await submitAttempt(
-      db,
-      p.userId,
-      {
-        clientAttemptId: `live-${id}`,
-        kind: "QUIZ",
-        quizId: state.quizId,
-        examPaperId: session.quiz.examPaperId,
-        subjectId: session.quiz.subjectId,
-        topicId: session.quiz.topicId,
-        mode: "MIXED",
-        language: "AS",
-        source: "ONLINE",
-        startedAt: (session.startedAt ?? now).toISOString(),
-        durationMs: now.getTime() - (session.startedAt ?? now).getTime(),
-        answers: mine,
-      },
-      now,
-      { liveSessionId: id },
-    );
+    try {
+      await submitAttempt(
+        db,
+        p.userId,
+        {
+          clientAttemptId: `live-${id}`,
+          kind: "QUIZ",
+          quizId: state.quizId,
+          examPaperId: session.quiz.examPaperId,
+          subjectId: session.quiz.subjectId,
+          topicId: session.quiz.topicId,
+          mode: "MIXED",
+          language: "AS",
+          source: "ONLINE",
+          startedAt: (session.startedAt ?? now).toISOString(),
+          durationMs: now.getTime() - (session.startedAt ?? now).getTime(),
+          answers: mine,
+        },
+        now,
+        { liveSessionId: id },
+      );
+    } catch (error) {
+      // One player's trouble must not cost the others their results. Trying again can't help
+      // when the answers themselves are refused (a question deleted since).
+      if (!(error instanceof SubmitError)) failed = error;
+    }
   }
+  if (failed) throw failed;
   await expireGame(redis, id, state.total);
 }
 
-/** Finished games stay in Redis an hour (late reconnects see the podium), then go. */
+/** The game is over: nothing more is due. It stays in Redis an hour (late reconnects), then goes. */
 async function expireGame(redis: Redis, id: string, total: number) {
   const keys = [k.state(id), k.players(id), k.scores(id), k.correct(id), k.questions(id)];
   for (let i = 0; i < total; i++) keys.push(k.answers(id, i));
-  const pipeline = redis.multi();
+  const pipeline = redis.multi().zrem(k.due, id);
   for (const key of keys) pipeline.expire(key, KEEP_FINISHED_S);
   await pipeline.exec();
 }

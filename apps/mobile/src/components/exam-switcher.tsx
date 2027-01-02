@@ -18,9 +18,12 @@ import { Button, Chip, PressableScale, Text } from "./ui.tsx";
 export function ExamSwitcher({
   tone = "surface",
   allowAll = true,
+  compact = false,
 }: {
   tone?: "surface" | "hero";
   allowAll?: boolean;
+  /** A slimmer pill, for under the greeting on Home. */
+  compact?: boolean;
 }) {
   const { c, radius, space, onHero } = useTheme();
   const { t } = useT();
@@ -39,20 +42,27 @@ export function ExamSwitcher({
         haptics="selection"
         accessibilityRole="button"
         accessibilityLabel={`${t("examSwitchTitle")}: ${label}`}
+        hitSlop={compact ? { top: 4, bottom: 14, left: 8, right: 8 } : undefined}
         style={{
           flexDirection: "row",
           alignItems: "center",
           alignSelf: "flex-start",
           gap: 6,
           maxWidth: "100%",
-          minHeight: 36,
-          paddingHorizontal: space[3],
+          minHeight: compact ? 28 : 36,
+          paddingHorizontal: compact ? space[2] + 2 : space[3],
           borderRadius: radius.pill,
           backgroundColor: tone === "hero" ? "rgba(255,255,255,0.2)" : c.accentSoft,
         }}
       >
         <Ionicons name={showAll ? "layers" : "school"} size={15} color={fg} />
-        <Text variant="label" weight="bold" color={fg} numberOfLines={1} style={{ flexShrink: 1 }}>
+        <Text
+          variant={compact ? "caption" : "label"}
+          weight="bold"
+          color={fg}
+          numberOfLines={1}
+          style={{ flexShrink: 1 }}
+        >
           {label}
         </Text>
         <Ionicons name={several ? "chevron-down" : "swap-horizontal"} size={15} color={fg} />
