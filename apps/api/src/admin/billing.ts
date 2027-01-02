@@ -24,6 +24,16 @@ import { isUniqueViolation, readBody } from "./http.ts";
 const uuid = z.uuid();
 const when = z.iso.datetime({ offset: true });
 
+const studentQuery = z.object({
+  q: z.string().trim().max(200).default(""),
+  kind: z.enum(["registered", "guest", "all"]).default("registered"),
+  plan: z.enum(["all", "pro", "basic"]).default("all"),
+  sort: z.enum(["createdAt", "name"]).default("createdAt"),
+  dir: z.enum(["asc", "desc"]).default("desc"),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
 /** What the paywall lists under a plan, in both languages. */
 const features = z
   .array(
@@ -406,36 +416,74 @@ export function registerBilling(
   });
 
   // ---- A student's plan ------------------------------------------------------------------------
-  /** Find a student by phone number, full email or user id, to see their purchases and access. */
+  /**
+   * Every student, newest first, a page at a time. `q` narrows it to part of a name, email or
+   * phone number, or one user id (which finds guests too, whatever `kind` says).
+   */
   app.get("/students", async (c) => {
-    const q = (c.req.query("q") ?? "").trim();
-    if (q.length < 4) return c.json([]);
-    const byId = uuid.safeParse(q).success;
-    // An email must match in full (and its digits aren't a phone number).
-    const byEmail = q.includes("@");
-    const digits = byEmail ? "" : q.replace(/\D/g, "");
-    const users = await db.user.findMany({
-      where: {
-        kind: "STUDENT",
-        OR: [
-          ...(byId ? [{ id: q }] : []),
-          ...(byEmail ? [{ email: q.toLowerCase(), isAnonymous: false }] : []),
-          ...(digits.length >= 4 ? [{ phoneNumber: { contains: digits } }] : []),
+    const query = studentQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "VALIDATION", issues: query.error.issues }, 400);
+    const { q, kind, plan, sort, dir, page, pageSize } = query.data;
+    const now = new Date();
+    const active = { revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now } };
+    const where: Prisma.UserWhereInput = { kind: "STUDENT", deletedAt: null };
+    if (uuid.safeParse(q).success) where.id = q;
+    else {
+      if (kind !== "all") where.isAnonymous = kind === "guest";
+      if (q) {
+        // "98765 43210" and "+91-98765-43210" both find the number.
+        const digits = /^[\d\s()+-]+$/.test(q) ? q.replace(/\D/g, "") : "";
+        where.OR = [
+          { profile: { displayName: { contains: q, mode: "insensitive" } } },
+          // Guests and phone-only accounts have a made-up address: never match on it.
+          {
+            email: { contains: q, mode: "insensitive" },
+            isAnonymous: false,
+            NOT: { email: { endsWith: ".invalid" } },
+          },
+          ...(digits ? [{ phoneNumber: { contains: digits } }] : []),
+        ];
+      }
+    }
+    if (plan === "pro") where.entitlements = { some: active };
+    if (plan === "basic") where.entitlements = { none: active };
+    const [total, users] = await Promise.all([
+      db.user.count({ where }),
+      db.user.findMany({
+        where,
+        orderBy: [
+          sort === "name" ? { profile: { displayName: dir } } : { createdAt: dir },
+          { id: dir },
         ],
-      },
-      take: 20,
-      select: {
-        id: true,
-        email: true,
-        isAnonymous: true,
-        phoneNumber: true,
-        createdAt: true,
-        profile: { select: { displayName: true } },
-      },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        select: {
+          id: true,
+          email: true,
+          isAnonymous: true,
+          phoneNumber: true,
+          createdAt: true,
+          profile: { select: { displayName: true } },
+          entitlements: {
+            where: active,
+            orderBy: { endsAt: "desc" },
+            take: 1,
+            select: { endsAt: true, source: true },
+          },
+        },
+      }),
+    ]);
+    const real = (u: { isAnonymous: boolean; email: string }) =>
+      !u.isAnonymous && !u.email.endsWith(".invalid");
+    return c.json({
+      total,
+      items: users.map(({ entitlements, ...u }) => ({
+        ...u,
+        email: real(u) ? u.email : null,
+        /** The plan in force, and when it ends; null on Basic (free). */
+        pro: entitlements[0] ?? null,
+      })),
     });
-    // Guests and phone-only accounts have a made-up placeholder address.
-    const real = (u: (typeof users)[number]) => !u.isAnonymous && !u.email.endsWith(".invalid");
-    return c.json(users.map((u) => ({ ...u, email: real(u) ? u.email : null })));
   });
 
   /**

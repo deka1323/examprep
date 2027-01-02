@@ -115,7 +115,9 @@ describe("admin billing", () => {
     const student = await runtime.db.user.create({
       data: { name: "G", email: "g@example.test", kind: "STUDENT", phoneNumber: "+919855555551" },
     });
-    expect(await send<unknown[]>("GET", "/students?q=55555551")).toHaveLength(1);
+    const plans = async (query: string) =>
+      (await send<{ items: Array<{ pro: unknown }> }>("GET", `/students?${query}`)).items;
+    expect(await plans("q=98555%2055551")).toMatchObject([{ pro: null }]);
     await send("POST", `/students/${student.id}/entitlements`, { tier: "PRO", days: 30 }, 400);
     const grant = await send<{ id: string; source: string }>(
       "POST",
@@ -124,12 +126,50 @@ describe("admin billing", () => {
       201,
     );
     expect(grant.source).toBe("STAFF_GRANT");
+    expect(await plans("plan=pro")).toMatchObject([
+      { id: student.id, pro: { source: "STAFF_GRANT" } },
+    ]);
     await send("POST", `/entitlements/${grant.id}/revoke`, {});
+    expect(await plans("plan=pro")).toHaveLength(0);
     const view = await send<{ entitlements: Array<{ revokedAt: string | null }> }>(
       "GET",
       `/students/${student.id}/billing`,
     );
     expect(view.entitlements[0]!.revokedAt).not.toBeNull();
+  });
+
+  it("lists students newest first in pages, guests and staff apart", async () => {
+    type Page = { items: Array<{ id: string; email: string | null }>; total: number };
+    const list = (query: string) => send<Page>("GET", `/students?${query}`);
+    const make = (n: number, guest: boolean) =>
+      runtime.db.user.create({
+        data: {
+          name: `L${n}`,
+          email: guest ? `l${n}@guest.invalid` : `l${n}@list.test`,
+          kind: "STUDENT",
+          isAnonymous: guest,
+          // Later than every other student here, so these come first.
+          createdAt: new Date(Date.now() + n * 60_000),
+        },
+      });
+    const a = await make(1, false);
+    const b = await make(2, false);
+    const guest = await make(3, true);
+
+    // No search needed, and the newest is on the first page.
+    const first = await list("pageSize=1");
+    expect(first.items.map((s) => s.id)).toEqual([b.id]);
+    expect(first.total).toBeGreaterThan(1);
+    expect((await list("pageSize=1&page=2")).items.map((s) => s.id)).toEqual([a.id]);
+    expect((await list("q=LIST.test&dir=asc")).items.map((s) => s.id)).toEqual([a.id, b.id]);
+
+    // Guests only when asked for (or by id), and their made-up address never shows or matches.
+    expect((await list("kind=guest")).items).toMatchObject([{ id: guest.id, email: null }]);
+    expect((await list(`q=${guest.id}`)).total).toBe(1);
+    expect((await list("kind=all&q=guest.invalid")).total).toBe(0);
+    expect((await list("kind=all&q=owner%40example.test")).total).toBe(0);
+    await send("GET", "/students?pageSize=5000", undefined, 400);
+    await runtime.db.user.deleteMany({ where: { id: { in: [a.id, b.id, guest.id] } } });
   });
 
   it("finds a student by email and deletes them, keeping the purchase and an anonymous log", async () => {
@@ -144,13 +184,14 @@ describe("admin billing", () => {
       data: { userId: student.id, planId: plan.id, purchaseToken: "tok-delete", state: "ACTIVE" },
     });
 
-    // The whole address, in any case; part of one finds nobody.
-    const found = await send<Array<{ id: string; email: string }>>(
+    const found = await send<{ items: Array<{ id: string; email: string }>; total: number }>(
       "GET",
       "/students?q=Dipa%40example.test",
     );
-    expect(found).toMatchObject([{ id: student.id, email: "dipa@example.test" }]);
-    expect(await send<unknown[]>("GET", "/students?q=%40example.test")).toHaveLength(0);
+    expect(found).toMatchObject({
+      total: 1,
+      items: [{ id: student.id, email: "dipa@example.test" }],
+    });
 
     await send("DELETE", `/students/${student.id}`, {}, 400);
     const remove = (id: string) =>

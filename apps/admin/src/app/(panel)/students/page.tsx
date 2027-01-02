@@ -1,10 +1,14 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
-import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { DataTable, columnHelper, type DataTableColumn } from "@/components/data-table";
+import {
+  DataTable,
+  columnHelper,
+  type DataTableColumn,
+  type RemoteQuery,
+} from "@/components/data-table";
 import { Section, Tabs, When } from "@/components/display";
 import { Modal } from "@/components/modal";
 import { Badge, Button, Card, ErrorNote, Input, Label, PageHeader, Select } from "@/components/ui";
@@ -13,11 +17,14 @@ import { METHOD_LABEL, type Method } from "@/lib/creators";
 
 interface Found {
   id: string;
-  /** Null for a guest. */
+  /** Null for a guest, or an account with only a phone number. */
   email: string | null;
+  isAnonymous: boolean;
   phoneNumber: string | null;
   createdAt: string;
   profile: { displayName: string } | null;
+  /** The plan in force; null on Basic (free). */
+  pro: { endsAt: string; source: string } | null;
 }
 interface Billing {
   user: { id: string; phoneNumber: string | null; profile: { displayName: string } | null };
@@ -52,33 +59,86 @@ const col = columnHelper<Found>();
 const nameOf = (s: { profile: { displayName: string } | null }) =>
   s.profile?.displayName ?? "Aspirant";
 
-/** Support: a student's purchases and access, with staff grants (always with a reason). */
+type Kind = "registered" | "guest" | "all";
+type PlanFilter = "all" | "pro" | "basic";
+
+/** Every student, newest first; a row opens their purchases and access, with staff grants. */
 export default function StudentsPage() {
-  const [query, setQuery] = useState("");
-  const search = useDeferredValue(query.trim());
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState<RemoteQuery>({
+    search: "",
+    sorting: [{ id: "createdAt", desc: true }],
+    pageIndex: 0,
+    pageSize: 25,
+  });
+  const [kind, setKind] = useState<Kind>("registered");
+  const [plan, setPlan] = useState<PlanFilter>("all");
+  const [selected, setSelected] = useState<Found | null>(null);
   const [deleted, setDeleted] = useState(false);
   const queryClient = useQueryClient();
-  const found = useQuery({
-    queryKey: ["students", search],
-    queryFn: () => api<Found[]>(`/students?q=${encodeURIComponent(search)}`),
-    enabled: search.length >= 4,
+
+  // Ask the server once typing pauses, not on every letter.
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query.search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query.search]);
+
+  const order = query.sorting[0];
+  const params = new URLSearchParams({
+    q: search,
+    kind,
+    plan,
+    sort: order?.id === "name" ? "name" : "createdAt",
+    dir: order && !order.desc ? "asc" : "desc",
+    page: String(query.pageIndex + 1),
+    pageSize: String(query.pageSize),
+  }).toString();
+  const students = useQuery({
+    queryKey: ["students", params],
+    queryFn: () => api<{ items: Found[]; total: number }>(`/students?${params}`),
+    // The page on screen stays until the next one arrives.
+    placeholderData: keepPreviousData,
   });
-  const rows = useMemo(() => found.data ?? [], [found.data]);
-  const selected = rows.find((s) => s.id === openId) ?? null;
+  const toFirstPage = () => setQuery((q) => ({ ...q, pageIndex: 0 }));
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["students"] });
+
   const columns = useMemo<DataTableColumn<Found>[]>(
     () => [
       col.accessor(nameOf, {
         id: "name",
         header: "Student",
         meta: { alwaysVisible: true },
-        cell: ({ getValue }) => <span className="font-semibold">{getValue()}</span>,
+        cell: ({ getValue }) => (
+          <span className="font-semibold whitespace-nowrap">{getValue()}</span>
+        ),
       }),
-      col.accessor((s) => s.email ?? "guest", { id: "email", header: "Email" }),
-      col.accessor((s) => s.phoneNumber ?? "–", { id: "phone", header: "Phone" }),
+      col.accessor((s) => s.email ?? (s.isAnonymous ? "guest" : "–"), {
+        id: "email",
+        header: "Email",
+        enableSorting: false,
+      }),
+      col.accessor((s) => s.phoneNumber ?? "–", {
+        id: "phone",
+        header: "Phone",
+        enableSorting: false,
+      }),
+      col.accessor((s) => (s.pro ? "Pro" : "Basic"), {
+        id: "plan",
+        header: "Plan",
+        enableSorting: false,
+        cell: ({ row }) =>
+          row.original.pro ? (
+            <span className="inline-flex items-center gap-2 whitespace-nowrap">
+              <Badge tone="good">Pro</Badge>
+              <span className="text-xs text-text-muted">until {day(row.original.pro.endsAt)}</span>
+            </span>
+          ) : (
+            <Badge>Basic</Badge>
+          ),
+      }),
       col.accessor("createdAt", {
         header: "Joined",
-        sortFn: "datetime",
+        sortDescFirst: true,
         cell: ({ getValue }) => <When value={getValue()} />,
       }),
     ],
@@ -89,63 +149,74 @@ export default function StudentsPage() {
     <>
       <PageHeader
         title="Students"
-        description="Find a student by phone number or email to see their Play purchases and what they can use. Paid access ends through a refund in Play Console; grants made here can be revoked here."
+        description="Everyone who uses the app, newest first. Open a student to see their Play purchases and what they can use, or to give them Pro. Paid access ends through a refund in Play Console; access given here can be revoked here."
       />
-      <Card className="mb-5 p-4">
-        <label className="relative block max-w-md">
-          <Search
-            size={16}
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-muted"
-            aria-hidden
-          />
-          <Input
-            type="search"
-            placeholder="Phone number (at least 4 digits), full email or user id"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setDeleted(false);
-            }}
-            className="pl-9"
-            aria-label="Find a student"
-            autoFocus
-          />
-        </label>
-        <p className="mt-2 text-xs text-text-muted">
-          Students are only listed when you search, so personal details aren&apos;t on screen by
-          default.
-        </p>
-      </Card>
       {deleted ? (
         <p role="status" className="mb-5 text-sm font-semibold text-correct">
           The account was deleted. Reply to the student to tell them it&apos;s done.
         </p>
       ) : null}
-      {search.length >= 4 ? (
-        <DataTable
-          key={search}
-          tableId="students"
-          columns={columns}
-          data={rows}
-          getRowId={(s) => s.id}
-          onRowClick={(s) => setOpenId(s.id)}
-          rowLabel={(s) => nameOf(s)}
-          searchPlaceholder="Filter results"
-          isLoading={found.isLoading}
-          error={found.error}
-          onRetry={() => void found.refetch()}
-          empty={{
-            title: "No student found",
-            description: "Check the number, or try the last few digits. An email must be complete.",
-          }}
-        />
-      ) : null}
+      <DataTable
+        tableId="students"
+        columns={columns}
+        data={students.data?.items}
+        getRowId={(s) => s.id}
+        onRowClick={(s) => {
+          setDeleted(false);
+          setSelected(s);
+        }}
+        rowLabel={nameOf}
+        searchPlaceholder="Name, phone, email or user id"
+        pageSizes={[25, 50, 100]}
+        isLoading={students.isPending}
+        error={students.error}
+        onRetry={() => void students.refetch()}
+        empty={{
+          title: "No students here",
+          description: "Change the search or the filters. Guests have their own filter.",
+        }}
+        remote={{
+          query,
+          onChange: setQuery,
+          total: students.data?.total ?? 0,
+          filters: (
+            <>
+              <Select
+                aria-label="Filter by account"
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value as Kind);
+                  toFirstPage();
+                }}
+                className="h-9 w-auto"
+              >
+                <option value="registered">Signed up</option>
+                <option value="guest">Guests</option>
+                <option value="all">Signed up and guests</option>
+              </Select>
+              <Select
+                aria-label="Filter by plan"
+                value={plan}
+                onChange={(e) => {
+                  setPlan(e.target.value as PlanFilter);
+                  toFirstPage();
+                }}
+                className="h-9 w-auto"
+              >
+                <option value="all">Any plan</option>
+                <option value="pro">Pro</option>
+                <option value="basic">Basic</option>
+              </Select>
+            </>
+          ),
+        }}
+      />
       {selected ? (
         <Modal
           size="xl"
           title={nameOf(selected)}
-          subtitle={`${[selected.email ?? "guest", selected.phoneNumber].filter(Boolean).join(" · ")} · joined ${new Date(selected.createdAt).toLocaleDateString("en-IN")}`}
-          onClose={() => setOpenId(null)}
+          subtitle={`${[selected.email ?? (selected.isAnonymous ? "guest" : null), selected.phoneNumber].filter(Boolean).join(" · ")} · joined ${new Date(selected.createdAt).toLocaleDateString("en-IN")}`}
+          onClose={() => setSelected(null)}
         >
           <StudentBilling id={selected.id} />
           <StudentSource id={selected.id} />
@@ -153,8 +224,8 @@ export default function StudentsPage() {
             student={selected}
             onDeleted={() => {
               setDeleted(true);
-              setOpenId(null);
-              void queryClient.invalidateQueries({ queryKey: ["students"] });
+              setSelected(null);
+              void refresh();
             }}
           />
         </Modal>
@@ -212,7 +283,12 @@ function StudentBilling({ id }: { id: string }) {
     queryKey: ["student-billing", id],
     queryFn: () => api<Billing>(`/students/${id}/billing`),
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["student-billing", id] });
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["student-billing", id] }),
+      // The list shows each student's plan.
+      queryClient.invalidateQueries({ queryKey: ["students"] }),
+    ]);
   const grant = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api(`/students/${id}/entitlements`, { method: "POST", body }),

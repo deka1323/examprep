@@ -11,6 +11,9 @@
  *   { label: "Status", filter: "select", align: "end", csv: (row) => row.status }
  * A select filter lists the column's values with how many rows have each; give
  * `filterOptions` to fix their labels and order.
+ *
+ * Lists too long to load whole pass `remote`: the server then searches, sorts and pages, and
+ * `data` is just the page on screen.
  */
 import {
   columnFacetingFeature,
@@ -123,6 +126,14 @@ export function columnHelper<TData extends RowData>() {
   return createColumnHelper<Features, TData>();
 }
 
+/** What a remote table is showing; ask the server for exactly this. */
+export interface RemoteQuery {
+  search: string;
+  sorting: SortingState;
+  pageIndex: number;
+  pageSize: number;
+}
+
 export interface DataTableProps<TData extends RowData> {
   columns: DataTableColumn<TData>[];
   data: TData[] | undefined;
@@ -144,6 +155,18 @@ export interface DataTableProps<TData extends RowData> {
   empty?: { title: string; description?: ReactNode };
   /** File name for CSV export (without .csv); leave out to hide the button. */
   exportName?: string;
+  /**
+   * The server does the searching, sorting and paging. Keep the query in state (`onChange`) and
+   * fetch by it. Columns the server can't sort need `enableSorting: false`.
+   */
+  remote?: {
+    query: RemoteQuery;
+    onChange: (query: RemoteQuery) => void;
+    /** Rows matching on the server, over all pages. */
+    total: number;
+    /** Filters beside the search box; going back to the first page is up to them. */
+    filters?: ReactNode;
+  };
   /** Extra classes for a row, e.g. to dim switched-off items. */
   rowClassName?: (row: TData) => string | undefined;
 }
@@ -196,17 +219,32 @@ export function DataTable<TData extends RowData>({
   empty = { title: "Nothing here yet" },
   exportName,
   rowClassName,
+  remote,
 }: DataTableProps<TData>) {
   const [saved, save] = useSaved(tableId);
-  const [search, setSearch] = useState("");
+  const [localSearch, setLocalSearch] = useState("");
+  const search = remote?.query.search ?? localSearch;
   const deferredSearch = useDeferredValue(search);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [sorting, setSorting] = useState<SortingState>(saved.sorting ?? initialSorting);
-  const [pagination, setPagination] = useState<PaginationState>({
+  const [localSorting, setLocalSorting] = useState<SortingState>(saved.sorting ?? initialSorting);
+  const sorting = remote?.query.sorting ?? localSorting;
+  const [localPagination, setLocalPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: saved.pageSize ?? pageSizes[0] ?? 10,
   });
+  const pagination: PaginationState = remote
+    ? { pageIndex: remote.query.pageIndex, pageSize: remote.query.pageSize }
+    : localPagination;
   const visibility = saved.hidden ?? {};
+
+  /** A new search or order starts again at the first page. */
+  function setSearch(next: string) {
+    if (remote) remote.onChange({ ...remote.query, search: next, pageIndex: 0 });
+    else {
+      setLocalSearch(next);
+      setLocalPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
+    }
+  }
 
   const prepared = useMemo(
     () =>
@@ -223,6 +261,14 @@ export function DataTable<TData extends RowData>({
     data: data ?? [],
     columns: prepared,
     getRowId,
+    ...(remote
+      ? {
+          manualFiltering: true,
+          manualSorting: true,
+          manualPagination: true,
+          rowCount: remote.total,
+        }
+      : {}),
     state: {
       sorting,
       columnFilters,
@@ -232,17 +278,20 @@ export function DataTable<TData extends RowData>({
     },
     onSortingChange: (updater) => {
       const next = typeof updater === "function" ? updater(sorting) : updater;
-      setSorting(next);
-      save({ ...saved, sorting: next });
+      if (remote) remote.onChange({ ...remote.query, sorting: next, pageIndex: 0 });
+      else {
+        setLocalSorting(next);
+        save({ ...saved, sorting: next });
+      }
     },
     onColumnFiltersChange: (updater) => {
       setColumnFilters(updater);
-      setPagination((p) => ({ ...p, pageIndex: 0 }));
+      setLocalPagination((p) => ({ ...p, pageIndex: 0 }));
     },
-    onGlobalFilterChange: setSearch,
     onPaginationChange: (updater) => {
       const next = typeof updater === "function" ? updater(pagination) : updater;
-      setPagination(next);
+      if (remote) remote.onChange({ ...remote.query, ...next });
+      else setLocalPagination(next);
       if (next.pageSize !== pagination.pageSize) save({ ...saved, pageSize: next.pageSize });
     },
     onColumnVisibilityChange: (updater) => {
@@ -256,8 +305,8 @@ export function DataTable<TData extends RowData>({
   const filterColumns = table
     .getAllLeafColumns()
     .filter((column) => column.columnDef.meta?.filter && column.getCanFilter());
-  const total = data?.length ?? 0;
-  const matching = table.getFilteredRowModel().rows.length;
+  const total = remote ? remote.total : (data?.length ?? 0);
+  const matching = remote ? remote.total : table.getFilteredRowModel().rows.length;
   const isFiltered = deferredSearch !== "" || columnFilters.length > 0;
 
   function exportCsv() {
@@ -298,15 +347,13 @@ export function DataTable<TData extends RowData>({
           <input
             type="search"
             value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }));
-            }}
+            onChange={(event) => setSearch(event.target.value)}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
             className="h-9 w-full rounded-lg border border-border bg-surface pr-3 pl-8 text-sm placeholder:text-text-muted"
           />
         </div>
+        {remote?.filters}
         {filterColumns.map((column) => (
           <SelectFilter key={column.id} column={column} />
         ))}
